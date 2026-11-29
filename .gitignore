@@ -141,3 +141,6 @@ scripts/howitworks_raw/
 
 # Chromium installed by backend/build.sh for the visual gate
 backend/.playwright-browsers/
+
+# Video editing projects (raw footage, renders)
+video-projects/

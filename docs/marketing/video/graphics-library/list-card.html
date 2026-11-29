@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><title>list-card</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<!-- OVERLAY. A list the speaker counts through (max 4). DATA: {"title":"Dalam website:","items":["Menu","Order WhatsApp","Peta"],"pos":"top","dur":4} -->
+<style>
+  .t { font-weight: 800; font-size: 52px; margin-bottom: 22px; letter-spacing: -.02em; }
+  ul { list-style: none; display: grid; gap: 16px; }
+  li { font-weight: 600; font-size: 46px; display: flex; align-items: center; gap: 22px; }
+  li b { font-family: 'Geist Mono'; font-weight: 500; font-size: 34px; width: 64px; height: 64px; border-radius: 18px;
+         background: var(--volt); color: var(--ink); display: grid; place-items: center; flex: none; }
+</style></head><body>
+<div class="slot-top" data-slot><div class="card in">
+  <div class="t" data-k="title" data-optional></div><ul id="u"></ul>
+</div></div>
+<script>window.build = (d) => {
+  const u = document.getElementById('u');
+  (d.items || []).slice(0, 4).forEach((x, k) => {
+    const li = document.createElement('li'); li.className = 'in';
+    // items reveal spread across the first 60% of the beat, so they land roughly as they are said
+    li.style.setProperty('--i', 0); li.style.animationDelay = `${.25 + k * (d.dur || 4) * .6 / Math.max((d.items || []).length, 1)}s, calc(var(--dur) * 1s - var(--exit) - .04s)`;
+    li.innerHTML = `<b>${k + 1}</b><span></span>`; li.querySelector('span').textContent = x; u.appendChild(li);
+  });
+};</script>
+<script src="../design-system/graphic.js"></script></body></html>

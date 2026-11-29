@@ -1,0 +1,31 @@
+/* BinaApp video design system — generated from tokens.json. Every graphic links this file. */
+@font-face { font-family: 'Geist'; font-weight: 400; src: url('fonts/Geist-Regular.ttf'); }
+@font-face { font-family: 'Geist'; font-weight: 600; src: url('fonts/Geist-SemiBold.ttf'); }
+@font-face { font-family: 'Geist'; font-weight: 800; src: url('fonts/Geist-ExtraBold.ttf'); }
+@font-face { font-family: 'Geist Mono'; font-weight: 500; src: url('fonts/GeistMono-Medium.ttf'); }
+:root {
+  --brand: #4F3DFF; --brand-light: #8F80FF; --brand-dark: #1C1580;
+  --volt: #C7FF3D; --ink: #0B0B15; --ink-soft: #232334; --paper: #F7F7FA; --white: #FFFFFF;
+  --radius: 36px; --pad: 48px; --u: 12px; --side: 64px;
+  --safe-top: 150px; --safe-right: 140px; --safe-bottom: 420px;
+  --ease-in: cubic-bezier(.2,.8,.2,1); --ease-out: cubic-bezier(.4,0,1,1);
+  --enter: .38s; --exit: .24s; --stagger: .09s; --dur: 3; /* --dur (seconds) is set from DATA.dur */
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; background: transparent; overflow: hidden;
+  font-family: 'Geist', 'Inter', sans-serif; color: var(--white); -webkit-font-smoothing: antialiased; }
+.mono { font-family: 'Geist Mono', monospace; }
+/* enter: rise + fade; exit: fade + slight drop, timed to --dur. Add .in to any element; --i staggers. */
+.in { animation: rise var(--enter) var(--ease-in) calc(var(--i, 0) * var(--stagger) + .05s) both,
+                 leave var(--exit) var(--ease-out) calc(var(--dur) * 1s - var(--exit) - .04s) forwards; }
+@keyframes rise { from { opacity: 0; transform: translateY(28px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes leave { to { opacity: 0; transform: translateY(10px); } }
+.card { background: var(--brand); border-radius: var(--radius); padding: var(--pad);
+  box-shadow: 0 24px 60px rgba(11,11,21,.35); }
+.card.dark { background: var(--ink); }
+.card.light { background: var(--paper); color: var(--ink); }
+.volt { color: var(--volt); }
+.slot-top { position: absolute; top: calc(var(--safe-top) + 40px); left: var(--side); right: calc(var(--safe-right) + 20px); }
+.slot-bottom { position: absolute; bottom: calc(var(--safe-bottom) + 220px); left: var(--side); right: calc(var(--safe-right) + 20px); }
+.full { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+  padding: var(--safe-top) calc(var(--safe-right) + 10px) var(--safe-bottom) var(--side); }

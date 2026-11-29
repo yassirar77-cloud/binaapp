@@ -1,0 +1,6 @@
+# Python side of the video pipeline (ffmpeg and node+playwright are needed too)
+faster-whisper>=1.1
+numpy
+pillow
+# optional: lets qc.py detect graphics covering the face
+opencv-python-headless

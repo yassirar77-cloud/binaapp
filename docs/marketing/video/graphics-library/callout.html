@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>callout</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<!-- OVERLAY on a screen recording. Label + ring at a point (px in the 1080x1920 frame). DATA: {"label":"Order terus ke WhatsApp","x":540,"y":1180,"dur":2.5} -->
+<style>
+  .ring { position: absolute; width: 150px; height: 150px; margin: -75px 0 0 -75px; border-radius: 50%;
+          border: 8px solid var(--volt); box-shadow: 0 0 0 9999px rgba(11,11,21,.28); }
+  .pill { position: absolute; left: var(--side); right: calc(var(--safe-right) + 20px); font-weight: 800; font-size: 50px;
+          background: var(--ink); padding: 22px 30px; border-radius: 26px; border-left: 12px solid var(--volt); }
+</style></head><body>
+<div class="ring in" id="r"></div><div class="pill in" style="--i:2" id="p" data-k="label"></div>
+<script>window.build = (d) => {
+  const r = document.getElementById('r'), p = document.getElementById('p');
+  r.style.left = (d.x || 540) + 'px'; r.style.top = (d.y || 960) + 'px';
+  // label goes on the opposite half from the target so it never covers it
+  if ((d.y || 960) > 960) p.style.top = 'calc(var(--safe-top) + 60px)'; else p.style.bottom = 'calc(var(--safe-bottom) + 40px)';
+};</script>
+<script src="../design-system/graphic.js"></script></body></html>

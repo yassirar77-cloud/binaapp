@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><title>endcard</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<!-- FULLSCREEN closer, every video (playbook). DATA: {"line1":"Nak website kedai anda?","line2":"Link di bio.","url":"binaapp.my","dur":2.5} -->
+<style>
+  .full { background: var(--ink); align-items: flex-start; gap: 34px; }
+  img { width: 460px; }
+  h1 { font-weight: 800; font-size: 104px; line-height: 1.02; letter-spacing: -.035em; }
+  h2 { font-weight: 800; font-size: 104px; color: var(--volt); letter-spacing: -.035em; }
+  .u { font-family: 'Geist Mono'; font-size: 44px; opacity: .7; }
+  .in.last { animation: rise var(--enter) var(--ease-in) calc(var(--i, 0) * var(--stagger) + .05s) both; } /* end card does not fade out */
+</style></head><body>
+<div class="full">
+  <img class="in last" src="../design-system/logo-wordmark-dark.svg" alt="">
+  <h1 class="in last" style="--i:1" data-k="line1"></h1>
+  <h2 class="in last" style="--i:2" data-k="line2"></h2>
+  <div class="u in last" style="--i:3" data-k="url"></div>
+</div>
+<script>window.DATA = Object.assign({ line1: 'Nak website kedai anda?', line2: 'Link di bio.', url: 'binaapp.my' }, window.DATA || {});</script>
+<script src="../design-system/graphic.js"></script></body></html>

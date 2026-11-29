@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>stat-card</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<!-- OVERLAY. One number the speaker SAYS. DATA: {"value":"RM 5","label":"sebulan","note":"tiada komisen","pos":"top|bottom","theme":"dark|light","dur":3} -->
+<style>
+  .card { display: inline-flex; flex-direction: column; gap: 6px; }
+  .v { font-family: 'Geist Mono'; font-weight: 500; font-size: 168px; line-height: 1; letter-spacing: -.04em; color: var(--volt); }
+  .card.light .v { color: var(--brand); }
+  .l { font-weight: 800; font-size: 56px; letter-spacing: -.02em; }
+  .n { font-weight: 600; font-size: 36px; opacity: .75; }
+</style></head><body>
+<div class="slot-top" data-slot><div class="card in">
+  <div class="v in" style="--i:1" data-k="value"></div>
+  <div class="l in" style="--i:2" data-k="label"></div>
+  <div class="n in" style="--i:3" data-k="note" data-optional></div>
+</div></div>
+<script src="../design-system/graphic.js"></script></body></html>

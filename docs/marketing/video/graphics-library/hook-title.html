@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>hook-title</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<!-- FULLSCREEN hook for the first 2 s. DATA: {"line1":"Kedai ni","highlight":"takde website","line2":"Jom bina.","bg":"brand|none","dur":2.2} -->
+<style>
+  .full.bgfill { background: radial-gradient(120% 80% at 20% 10%, var(--brand-light) 0%, var(--brand) 45%, var(--brand-dark) 100%); }
+  h1 { font-weight: 800; font-size: 132px; line-height: .98; letter-spacing: -.035em; }
+  h1 span { display: block; }
+  .hl { color: var(--ink); background: var(--volt); padding: 0 .14em; border-radius: 18px; width: fit-content; margin: 10px 0; }
+</style></head><body>
+<div class="full" id="f"><h1>
+  <span class="in" style="--i:0" data-k="line1" data-optional></span>
+  <span class="in hl" style="--i:1" data-k="highlight"></span>
+  <span class="in" style="--i:2" data-k="line2" data-optional></span>
+</h1></div>
+<script>window.build = (d) => { if (d.bg !== 'none') document.getElementById('f').classList.add('bgfill'); };</script>
+<script src="../design-system/graphic.js"></script></body></html>
