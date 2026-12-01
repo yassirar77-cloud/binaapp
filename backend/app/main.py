@@ -143,6 +143,16 @@ app.include_router(menu_ocr_router, prefix="/api", tags=["Menu OCR"])  # POST /a
 from app.api.v2.generate_test import router as v2_generate_test_router
 app.include_router(v2_generate_test_router)
 
+# MCP server: build and publish a BinaApp website from Claude. Flag-gated
+# (MCP_ENABLED, default off → none of its routes exist). The import is
+# guarded so a missing/incompatible `mcp` package can never stop the API
+# from booting. See docs/MCP_SERVER.md.
+try:
+    from app.mcp_server import install as install_mcp_server
+    install_mcp_server(app)
+except Exception as _mcp_err:
+    logger.error(f"🔌 MCP server not mounted: {type(_mcp_err).__name__}: {_mcp_err}")
+
 # Mount static files for widgets (chat, delivery, etc.)
 # Files are accessible at /static/widgets/chat-widget.js, etc.
 # Use pathlib for reliable path resolution
