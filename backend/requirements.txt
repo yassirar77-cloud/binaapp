@@ -51,6 +51,11 @@ cloudinary==1.36.0
 # QR toolkit endpoints build printable posters from the same encoder.
 segno>=1.6.0
 
+# MCP server (app/mcp_server): lets merchants build a site from Claude.
+# 2.x API (MCPServer, not the 1.x FastMCP). Only imported when
+# MCP_ENABLED=true; see docs/MCP_SERVER.md.
+mcp>=2.3,<3
+
 # Templating
 jinja2
 
