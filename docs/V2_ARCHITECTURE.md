@@ -649,7 +649,7 @@ Flip the default to `v2` after Phase 4 is complete and tested.
 ### 9.4 Multi-Model Fallback Chain — Reused
 
 The GLM -> DeepSeek -> Qwen fallback chain is reused for Stage 1. GLM (Z.ai,
-`glm-5.3` via `ZAI_MODEL`) is the primary HTML generator, gated behind the
+`glm-5.4` via `ZAI_MODEL`) is the primary HTML generator, gated behind the
 `USE_GLM_FOR_HTML` env flag (default off): with the flag on, `_call_glm()` runs
 first and any failure — error, empty content, truncation, timeout — falls
 through to the untouched `_call_deepseek()` path (Qwen remains the

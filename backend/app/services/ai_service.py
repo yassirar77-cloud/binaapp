@@ -998,7 +998,7 @@ class AIService:
             or os.getenv("ZAI_BASE_URL")
             or "https://api.z.ai/api/paas/v4"
         )
-        self.zai_model = os.getenv("ZAI_MODEL", "glm-5.3")
+        self.zai_model = os.getenv("ZAI_MODEL", "glm-5.4")
         # Z.ai IMAGE model (images/generations endpoint) — separate from the
         # HTML-generation chat model above. Valid model codes on that
         # endpoint are 'glm-image' (default) and 'cogview-4-250304'; plain
