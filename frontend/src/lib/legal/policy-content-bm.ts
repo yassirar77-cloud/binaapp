@@ -73,7 +73,7 @@ export type PrivacyPolicy = {
 export const privacyPolicyBM: PrivacyPolicy = {
   version: '3.1',
   effectiveDate: '21 Oktober 2026',
-  lastUpdated: '30 September 2026',
+  lastUpdated: '3 Disember 2026',
   estimatedReadingMinutes: 44,
 
   executiveSummary: {
@@ -271,7 +271,7 @@ Jadual berikut menyenaraikan setiap ciri AI, pembekal yang digunakan, wilayah pe
 
 **Nota mengenai Anthropic Claude (analisis emel sokongan):** Sebelum kandungan emel dihantar kepada Anthropic, alamat emel pengirim dicincang (di-hash secara satu hala) supaya alamat emel asal tidak dapat diketahui semula. Selain itu, di bawah kontrak komersial standard, **Anthropic tidak menggunakan data customer mereka untuk melatih model Claude**.
 
-**Nota mengenai Z.ai (GLM) — diperkenalkan semula sejak v3.0:** Versi 3.0 Polisi ini menyatakan bahawa GLM telah dikeluarkan daripada platform. Kenyataan itu **tidak lagi tepat.** Model Z.ai (Zhipu AI) kini digunakan untuk penjanaan laman web (\`glm-5.3\`), penghasilan imej janaan (\`glm-image\` / CogView, di mana ia diaktifkan), kritik reka bentuk visual (\`glm-4.5v\`), dan penjanaan video hero (model video CogVideoX / wan / HappyHorse). Z.ai memproses di Republik Rakyat China. Seksyen ini dan seksyen Pemindahan Data Merentas Sempadan adalah pendedahan yang berkuat kuasa; kenyataan v3.0 itu digantikan.
+**Nota mengenai Z.ai (GLM) — diperkenalkan semula sejak v3.0:** Versi 3.0 Polisi ini menyatakan bahawa GLM telah dikeluarkan daripada platform. Kenyataan itu **tidak lagi tepat.** Model Z.ai (Zhipu AI) kini digunakan untuk penjanaan laman web (\`glm-5.4\`), penghasilan imej janaan (\`glm-image\` / CogView, di mana ia diaktifkan), kritik reka bentuk visual (\`glm-4.5v\`), dan penjanaan video hero (model video CogVideoX / wan / HappyHorse). Z.ai memproses di Republik Rakyat China. Seksyen ini dan seksyen Pemindahan Data Merentas Sempadan adalah pendedahan yang berkuat kuasa; kenyataan v3.0 itu digantikan.
 
 **Nota mengenai video janaan AI:** Klip video hero ialah **rakaman sintetik yang dijana oleh model AI** daripada teks prompt, atau daripada satu foto yang anda bekalkan. Ia bukan rakaman premis, pekerja, dapur, atau makanan sebenar anda. Anda bertanggungjawab menyemak setiap klip sebelum menerbitkannya dan tidak boleh mempersembahkannya kepada customer sebagai rakaman sebenar — lihat Terma Perkhidmatan seksyen 11.
 
@@ -355,7 +355,7 @@ Jika anda tidak selesa dengan pemprosesan AI untuk mana-mana ciri tertentu, anda
         },
         {
           feature: 'Penjanaan Laman Web — Pelan Reka Bentuk (Pass 1) dan HTML (Pass 2)',
-          vendor: 'Z.ai / Zhipu AI (glm-5.3)',
+          vendor: 'Z.ai / Zhipu AI (glm-5.4)',
           region: 'Republik Rakyat China',
           dataSent:
             'Nama perniagaan, penerangan, alamat, waktu operasi, item menu atau perkhidmatan dan harga, serta ringkasan bertulis merchant sendiri',
@@ -1001,7 +1001,7 @@ Jika anda tidak berpuas hati dengan respons kami, anda boleh membuat aduan kepad
 
 **(d) Republik Rakyat China:**
 - DeepSeek — penjanaan laman web AI, analisis aduan, balasan chat AI, BinaBot, idea prompt video hero;
-- **Z.ai / Zhipu AI** — penjanaan laman web (\`glm-5.3\`), penghasilan imej janaan (\`glm-image\` / CogView jika diaktifkan), kritik reka bentuk visual (\`glm-4.5v\`), dan penjanaan video hero (CogVideoX / wan / HappyHorse). Jika anda memilih penjanaan video hero foto-ke-video, **satu foto yang anda pilih dipindahkan kepada pembekal ini.**
+- **Z.ai / Zhipu AI** — penjanaan laman web (\`glm-5.4\`), penghasilan imej janaan (\`glm-image\` / CogView jika diaktifkan), kritik reka bentuk visual (\`glm-4.5v\`), dan penjanaan video hero (CogVideoX / wan / HappyHorse). Jika anda memilih penjanaan video hero foto-ke-video, **satu foto yang anda pilih dipindahkan kepada pembekal ini.**
 
 **(e) Kesatuan Eropah / global:**
 - **OpenStreetMap Foundation (Nominatim)** — geokod alamat perniagaan anda sekali sahaja semasa penerbitan.
@@ -1343,6 +1343,7 @@ Setiap kemas kini versi disenaraikan dengan nombor versi, tarikh, dan ringkasan 
         'Pendedahan baharu mengenai kawalan automatik yang boleh mengubah atau menyekat kandungan pada laman web merchant sendiri tanpa semakan manusia — kawalan fakta dan dakwaan, sekatan ketidakselarasan lokasi, semakan imej, pintu kritik reka bentuk, lantai kualiti, pengawal penerbitan dan pengawal pautan — dengan hak semakan manual diperluas untuk meliputinya (Seksyen 19);',
         'Seksyen 20 ditulis semula sebagai laporan status jujur mengenai komitmen 60 hari v3.0: sokongan Do-Not-Track telah dilaksanakan dan melebihi skop (analitik tanpa kuki dan Global Privacy Control tidak dijanjikan), manakala UI persetujuan AI dan banner notis pelawat TIDAK dilaksanakan menjelang tarikh akhir 20 Julai 2026 dan dikomitkan semula kepada 31 Januari 2027.',
         'Seksyen 18A baharu mendedahkan integrasi TikTok untuk akaun rasmi BinaApp (@binaapp.my): data yang diakses melalui TikTok Login Kit (profil asas, kebenaran menerbit), tujuannya (menerbitkan kandungan pemasaran BinaApp sendiri sahaja), penyimpanan token OAuth dalam bentuk disulitkan dengan akses peranan perkhidmatan sahaja, dan cara memutuskan sambungan (butang "Disconnect TikTok" yang membatalkan dan memadam token). Tiada data merchant atau customer dihantar kepada TikTok.',
+        'Kemas kini kecil (3 Disember 2026) — model penjanaan laman web dinaik taraf daripada Z.ai glm-5.3 kepada Z.ai glm-5.4. Pembekal (Z.ai / Zhipu AI), tempat pemprosesan (Republik Rakyat China) dan data yang dihantar tidak berubah (Seksyen 6).',
       ],
     },
     {

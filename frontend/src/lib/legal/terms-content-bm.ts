@@ -94,7 +94,7 @@ export type TermsOfService = {
 export const termsBM: TermsOfService = {
   version: '3.1',
   effectiveDate: '21 Oktober 2026',
-  lastUpdated: '20 September 2026',
+  lastUpdated: '3 Disember 2026',
   estimatedReadingMinutes: 55,
 
   executiveSummary: {
@@ -1258,7 +1258,7 @@ Anda digalakkan untuk membaca polisi privasi setiap pembekal pihak ketiga untuk 
           service: 'Z.ai / Zhipu AI (GLM)',
           region: 'Republik Rakyat China',
           purpose:
-            'Penjanaan laman web AI (glm-5.3), penghasilan imej janaan (glm-image / CogView), kritik reka bentuk visual automatik (glm-4.5v), dan penjanaan video hero (CogVideoX / wan / HappyHorse)',
+            'Penjanaan laman web AI (glm-5.4), penghasilan imej janaan (glm-image / CogView), kritik reka bentuk visual automatik (glm-4.5v), dan penjanaan video hero (CogVideoX / wan / HappyHorse)',
           policyUrl: 'https://z.ai/terms/privacy-policy',
         },
         {
@@ -1673,6 +1673,7 @@ Setiap kemas kini versi disenaraikan dengan nombor versi, tarikh, dan ringkasan 
         'Pendedahan bahawa borang tempahan / reservasi pada laman web yang dijana tidak menghantar apa-apa kepada BinaApp — entri diserahkan kepada WhatsApp dari pelayar pelawat, BinaApp tidak menyimpan tempahan dan tidak boleh memulihkan atau mengeksportnya, dan merchant ialah pengawal tunggalnya (seksyen 13(r));',
         'Layanan kredit video hero dinyatakan: kegagalan pembekal atau platform memulangkan kredit secara automatik; ketidakpuasan hati terhadap hasil kreatif klip yang berjaya dijana tidak (seksyen 11A);',
         'Seksyen 12 dikemas kini untuk merekodkan status komitmen privasi v3.0: sokongan Do-Not-Track dilaksanakan dan melebihi skop (analitik kini tanpa kuki dan Global Privacy Control dipatuhi), manakala UI persetujuan AI dan banner notis pelawat tidak dilaksanakan menjelang 20 Julai 2026 dan dikomitkan semula kepada 31 Januari 2027.',
+        'Kemas kini kecil (3 Disember 2026) — model penjanaan laman web AI yang dinamakan dalam jadual perkhidmatan pihak ketiga dikemas kini daripada glm-5.3 kepada glm-5.4. Pembekal yang sama (Z.ai / Zhipu AI); tiada perubahan kepada Terma ini (seksyen 17).',
       ],
     },
     {
