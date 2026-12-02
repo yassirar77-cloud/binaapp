@@ -9,6 +9,7 @@ const linkGroups = [
     links: [
       { label: 'Ciri-ciri', href: '/#ciri' },
       { label: 'Harga', href: '/#harga' },
+      { label: 'BinaApp dalam Claude', href: '/claude' },
     ],
   },
   {

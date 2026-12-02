@@ -53,6 +53,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1,
     },
     {
+      // BinaApp inside Claude: the connector guide (lib/landing/claudeConnector.ts).
+      url: `${baseUrl}/claude`,
+      lastModified: new Date(),
+      changeFrequency: 'monthly',
+      priority: 0.8,
+    },
+    {
       url: `${baseUrl}/polisi-privasi`,
       lastModified: legalEffectiveDate,
       changeFrequency: 'monthly',

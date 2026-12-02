@@ -12,6 +12,7 @@ import LandingNav from '@/components/landing/LandingNav'
 import LandingHero from '@/components/landing/LandingHero'
 import LandingFeatures from '@/components/landing/LandingFeatures'
 import LandingShowcase from '@/components/landing/LandingShowcase'
+import LandingClaude from '@/components/landing/LandingClaude'
 import LandingPricing from '@/components/landing/LandingPricing'
 import LandingFooter from '@/components/landing/LandingFooter'
 import DownloadAppCard from '@/components/pwa/DownloadAppCard'
@@ -92,6 +93,7 @@ function LandingPageContent() {
       <LandingHero />
       <LandingFeatures />
       <LandingShowcase />
+      <LandingClaude />
       <LandingPricing onSelectPlan={handleSelectPlan} />
       <DownloadAppCard
         appName="BinaApp"
