@@ -22,7 +22,7 @@ import type { TermsOfService } from './terms-content-bm';
 export const termsEN: TermsOfService = {
   version: '3.1',
   effectiveDate: '21 October 2026',
-  lastUpdated: '20 September 2026',
+  lastUpdated: '3 December 2026',
   estimatedReadingMinutes: 49,
 
   executiveSummary: {
@@ -1186,7 +1186,7 @@ You are encouraged to read each third-party provider's privacy policy to underst
           service: 'Z.ai / Zhipu AI (GLM)',
           region: "People's Republic of China",
           purpose:
-            'AI website generation (glm-5.3), generated-image production (glm-image / CogView), automated visual design critique (glm-4.5v), and hero video generation (CogVideoX / wan / HappyHorse)',
+            'AI website generation (glm-5.4), generated-image production (glm-image / CogView), automated visual design critique (glm-4.5v), and hero video generation (CogVideoX / wan / HappyHorse)',
           policyUrl: 'https://z.ai/terms/privacy-policy',
         },
         {
@@ -1601,6 +1601,7 @@ Each version update is listed with version number, date, and a summary of materi
         'Disclosure that the booking / reservation form on generated websites submits nothing to BinaApp — entries are handed to WhatsApp from the visitor\u2019s browser, BinaApp stores no bookings and cannot recover or export them, and the merchant is their sole controller (section 13(r));',
         'Hero video credit treatment stated: a provider or platform failure returns the credit automatically; dissatisfaction with the creative result of a successfully rendered clip does not (section 11A);',
         'Section 12 updated to record the status of the v3.0 privacy commitments: Do-Not-Track support delivered and exceeded (analytics are now cookieless and Global Privacy Control is honoured), while the AI consent UI and visitor notice banner were not delivered by 20 July 2026 and are recommitted to 31 January 2027.',
+        'Minor update (3 December 2026) — the AI website-generation model named in the third-party services table was updated from glm-5.3 to glm-5.4. Same provider (Z.ai / Zhipu AI); no change to these Terms (section 17).',
       ],
     },
     {
