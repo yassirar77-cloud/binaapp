@@ -1642,9 +1642,10 @@ Respond ONLY with valid JSON, no other text."""
                             "Content-Type": "application/json"
                         },
                         json={
-                            "model": "qwen-max",
+                            "model": "qwen4-max",
                             "messages": [{"role": "user", "content": "Hello"}],
-                            "max_tokens": 10
+                            "max_tokens": 10,
+                            "enable_thinking": False
                         }
                     )
                     if r.status_code == 200:
@@ -2053,7 +2054,8 @@ Format: Just the image description, no explanations."""
                                 "Content-Type": "application/json"
                             },
                             json={
-                                "model": "qwen-max",
+                                "model": "qwen4-max",
+                                "enable_thinking": False,
                                 "messages": [
                                     {"role": "system", "content": system_prompt},
                                     {"role": "user", "content": user_prompt}
@@ -6078,7 +6080,7 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
         return None
 
     async def _call_gate_vision_model(self, messages: List[Dict]) -> Optional[str]:
-        """The visual gate's reviewer: qwen3-vl-plus on DashScope (the Qwen
+        """The visual gate's reviewer: qwen3.8-flash on DashScope (the Qwen
         key), GLM-4.5V on Z.ai as the fallback. Returns the reply text or
         None; never raises. A 404 "model not found" is logged as an ERROR
         so a wrong model name is never a silent 'pass (unchecked)'."""
@@ -6093,6 +6095,8 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
                 body: Dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.1, "max_tokens": 1200}
                 if model.startswith("glm"):
                     body["thinking"] = {"type": "disabled"}
+                elif model.startswith("qwen"):
+                    body["enable_thinking"] = False
                 headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
                 async with httpx.AsyncClient(timeout=VISION_TIMEOUT_SECONDS) as client:
                     r = await client.post(f"{base_url.rstrip('/')}/chat/completions", headers=headers, json=body)
@@ -6578,14 +6582,13 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
         return None
 
     # Default Qwen config for HTML generation.
-    # qwen-plus-latest is used for HTML because it has a higher output-token cap
-    # than qwen-max (qwen-max tops out at ~8K output on DashScope compatible mode,
-    # which is where the 31997-char truncation came from). 12000 tokens ≈ 40-48K
-    # chars of HTML, enough for 15+ menu cards plus template structure.
+    # qwen3.7-plus replaces qwen-plus-latest, which Model Studio retires on
+    # 2027-03-01 (with qwen-plus and qwen-max). It accepts the 12000-token
+    # output cap below: 12000 tokens ≈ 40-48K chars of HTML, enough for 15+
+    # menu cards plus template structure.
     # Overridable from the environment so the HTML model can be A/B-tested
-    # (e.g. qwen3.7-max vs qwen-plus) from Render without a redeploy.
-    # Default intentionally stays qwen-plus-latest until a swap is validated.
-    QWEN_HTML_MODEL = os.getenv("QWEN_HTML_MODEL", "qwen-plus-latest")
+    # from Render without a redeploy.
+    QWEN_HTML_MODEL = os.getenv("QWEN_HTML_MODEL", "qwen3.7-plus")
     QWEN_HTML_MAX_TOKENS = 12000
     # Finish reasons that mean the model hit its output cap (vs. natural stop).
     # OpenAI-compatible providers (DashScope/Qwen, DeepSeek) all use either
@@ -6646,6 +6649,10 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
                         ],
                         "temperature": temperature,
                         "max_tokens": mt,
+                        # The 3.7+/4 models reason by default, and that
+                        # reasoning is billed against max_tokens. HTML
+                        # generation needs the whole budget for output.
+                        "enable_thinking": False,
                     }
                 )
                 if r.status_code == 200:

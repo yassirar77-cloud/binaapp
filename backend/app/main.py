@@ -1524,7 +1524,8 @@ async def call_qwen(prompt: str) -> Optional[str]:
                     "Content-Type": "application/json"
                 },
                 json={
-                    "model": "qwen-plus",
+                    "model": "qwen3.7-plus",
+                    "enable_thinking": False,
                     "messages": [
                         {"role": "system", "content": "You are a Malaysian copywriter. Output only valid HTML code."},
                         {"role": "user", "content": prompt}

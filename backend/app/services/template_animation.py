@@ -179,7 +179,8 @@ async def add_template_animation(html: str, template_id: str) -> str:
                     "Content-Type": "application/json",
                 },
                 json={
-                    "model": "qwen-max",
+                    "model": "qwen4-max",
+                    "enable_thinking": False,
                     "messages": [
                         {
                             "role": "system",

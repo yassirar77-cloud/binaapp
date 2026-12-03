@@ -101,7 +101,7 @@ DEEPSEEK_MODEL=deepseek-v4-flash  # Expert tier: DEEPSEEK_MODEL_PRO=deepseek-v4-
 # Get from: https://dashscope.console.aliyun.com
 QWEN_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 QWEN_API_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1
-QWEN_MODEL=qwen-max  # or: qwen-plus (faster/cheaper)
+QWEN_MODEL=qwen4-max  # or: qwen3.7-plus (faster/cheaper)
 
 # Stability AI (Food Image Generation)
 # Get from: https://platform.stability.ai → API Keys

@@ -19,8 +19,9 @@ QWEN_API_KEY = os.getenv("QWEN_API_KEY")
 # Use separate QWEN_VL variables for vision/moderation
 QWEN_VL_API_URL = os.getenv("QWEN_VL_API_URL", "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation")
 # qwen-vl-plus / qwen-vl-max no longer exist on DashScope international
-# ("Model not exist", HTTP 404). qwen3-vl-plus is the current vision model.
-QWEN_VL_MODEL = os.getenv("QWEN_VL_MODEL", "qwen3-vl-plus")
+# ("Model not exist", HTTP 404), and qwen3-vl-plus is retired on 2027-03-01.
+# qwen3.8-flash takes image and video input on the same endpoint.
+QWEN_VL_MODEL = os.getenv("QWEN_VL_MODEL", "qwen3.8-flash")
 
 #: Shown when the check itself could not run. The image is NOT allowed in
 #: that case: "could not check" must never mean "safe".
@@ -157,7 +158,8 @@ async def check_image_safety(image_data: bytes = None, image_url: str = None) ->
                 ]
             },
             "parameters": {
-                "max_tokens": 300
+                "max_tokens": 300,
+                "enable_thinking": False
             }
         }
 
@@ -253,8 +255,8 @@ async def moderate_uploaded_image(file_content: bytes, filename: str = "") -> di
 
 def moderation_video_model() -> str:
     """The Qwen vision model that watches an uploaded clip. Its own setting
-    because it must be one that takes video input; ``qwen3-vl-plus`` does."""
-    return os.getenv("QWEN_VL_VIDEO_MODEL", "qwen3-vl-plus").strip() or "qwen3-vl-plus"
+    because it must be one that takes video input; ``qwen3.8-flash`` does."""
+    return os.getenv("QWEN_VL_VIDEO_MODEL", "qwen3.8-flash").strip() or "qwen3.8-flash"
 
 
 async def check_video_safety(video_url: str) -> dict:
@@ -284,7 +286,7 @@ async def check_video_safety(video_url: str) -> dict:
                 {"role": "user", "content": [{"video": video_url}, {"text": MODERATION_PROMPT}]}
             ]
         },
-        "parameters": {"max_tokens": 300},
+        "parameters": {"max_tokens": 300, "enable_thinking": False},
     }
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:

@@ -179,7 +179,8 @@ async def call_qwen(prompt: str) -> Optional[str]:
                 "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
                 headers={"Authorization": f"Bearer {QWEN_API_KEY}", "Content-Type": "application/json"},
                 json={
-                    "model": "qwen-max",
+                    "model": "qwen4-max",
+                    "enable_thinking": False,
                     "messages": [
                         {
                             "role": "system",

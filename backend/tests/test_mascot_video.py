@@ -226,7 +226,7 @@ class TestVideoModeration:
         assert verdict["is_safe"] is False and not verdict.get("unavailable")
         assert verdict["detected_categories"] == ["violence"]
         sent = calls[0]
-        assert sent["json"]["model"] == "qwen3-vl-plus"
+        assert sent["json"]["model"] == "qwen3.8-flash"
         assert sent["json"]["input"]["messages"][0]["content"][0] == {"video": "oss://x/clip.mp4"}
         assert sent["headers"]["X-DashScope-OssResourceResolve"] == "enable"
 
@@ -314,7 +314,7 @@ class TestDriver:
         assert row["cost"] == 1.04  # metered: 10.4 billed seconds at 720P
         assert row["consent_at"]
         # one temp upload per model: moderation, then the render
-        assert [c.kwargs["model"] for c in upload.await_args_list] == ["qwen3-vl-plus", "wan3.0-video"]
+        assert [c.kwargs["model"] for c in upload.await_args_list] == ["qwen3.8-flash", "wan3.0-video"]
         kwargs = submit.await_args.kwargs
         assert kwargs["video_url"] == "oss://tmp/clip.mp4"
         assert kwargs["reference_image_urls"][0].startswith("data:image/png;base64,")
