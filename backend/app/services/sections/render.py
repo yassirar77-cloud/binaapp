@@ -1,11 +1,13 @@
 """Section renderers. Each returns an HTML fragment that uses only the
 classes ``theme.render_css`` defines. No layout decisions are made by a
-model anywhere in this file."""
+model anywhere in this file: the plan picks which hero composition a page
+with a photo gets (``Theme.hero``) and the rest follows from the merchant's
+own data (a photo or none, items or none, an address or none)."""
 
 from __future__ import annotations
 
 import re
-from typing import Dict, List
+from typing import Dict, List, Sequence, Tuple
 from urllib.parse import quote
 
 from app.services.sections.copy import Copy
@@ -17,6 +19,14 @@ MAPS_SLOT_ID = "binaapp-maps-slot"
 CONTACT_SLOT_ID = "binaapp-contact-slot"
 
 AI_LABEL = {"ms": "Gambar hiasan", "en": "Image for illustration"}
+
+#: Category jump links appear from this many named categories.
+MIN_CATEGORIES_FOR_JUMP_LINKS = 3
+#: Rows in the photo-less hero's "from the menu" card.
+HERO_CARD_ROWS = 3
+#: A headline longer than this many characters is set one step smaller on
+#: a wider measure, so it breaks into two or three lines, not five.
+LONG_HEADLINE_FROM = 38
 
 # ---------------------------------------------------------------------------
 # Icons (inline SVG, currentColor)
@@ -32,11 +42,21 @@ ICONS: Dict[str, str] = {
     "gift": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7h-2.2A3 3 0 0 0 15 2.5c-1.2 0-2.3.8-3 2-.7-1.2-1.8-2-3-2A3 3 0 0 0 6.2 7H4a2 2 0 0 0-2 2v2h20V9a2 2 0 0 0-2-2zM9 4.5c.6 0 1.4.8 1.9 2.5H9a1.3 1.3 0 0 1 0-2.5zm6 0a1.3 1.3 0 0 1 0 2.5h-1.9c.5-1.7 1.3-2.5 1.9-2.5zM3 13v7a2 2 0 0 0 2 2h6v-9H3zm10 9h6a2 2 0 0 0 2-2v-7h-8v9z"/></svg>',
     "tag": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.4 11.6 12.4 2.6A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7c0 .5.2 1 .6 1.4l9 9a2 2 0 0 0 2.8 0l7-7a2 2 0 0 0 0-2.8zM6.5 8A1.5 1.5 0 1 1 6.5 5a1.5 1.5 0 0 1 0 3z"/></svg>',
     "menu": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>',
+    "arrow": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.3 5.3 12 6.7l4.3 4.3H4v2h12.3L12 17.3l1.3 1.4L20 12z"/></svg>',
     "sparkle": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l1.8 5.7L19.5 9.5l-5.7 1.8L12 17l-1.8-5.7L4.5 9.5l5.7-1.8L12 2zm7 12l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9L19 14z"/></svg>',
     "instagram": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 2h9A5.5 5.5 0 0 1 22 7.5v9a5.5 5.5 0 0 1-5.5 5.5h-9A5.5 5.5 0 0 1 2 16.5v-9A5.5 5.5 0 0 1 7.5 2zm0 2A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-9A3.5 3.5 0 0 0 16.5 4h-9zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm5.3-2.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z"/></svg>',
     "facebook": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 22v-8h2.7l.4-3.2h-3.1V8.8c0-.9.3-1.6 1.6-1.6h1.7V4.4c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.4V14h2.8v8h3.3z"/></svg>',
     "tiktok": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 2c.3 2.3 1.6 3.7 3.9 3.9v3.3c-1.4 0-2.7-.4-3.9-1.2v6.6a5.9 5.9 0 1 1-5-5.8v3.4a2.5 2.5 0 1 0 1.7 2.4V2h3.3z"/></svg>',
 }
+
+#: Closes the phone menu after a link is chosen, on a tap outside it and on
+#: Escape. The menu itself is a <details>: it opens without any script.
+DRAWER_SCRIPT = (
+    '<script id="binaapp-sections-js">(function(){var d=document.querySelector(".bs-drawer");if(!d)return;'
+    'd.addEventListener("click",function(e){if(e.target.closest("a"))d.removeAttribute("open")});'
+    'document.addEventListener("click",function(e){if(d.open&&!d.contains(e.target))d.removeAttribute("open")});'
+    'document.addEventListener("keydown",function(e){if(e.key==="Escape")d.removeAttribute("open")})})();</script>'
+)
 
 
 def icon(name: str) -> str:
@@ -87,6 +107,21 @@ def catalogue_words(spec: SiteSpec) -> Dict[str, str]:
     return {"nav": s["nav_products"], "heading": s["heading_products"], "cta": s["cta_view_products"]}
 
 
+def named_categories(spec: SiteSpec) -> List[str]:
+    """The merchant's category names, in the order the menu block shows them."""
+    seen: List[str] = []
+    for it in spec.items:
+        cat = (it.category or "").strip()
+        if cat and cat not in seen:
+            seen.append(cat)
+    return seen
+
+
+def category_anchor(index: int) -> str:
+    """The id the menu block gives its ``index``-th category heading (1-based)."""
+    return f"menu-cat-{index}"
+
+
 def primary_cta(spec: SiteSpec, *, on_dark: bool = False, in_nav: bool = False) -> str:
     """The WhatsApp CTA: icon + label, always."""
     from app.services.whatsapp_prefill import default_prefill
@@ -109,63 +144,138 @@ def secondary_cta(spec: SiteSpec, *, on_dark: bool = False) -> str:
     return f'<a class="{cls}" href="#about">{icon("sparkle")}{esc(s["nav_about"])}</a>'
 
 
+def _head(title: str, lead: str = "") -> str:
+    """A section heading: title, accent rule, optional lead."""
+    lead_html = f'<p class="bs-lead">{esc(lead)}</p>' if lead else ""
+    return f'<div class="bs-head"><h2 class="bs-h2">{esc(title)}</h2><div class="bs-rule" aria-hidden="true"></div>{lead_html}</div>'
+
+
+def _section_cls(base: str, alt: bool) -> str:
+    return f"bs-section{' bs-alt' if alt else ''}{' ' + base if base else ''}"
+
+
+def _page_links(spec: SiteSpec) -> List[Tuple[str, str]]:
+    s = strings(spec)
+    links: List[Tuple[str, str]] = []
+    if spec.has_menu:
+        links.append(("#menu", catalogue_words(spec)["nav"]))
+    links.append(("#about", s["nav_about"]))
+    if spec.address:
+        links.append(("#location", s["nav_location"]))
+    links.append(("#contact", s["nav_contact"]))
+    return links
+
+
 # ---------------------------------------------------------------------------
 # Sections
 # ---------------------------------------------------------------------------
 
 def render_nav(spec: SiteSpec) -> str:
-    s = strings(spec)
-    words = catalogue_words(spec)
+    """Brand, page links (desktop), the WhatsApp CTA and, on phones, a
+    menu button that opens the same links plus the CTA with its label."""
     brand_inner = (
         f'<img src="{esc(spec.logo_url)}" alt="{esc(spec.business_name)}" width="120" height="40">'
         if spec.logo_url else ""
     ) + f"<span>{esc(spec.business_name)}</span>"
-    links: List[str] = []
-    if spec.has_menu:
-        links.append(f'<li><a href="#menu">{esc(words["nav"])}</a></li>')
-    links.append(f'<li><a href="#about">{esc(s["nav_about"])}</a></li>')
-    if spec.address:
-        links.append(f'<li><a href="#location">{esc(s["nav_location"])}</a></li>')
-    links.append(f'<li><a href="#contact">{esc(s["nav_contact"])}</a></li>')
+    pages = _page_links(spec)
+    links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in pages)
     cta = primary_cta(spec, in_nav=True) if spec.wa_digits else ""
+    open_label = "Open menu" if spec.lang == "en" else "Buka menu"
+    drawer_links = "".join(f'<a class="bs-drawer-link" href="{href}">{esc(label)}</a>' for href, label in pages)
+    drawer = (
+        f'<details class="bs-drawer"><summary aria-label="{esc(open_label)}">{icon("menu")}</summary>'
+        f'<div class="bs-drawer-panel">{drawer_links}{primary_cta(spec) if spec.wa_digits else ""}</div></details>'
+    )
     return (
         '<header class="bs-nav" id="top"><div class="bs-wrap">'
         f'<a class="bs-brand" href="#top">{brand_inner}</a>'
-        f'<nav aria-label="Menu utama"><ul class="bs-nav-links">{"".join(links)}</ul></nav>'
-        f"{cta}</div></header>"
+        f'<nav aria-label="Menu utama"><ul class="bs-nav-links">{links}</ul></nav>'
+        f'<div class="bs-nav-end">{cta}{drawer}</div></div></header>'
     )
 
 
-def render_hero(spec: SiteSpec, copy: Copy) -> str:
+def _hero_notes(spec: SiteSpec) -> str:
+    notes: List[str] = []
+    if spec.is_24h:
+        notes.append(icon("clock") + ("Open 24 hours" if spec.lang == "en" else "Buka 24 jam"))
+    elif spec.hours:
+        notes.append(icon("clock") + esc(spec.hours))
+    town = town_of(spec.address)
+    if town:
+        notes.append(icon("pin") + esc(town))
+    return f'<div class="bs-hero-note">{"".join(f"<span>{n}</span>" for n in notes)}</div>' if notes else ""
+
+
+def hero_card_items(spec: SiteSpec, limit: int = HERO_CARD_ROWS) -> Sequence:
+    """The merchant's own items for the photo-less hero: signature items
+    first, then menu order. Nothing is ranked or invented."""
+    signature = [it for it in spec.items if it.signature]
+    rest = [it for it in spec.items if not it.signature]
+    return (signature + rest)[:limit]
+
+
+def _hero_card(spec: SiteSpec) -> str:
+    rows = hero_card_items(spec)
+    if not rows:
+        return ""
+    if spec.is_food:
+        title = "From our menu" if spec.lang == "en" else "Dari menu kami"
+    else:
+        title = "What we offer" if spec.lang == "en" else "Antara tawaran kami"
+    lis = []
+    for it in rows:
+        price = f'<span class="bs-hero-card-price">{esc(it.price)}</span>' if spec.show_prices and it.price else ""
+        lis.append(f'<li><span class="bs-hero-card-name">{esc(it.name)}</span>{price}</li>')
+    more = ""
+    if len(spec.items) > len(rows):
+        n = len(spec.items)
+        label = f"See all {n}" if spec.lang == "en" else f"Lihat semua {n} pilihan"
+        more = f'<a class="bs-hero-card-more" href="#menu">{esc(label)}{icon("arrow")}</a>'
+    return (
+        f'<aside class="bs-hero-card" aria-label="{esc(title)}"><span class="bs-hero-card-title">{esc(title)}</span>'
+        f'<ul>{"".join(lis)}</ul>{more}</aside>'
+    )
+
+
+def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover") -> str:
+    """Three compositions from one set of parts:
+
+    * a photo and ``hero="cover"``: the photo fills the section under a
+      scrim, copy over it;
+    * a photo and ``hero="split"``: copy on the page colour, the photo
+      framed beside it (under it on a phone);
+    * no photo: the solid hero, with up to three of the merchant's own
+      items in a card beside the copy when there is a menu.
+    """
     has_photo = bool(spec.hero_url)
-    cls = "bs-hero" + ("" if has_photo else " bs-hero-solid")
-    media = ""
-    if has_photo:
-        label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>' if spec.hero_illustrative else ""
-        media = (
-            f'<div class="bs-hero-media"><img src="{esc(spec.hero_url)}" alt="{esc(spec.business_name)}" '
-            f'width="1600" height="900" fetchpriority="high">{label}</div><div class="bs-hero-scrim"></div>'
-        )
+    split = has_photo and hero == "split"
+    over_photo = has_photo and not split
     kicker = f'<span class="bs-kicker">{esc(copy.kicker)}</span>' if copy.kicker else ""
     ctas = []
     if spec.wa_digits:
-        ctas.append(primary_cta(spec, on_dark=has_photo))
-    ctas.append(secondary_cta(spec, on_dark=has_photo))
-    notes: List[str] = []
-    if spec.is_24h:
-        notes.append(("Open 24 hours" if spec.lang == "en" else "Buka 24 jam"))
-    elif spec.hours:
-        notes.append(esc(spec.hours))
-    town = town_of(spec.address)
-    if town:
-        notes.append(esc(town))
-    note_html = f'<div class="bs-hero-note">{"".join(f"<span>{n}</span>" for n in notes)}</div>' if notes else ""
-    return (
-        f'<section class="{cls}" id="home">{media}<div class="bs-wrap">{kicker}'
-        f'<h1 class="bs-h1">{esc(copy.headline)}</h1>'
+        ctas.append(primary_cta(spec, on_dark=over_photo))
+    ctas.append(secondary_cta(spec, on_dark=over_photo))
+    h1_cls = "bs-h1 bs-h1-long" if len(copy.headline or "") >= LONG_HEADLINE_FROM else "bs-h1"
+    text = (
+        f'<div class="bs-hero-copy">{kicker}<h1 class="{h1_cls}">{esc(copy.headline)}</h1>'
         f'<p class="bs-sub">{esc(copy.subheadline)}</p>'
-        f'<div class="bs-cta-row">{"".join(ctas)}</div>{note_html}</div></section>'
+        f'<div class="bs-cta-row">{"".join(ctas)}</div>{_hero_notes(spec)}</div>'
     )
+    if not has_photo:
+        card = _hero_card(spec)
+        wrap_cls = "bs-wrap bs-has-card" if card else "bs-wrap"
+        return f'<section class="bs-hero bs-hero-solid" id="home"><div class="{wrap_cls}">{text}{card}</div></section>'
+    label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>' if spec.hero_illustrative else ""
+    media = (
+        f'<div class="bs-hero-media"><img src="{esc(spec.hero_url)}" alt="{esc(spec.business_name)}" '
+        f'width="1600" height="900" fetchpriority="high">{label}</div>'
+    )
+    if split:
+        return (
+            f'<section class="bs-hero" id="home" data-hero="split"><div class="bs-wrap">{text}'
+            f'<div class="bs-hero-figure">{media}</div></div></section>'
+        )
+    return f'<section class="bs-hero" id="home">{media}<div class="bs-hero-scrim"></div><div class="bs-wrap">{text}</div></section>'
 
 
 def render_options_strip(spec: SiteSpec) -> str:
@@ -186,49 +296,70 @@ def render_banners(spec: SiteSpec) -> str:
     return f'<section class="bs-banners" id="info"><div class="bs-wrap">{"".join(cards)}</div></section>'
 
 
-def render_menu_section(spec: SiteSpec, copy: Copy) -> str:
-    """The heading and an EMPTY slot; ``menu_fidelity`` renders the cards."""
+def render_menu_section(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str:
+    """The heading, the category jump links and an EMPTY slot;
+    ``menu_fidelity`` renders the items."""
     if not spec.has_menu:
         return ""
     words = catalogue_words(spec)
-    lead = f'<p class="bs-lead">{esc(copy.menu_lead)}</p>' if copy.menu_lead else ""
+    cats = named_categories(spec)
+    jump = ""
+    if len(cats) >= MIN_CATEGORIES_FOR_JUMP_LINKS:
+        label = "Categories" if spec.lang == "en" else "Kategori"
+        links = "".join(f'<a href="#{category_anchor(i)}">{esc(c)}</a>' for i, c in enumerate(cats, 1))
+        jump = f'<nav class="bs-cats" aria-label="{esc(label)}">{links}</nav>'
     return (
-        f'<section class="bs-section" id="menu"><div class="bs-wrap"><h2 class="bs-h2">{esc(words["heading"])}</h2>'
-        f'<div class="bs-rule" aria-hidden="true"></div>{lead}<div id="{MENU_SLOT_ID}"></div></div></section>'
+        f'<section class="{_section_cls("", alt)}" id="menu"><div class="bs-wrap">{_head(words["heading"], copy.menu_lead)}'
+        f'{jump}<div id="{MENU_SLOT_ID}"></div></div></section>'
     )
 
 
-def render_coming_soon(spec: SiteSpec) -> str:
+def render_coming_soon(spec: SiteSpec, *, alt: bool = True) -> str:
     if not spec.coming_soon:
         return ""
     title = "Coming soon" if spec.lang == "en" else "Akan datang"
     items = "".join(f"<li>{esc(i)}</li>" for i in spec.coming_soon[:12])
     return (
-        f'<section class="bs-section bs-alt" id="coming-soon"><div class="bs-wrap"><h2 class="bs-h2">{esc(title)}</h2>'
-        f'<div class="bs-rule" aria-hidden="true"></div><ul class="bs-soon-list">{items}</ul></div></section>'
+        f'<section class="{_section_cls("", alt)}" id="coming-soon"><div class="bs-wrap">{_head(title)}'
+        f'<ul class="bs-soon-list">{items}</ul></div></section>'
     )
 
 
-def render_about(spec: SiteSpec, copy: Copy) -> str:
+def about_facts(spec: SiteSpec) -> List[Tuple[str, str]]:
+    """Countable facts about the business, all from the merchant's data.
+    Shown only as a row of two or more: one number alone reads as filler."""
+    en = spec.lang == "en"
+    facts: List[Tuple[str, str]] = []
+    if spec.has_menu:
+        n = len(spec.items)
+        if spec.is_food:
+            facts.append((str(n), "items on the menu" if en else "pilihan dalam menu"))
+        else:
+            facts.append((str(n), "products & services" if en else "produk & servis"))
+        cats = named_categories(spec)
+        if len(cats) >= 2:
+            facts.append((str(len(cats)), "categories" if en else "kategori"))
+    if spec.is_24h:
+        facts.append(("24h", "open every day" if en else "buka setiap hari"))
+    if spec.delivery_available:
+        facts.append(("Delivery" if en else "Hantar", "we deliver" if en else "penghantaran tersedia"))
+    return facts if len(facts) >= 2 else []
+
+
+def render_about(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str:
     paras = "".join(f"<p>{esc(p)}</p>" for p in copy.about_paragraphs)
     photo = ""
     if spec.about_url:
         label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>' if spec.about_illustrative else ""
         photo = f'<div class="bs-about-photo"><img src="{esc(spec.about_url)}" alt="{esc(spec.business_name)}" loading="lazy" width="800" height="600">{label}</div>'
-    facts: List[str] = []
-    if spec.has_menu:
-        n = len(spec.items)
-        facts.append(f'<div class="bs-fact"><strong>{n}</strong><span>{"items on the menu" if spec.lang == "en" else "pilihan dalam menu"}</span></div>' if spec.is_food
-                     else f'<div class="bs-fact"><strong>{n}</strong><span>{"products & services" if spec.lang == "en" else "produk & servis"}</span></div>')
-    if spec.is_24h:
-        facts.append(f'<div class="bs-fact"><strong>24h</strong><span>{"open every day" if spec.lang == "en" else "buka setiap hari"}</span></div>')
-    if spec.delivery_available:
-        facts.append(f'<div class="bs-fact"><strong>{"Delivery" if spec.lang == "en" else "Hantar"}</strong><span>{"we deliver" if spec.lang == "en" else "penghantaran tersedia"}</span></div>')
-    facts_html = f'<div class="bs-about-facts">{"".join(facts)}</div>' if facts else ""
+    facts = "".join(f'<div class="bs-fact"><strong>{esc(v)}</strong><span>{esc(k)}</span></div>' for v, k in about_facts(spec))
+    facts_html = f'<div class="bs-about-facts">{facts}</div>' if facts else ""
     wrap_cls = "bs-wrap" + (" bs-has-photo" if photo else "")
     return (
-        f'<section class="bs-section bs-about" id="about"><div class="{wrap_cls}">'
-        f'<div class="bs-about-text"><h2 class="bs-h2">{esc(copy.about_title)}</h2><div class="bs-rule" aria-hidden="true"></div>{paras}{facts_html}</div>'
+        f'<section class="{_section_cls("bs-about", alt)}" id="about"><div class="{wrap_cls}">'
+        f'<div class="bs-about-text"><div class="bs-about-head"><h2 class="bs-h2">{esc(copy.about_title)}</h2>'
+        f'<div class="bs-rule" aria-hidden="true"></div></div>'
+        f'<div class="bs-about-body">{paras}{facts_html}</div></div>'
         f"{photo}</div></section>"
     )
 
@@ -248,7 +379,7 @@ def _info_rows(spec: SiteSpec) -> str:
     return "".join(rows)
 
 
-def render_location(spec: SiteSpec) -> str:
+def render_location(spec: SiteSpec, *, alt: bool = True) -> str:
     """Address card + the maps slot. The slot is filled by
     ``TemplateService.inject_google_maps`` (iframe + Maps/Waze buttons);
     the ``bs-map`` box never clips it."""
@@ -256,13 +387,16 @@ def render_location(spec: SiteSpec) -> str:
         return ""
     s = strings(spec)
     map_html = f'<div class="bs-map"><div id="{MAPS_SLOT_ID}"></div></div>' if spec.include_maps else ""
+    grid_cls = "bs-grid" if map_html else "bs-grid bs-solo"
     return (
-        f'<section class="bs-section bs-alt bs-location" id="location"><div class="bs-wrap"><h2 class="bs-h2">{esc(s["heading_location"])}</h2>'
-        f'<div class="bs-rule" aria-hidden="true"></div><div class="bs-grid"><div class="bs-info-card">{_info_rows(spec)}</div>{map_html}</div></div></section>'
+        f'<section class="{_section_cls("bs-location", alt)}" id="location"><div class="bs-wrap">{_head(s["heading_location"])}'
+        f'<div class="{grid_cls}"><div class="bs-info-card">{_info_rows(spec)}</div>{map_html}</div></div></section>'
     )
 
 
 def render_contact(spec: SiteSpec, copy: Copy) -> str:
+    """The closing band: one message, the ways to reach the business, and
+    the booking form's slot."""
     s = strings(spec)
     ctas: List[str] = []
     if spec.wa_digits:
@@ -274,26 +408,23 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
         f'<a class="bs-btn bs-btn-ghost" href="{esc(url)}" target="_blank" rel="noopener">{icon(name)}{esc(name.title())}</a>'
         for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
     )
-    info = "" if spec.address else f'<div class="bs-info-card" style="max-width:36rem;margin:1.5rem auto 0">{_info_rows(spec)}</div>'
-    form_slot = f'<div id="{CONTACT_SLOT_ID}" style="max-width:36rem;margin:2rem auto 0"></div>' if spec.include_contact_form else ""
+    info = "" if spec.address else f'<div class="bs-info-card">{_info_rows(spec)}</div>'
+    form_slot = f'<div id="{CONTACT_SLOT_ID}"></div>' if spec.include_contact_form else ""
+    row = f'<div class="bs-cta-row">{"".join(ctas)}{socials}</div>' if (ctas or socials) else ""
     return (
-        f'<section class="bs-section bs-contact" id="contact"><div class="bs-wrap"><h2 class="bs-h2">{esc(s["heading_contact"])}</h2>'
-        f'<div class="bs-rule" aria-hidden="true"></div><p class="bs-lead">{esc(copy.contact_lead)}</p>'
-        f'<div class="bs-cta-row">{"".join(ctas)}{socials}</div>{info}{form_slot}</div></section>'
+        f'<section class="bs-section bs-contact" id="contact"><div class="bs-wrap">{_head(s["heading_contact"], copy.contact_lead)}'
+        f"{row}{info}{form_slot}</div></section>"
     )
 
 
 def render_footer(spec: SiteSpec, copy: Copy) -> str:
+    """Brand + tagline, page links, contact details, then a closing row.
+    The closing row is the footer's LAST container on purpose: the
+    payment QR is inserted before the footer's last ``</div>`` and so
+    lands beside the copyright line."""
     s = strings(spec)
-    words = catalogue_words(spec)
     brand = (f'<img src="{esc(spec.logo_url)}" alt="" width="120" height="40">' if spec.logo_url else "") + f"<span>{esc(spec.business_name)}</span>"
-    links: List[str] = []
-    if spec.has_menu:
-        links.append(f'<li><a href="#menu">{esc(words["nav"])}</a></li>')
-    links.append(f'<li><a href="#about">{esc(s["nav_about"])}</a></li>')
-    if spec.address:
-        links.append(f'<li><a href="#location">{esc(s["nav_location"])}</a></li>')
-    links.append(f'<li><a href="#contact">{esc(s["nav_contact"])}</a></li>')
+    links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in _page_links(spec))
     contact: List[str] = []
     if spec.wa_digits:
         contact.append(f'<li><a href="{esc(wa_link(spec.wa_digits, ""))}" target="_blank" rel="noopener">WhatsApp {esc(spec.phone_display)}</a></li>')
@@ -307,12 +438,19 @@ def render_footer(spec: SiteSpec, copy: Copy) -> str:
         badges = "".join(f"<span>{esc(s['payment_cod'] if p == 'cod' else s['payment_qr'])}</span>" for p in spec.payment_methods if p in ("cod", "qr"))
         if badges:
             pay = f'<div class="bs-footer-pay">{badges}</div>'
+    social = "".join(
+        f'<a href="{esc(url)}" target="_blank" rel="noopener" aria-label="{esc(name.title())}">{icon(name)}</a>'
+        for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
+    )
+    social_html = f'<div class="bs-footer-social">{social}</div>' if social else ""
+    tagline = f'<p class="bs-footer-tag">{esc(copy.tagline)}</p>' if copy.tagline else ""
     import datetime as _dt
     year = _dt.date.today().year
+    links_title = s["nav_menu"] if spec.is_food else ("Explore" if spec.lang == "en" else "Pautan")
     return (
-        '<footer class="bs-footer" id="footer"><div class="bs-wrap">'
-        f'<div><a class="bs-brand" href="#top">{brand}</a><p>{esc(copy.tagline)}</p>{pay}</div>'
-        f'<div><h4>{esc(s["nav_menu"] if spec.is_food else "Pautan")}</h4><ul>{"".join(links)}</ul></div>'
+        '<footer class="bs-footer" id="footer"><div class="bs-wrap bs-footer-grid">'
+        f'<div><a class="bs-brand" href="#top">{brand}</a>{tagline}{pay}{social_html}</div>'
+        f'<div><h4>{esc(links_title)}</h4><ul>{links}</ul></div>'
         f'<div><h4>{esc(s["heading_contact"])}</h4><ul>{"".join(contact)}</ul></div>'
-        f'</div><div class="bs-footer-bottom">© {year} {esc(spec.business_name)}. {esc(s["footer_rights"])}.</div></footer>'
+        f'</div><div class="bs-wrap bs-footer-end"><p class="bs-footer-bottom">© {year} {esc(spec.business_name)}. {esc(s["footer_rights"])}.</p></div></footer>'
     )

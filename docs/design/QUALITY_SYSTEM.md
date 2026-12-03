@@ -32,6 +32,66 @@ footer. The model contributes exactly two things:
   rating) falls back to deterministic copy built from the merchant's own
   sentences.
 
+**Composer v2 (2026-12).** The sections are the same; what the code can
+now carry out of the plan is much wider, so two merchants in the same
+vertical no longer get the same page in different colours:
+
+- *The plan decides the layout.* A validated `layout` block
+  (`align: left|center`, `tone: bold|quiet`, `surface: soft|outline|editorial`)
+  plus `hero_treatment`, `type.scale` and `type.display_weight` reach the
+  page (`theme_from_plan`). Unknown values fall back to what the direction
+  implies; the merchant's style chip still outranks the plan's surface.
+- *Three heroes.* `cover` (copy over a scrimmed photo), `split` (copy on
+  the page colour, the photo framed beside it) and the photo-less solid
+  hero, which shows up to three of the merchant's own items and prices in
+  a card. No photo always means the solid hero.
+- *Every colour is precomputed.* `derived_colours()` mixes tints, lines,
+  the order pill, the contact band and the footer ink in Python and checks
+  each text/fill pair for AA. No `color-mix()`: the gate reads rgb only.
+  A brand colour too light for text (signboard yellow) is still used for
+  fills through `--accent-fill`.
+- *A repaint stays coherent.* Because those colours are precomputed,
+  `theme_patcher.apply_theme` (Design Studio, the light/dark guard) calls
+  `refresh_colour_tokens` after it rewrites the base tokens: the derived
+  ones are recomputed and contrast-checked exactly as a fresh build would
+  write them. Without it a new palette would sit on the old palette's tints.
+- *Fonts load.* The Google Fonts link asks only for weights the family
+  serves (`served_weights`); single-weight display faces (Archivo Black,
+  Instrument Serif) used to be requested at 700/800 and silently fell back
+  to a system font.
+- *Phone navigation.* A `<details>` drawer with every page link; the
+  WhatsApp button stays in the bar, and a long shop name wraps instead of
+  being cut with "…".
+- *The menu reads like a menu.* `render_menu_block(layout="smart")`:
+  photographed items are cards, the rest a two-column price list, long
+  photo menus become thumbnail rows on a phone, and menus with three or
+  more categories get jump links. Every item still appears exactly once.
+  The default layout (freeform pages, already-published sites) is unchanged.
+- *Rhythm.* Menu, coming-soon, about and location alternate between the
+  page colour and the surface colour; the contact section is a full-width
+  band in the plan's tone; the footer closes on its own row.
+- *Copy.* A stricter brief (a headline is a promise, not the shop's name;
+  no filler openers), headings are never cut with "…" (kept whole within
+  30% of the limit, else the fallback), and the footer line is always a
+  finished sentence.
+
+Pages carry `<meta name="generator" content="binaapp-composer v2"
+data-variant data-hero data-align data-tone>`. Existing published sites
+are not rewritten; they take the new design when regenerated. The gate's
+photo-free hero repair handles all three compositions, and the gate's own
+calibration page (`scripts/gate_calibration.py`) is now built by the
+composer with real photo slots instead of being patched together.
+Pinned by `tests/test_composer_v2.py`.
+
+**Who writes the plan and the copy.** glm-5.4 first whenever a Z.ai key is
+set (the plan at `reasoning_effort: high`, the copy at `low`), each under
+its own time limit that never exceeds 60% of the step, then DeepSeek, then
+the library plan / fallback copy. A request for several plans in one reply
+(the style previews) reasons at `low` inside a longer step: three plans at
+`high` ran past 40s when measured, 16-37s at `low`. glm-5.4's contract is
+`thinking: {type: "enabled"}` plus a separate `reasoning_effort`
+(`low|high|max`); the older `thinking.type` values are rejected with a 400.
+
 **Flag.** `BINAAPP_PAGE_MODE=deterministic` (default) composes;
 `BINAAPP_PAGE_MODE=freeform` runs the previous model-writes-everything
 pipeline with all its guards, untouched. Multi-style previews are composed
@@ -293,7 +353,13 @@ no restart, memory flat at 185–231 MB of 2 GB.
 | Variable | Default | Meaning |
 |---|---|---|
 | `BINAAPP_PAGE_MODE` | `deterministic` | `deterministic` composes pages from data; `freeform` runs the model-writes-everything pipeline and its guards |
-| `AI_COPY_TIMEOUT_SECONDS` / `AI_COPY_MAX_TOKENS` / `AI_COPY_TEMPERATURE` | `45` / `900` / `0.7` | the copy call (DeepSeek flash → GLM → Qwen); on timeout the fallback copy ships |
+| `AI_COPY_TIMEOUT_SECONDS` / `AI_COPY_MAX_TOKENS` / `AI_COPY_TEMPERATURE` | `45` / `900` / `0.7` | the copy step (GLM → DeepSeek flash → Qwen); on timeout the fallback copy ships |
+| `AI_COPY_USE_GLM` | `true` | GLM writes the copy first when `ZAI_API_KEY` is set; `false` = DeepSeek first |
+| `AI_COPY_GLM_TIMEOUT_SECONDS` / `AI_COPY_GLM_MAX_TOKENS` / `AI_COPY_REASONING_EFFORT` | `25` / `3000` / `low` | GLM's turn inside the copy step (reasoning tokens count against the cap) |
+| `AI_DESIGN_PLAN_USE_GLM` | `true` | GLM writes the design plan first when `ZAI_API_KEY` is set; `false` = DeepSeek first |
+| `AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS` / `AI_DESIGN_PLAN_GLM_MAX_TOKENS` / `AI_DESIGN_PLAN_REASONING_EFFORT` | `40` / `6000` / `high` | GLM's turn inside the plan step |
+| `AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS` / `AI_DESIGN_PLAN_MULTI_GLM_TIMEOUT_SECONDS` / `AI_DESIGN_PLAN_MULTI_REASONING_EFFORT` | `100` / `60` / `low` | the same, when several plans are asked for in one reply (style previews) |
+| `GLM_EFFORT_MODELS` / `GLM_REASONING_EFFORT` | `glm-5.4` / `low` | model-name prefixes that take `thinking: enabled` + `reasoning_effort`, and the level used when a call names none |
 | `VISUAL_GATE_MODE` | `enforce` | `enforce`: a failing page never ships (auto-fix → regenerate once → fail the job); `warn`: report only; `off`: no browser |
 | `VISUAL_GATE_VISION_MODEL` | `qwen3-vl-plus` | the reviewer on DashScope (`QWEN_API_KEY`); GLM-4.5V on Z.ai is the fallback |
 | `VISUAL_GATE_RENDER_TIMEOUT_SECONDS` / `VISUAL_GATE_VISION_TIMEOUT_SECONDS` | `40` / `60` | per-render and per-review caps |
