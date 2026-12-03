@@ -14,6 +14,12 @@
     "include_maps": true,
     "include_whatsapp": true,
     "include_contact_form": false,
+    "promo_text": "Set sarapan roti canai + teh tarik RM5 setiap hari sebelum 10 pagi",
+    "testimonials": [
+      {"text": "Roti canai dia rangup di luar, lembut di dalam. Kuah dhal pun pekat.", "name": "Hafiz, SS2", "rating": 5},
+      {"text": "Tempat lepak tengah malam paling selesa, parking pun senang.", "name": "Mei Ling", "rating": 4},
+      {"text": "Teh tarik kaw, memang tak pernah mengecewakan.", "name": "Encik Rahman"}
+    ],
     "description": "Restoran mamak 24 jam di SS2 Petaling Jaya sejak dulu. Roti canai dibuat segar setiap pagi, teh tarik kaw, nasi kandar dengan 20 jenis lauk, mee goreng mamak dan maggi goreng. Ada ruang keluarga berhawa dingin dan parking luas. Delivery dalam 5km caj RM3.00.",
     "menu_items": [
       {"name": "Roti Canai Kosong", "price": "1.50", "category": "Roti"},
@@ -36,5 +42,5 @@
       {"name": "Sirap Bandung", "price": "3.00", "category": "Minuman"}
     ]
   },
-  "expect": {"min_items": 18, "chips": 0, "banners": 1, "coming_soon": 0, "map": true, "vertical": "food", "is_24h": true, "hero_forbid": ["burger", "fries", "kraft paper"], "hero_require": ["roti"]}
+  "expect": {"min_items": 18, "chips": 0, "banners": 1, "coming_soon": 0, "map": true, "vertical": "food", "is_24h": true, "promo": true, "testimonials": 3, "faq": 4, "hero_forbid": ["burger", "fries", "kraft paper"], "hero_require": ["roti"]}
 }

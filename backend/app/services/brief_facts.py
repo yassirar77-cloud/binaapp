@@ -233,3 +233,191 @@ def inject_notes_block(html: str, facts: Sequence[KeyFact], language: str = "ms"
             at = inner if inner != -1 and not html[inner + 6:close].strip() else close
             return html[:at] + block + html[at:], True
     return _mf._insert_before_footer(html, block), True
+
+
+# ---------------------------------------------------------------------------
+# Content the merchant wrote for a section of its own: a running promotion,
+# customer testimonials, questions with their answers. Kept apart from
+# ``extract_key_facts`` (whose facts must appear on EVERY page): these feed
+# the composer's optional sections and are shown only as the merchant wrote
+# them. Nothing here is completed, summarised or invented.
+# ---------------------------------------------------------------------------
+
+PROMO_MIN_CHARS = 8
+PROMO_MAX_CHARS = 200
+QUOTE_MIN_CHARS = 4
+QUOTE_MAX_CHARS = 320
+QA_MAX_QUESTION = 140
+QA_MAX_ANSWER = 320
+
+_PROMO_RE = re.compile(
+    r"\b(?:promo(?:si|tions?)?|diskaun|discounts?|potongan\s+harga|harga\s+(?:istimewa|promosi)|"
+    r"tawaran\s+(?:istimewa|hebat|terhad|khas)|special\s+offers?|limited[\s-]time|"
+    r"beli\s+\d+\s+(?:\w+\s+)?(?:percuma|free)\s+\d+|buy\s+\d+\s+(?:get\s+)?(?:free\s+)?\d+(?:\s+free)?|"
+    r"kod\s+promo|promo\s+code|jualan\s+(?:murah|hebat|gudang|raya)|"
+    r"(?:mega|raya|merdeka|year[\s-]end|clearance|flash)\s+sale)\b"
+    r"|(?<![\d.])\d{1,2}\s?%\s*(?:off|diskaun|discount|potongan)\b",
+    re.IGNORECASE,
+)
+_PROMO_NEGATED_RE = re.compile(
+    r"\b(?:tiada|takde|tak\s+ada|no|tanpa|bukan|without)\s+(?:sebarang\s+|any\s+)?(?:promo\w*|diskaun|discounts?|tawaran)\b",
+    re.IGNORECASE,
+)
+_PROMO_LABEL_RE = re.compile(r"^\s*(?:promo(?:si|tion)?s?|tawaran(?:\s+istimewa)?|special\s+offers?)\s*[:\-–—]\s*", re.IGNORECASE)
+#: A sentence that only qualifies the promotion before it: its period or
+#: its conditions.
+_PROMO_DETAIL_RE = re.compile(
+    r"^(?:sah\b|valid\b|sehingga\b|hingga\b|until\b|till\b|terhad\b|limited\b|tertakluk\b|subject\s+to\b|t\s?&\s?c\b|terma\b|while\s+stocks?\b|selagi\s+stok\b)",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class BriefPromo:
+    text: str              # the merchant's sentence, without a leading "Promo:" label
+    detail: str = ""       # the validity / conditions sentence that followed it
+
+
+def extract_promos(*texts: Optional[str], limit: int = 2) -> List[BriefPromo]:
+    """Promotions the brief states, each as the merchant's own sentence.
+    A sentence that is already a refill or charge fact is left to its own
+    banner. A sentence too long to be a banner line is skipped, never cut."""
+    out: List[BriefPromo] = []
+    seen = set()
+    for brief in texts:
+        if not brief:
+            continue
+        taken = {f.text for f in extract_key_facts(brief) if f.kind in ("refill", "charge", "level", "coming_soon")}
+        for line in re.split(r"[\r\n]+", str(brief)):
+            sents = _sentences(line)
+            for i, sent in enumerate(sents):
+                if not _PROMO_RE.search(sent) or _PROMO_NEGATED_RE.search(sent) or _COMING_RE.search(sent):
+                    continue
+                if any(sent == t or t in sent for t in taken):
+                    continue
+                text = _PROMO_LABEL_RE.sub("", sent).strip()
+                if not (PROMO_MIN_CHARS <= len(text) <= PROMO_MAX_CHARS):
+                    continue
+                key = text.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                detail = ""
+                if i + 1 < len(sents) and _PROMO_DETAIL_RE.match(sents[i + 1]) and len(sents[i + 1]) <= PROMO_MAX_CHARS:
+                    detail = sents[i + 1]
+                out.append(BriefPromo(text=text, detail=detail))
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+@dataclass
+class BriefQuote:
+    text: str
+    name: str = ""
+
+
+_QUOTE_HEADER_RE = re.compile(
+    r"^\s*(?:testimoni(?:al)?s?|ulasan(?:\s+pelanggan)?|maklum\s*balas(?:\s+pelanggan)?|(?:customer\s+)?reviews?|kata\s+pelanggan)\b\s*[:\-–—]?\s*(.*)$",
+    re.IGNORECASE,
+)
+_QUOTED_RE = re.compile(
+    r"[\"“”‘’']\s*(?P<text>[^\"“”]{%d,%d}?)\s*[\"“”’']\s*(?:[-–—~]+|oleh\b|by\b|,)\s*(?P<name>[^\"“”\n;|]{2,40})" % (QUOTE_MIN_CHARS, QUOTE_MAX_CHARS),
+    re.IGNORECASE,
+)
+
+
+def _clean_quote_name(name: str) -> str:
+    name = re.sub(r"\s+", " ", str(name or "")).strip(" .,-–—~")
+    return name if re.search(r"[A-Za-z]", name) else ""
+
+
+def extract_testimonials(*texts: Optional[str], limit: int = 6) -> List[BriefQuote]:
+    """Customer quotes the merchant typed into the brief. Only the explicit
+    form is read: a "Testimoni" / "Ulasan" / "Review" label, then one or
+    more quoted sentences each followed by who said it::
+
+        Testimoni: "Sambal dia memang padu" - Kak Ana
+        Ulasan pelanggan:
+        - "Servis laju, harga berpatutan" — Encik Faiz
+
+    A quote without a name, or praise outside such a block, is never
+    turned into a testimonial."""
+    out: List[BriefQuote] = []
+    seen = set()
+    for brief in texts:
+        if not brief:
+            continue
+        in_block = False
+        for raw in re.split(r"\r?\n", str(brief)):
+            line = raw.strip()
+            if not line:
+                in_block = False
+                continue
+            header = _QUOTE_HEADER_RE.match(_BULLET_RE.sub("", line))
+            body = header.group(1) if header else (line if in_block else "")
+            if header:
+                in_block = True
+            found = False
+            for m in _QUOTED_RE.finditer(body):
+                text = re.sub(r"\s+", " ", m.group("text")).strip()
+                name = _clean_quote_name(m.group("name"))
+                if not name or len(text) < QUOTE_MIN_CHARS:
+                    continue
+                found = True
+                key = text.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(BriefQuote(text=text, name=name))
+                if len(out) >= limit:
+                    return out
+            if in_block and not header and not found:
+                in_block = False
+    return out
+
+
+#: A spelled-out label may end in ":", "." , ")" or "-"; the one-letter
+#: forms only in ":" ("a) …" and "S. Ali" are a list item and a name).
+_Q_LABEL_RE = re.compile(r"^\s*(?:(?:soalan|question)\s*\d*\s*[:.)\-]|[sq]\s*\d*\s*:)\s*(.+)$", re.IGNORECASE)
+_A_LABEL_RE = re.compile(r"^\s*(?:(?:jawapan|jawab|answer)\s*\d*\s*[:.)\-]|[ja]\s*\d*\s*:)\s*(.+)$", re.IGNORECASE)
+_A_INLINE_RE = re.compile(r"\s+(?:(?:jawapan|jawab|answer)\s*[:\-]|[ja]\s*:)\s*", re.IGNORECASE)
+
+
+def extract_qa_pairs(*texts: Optional[str], limit: int = 6) -> List[Tuple[str, str]]:
+    """``(question, answer)`` pairs written as a labelled pair: a
+    "Soalan:" / "S:" / "Q:" line followed by its "Jawapan:" / "J:" / "A:"
+    line (or both on one line). Only a pair with both halves counts."""
+    out: List[Tuple[str, str]] = []
+    seen = set()
+    for brief in texts:
+        if not brief:
+            continue
+        question = ""
+        for raw in re.split(r"\r?\n", str(brief)):
+            line = _BULLET_RE.sub("", raw.strip())
+            if not line:
+                continue
+            q = _Q_LABEL_RE.match(line)
+            if q:
+                rest = q.group(1).strip()
+                # "S: …? J: …" on one line
+                inline = _A_INLINE_RE.split(rest, maxsplit=1)
+                if len(inline) == 2 and inline[0].strip() and inline[1].strip():
+                    question, answer = inline[0].strip(), inline[1].strip()
+                else:
+                    question = rest
+                    continue
+            else:
+                a = _A_LABEL_RE.match(line)
+                if not (a and question):
+                    question = ""
+                    continue
+                answer = a.group(1).strip()
+            if question and answer and len(question) <= QA_MAX_QUESTION and len(answer) <= QA_MAX_ANSWER and question.lower() not in seen:
+                seen.add(question.lower())
+                out.append((question, answer))
+                if len(out) >= limit:
+                    return out
+            question = ""
+    return out

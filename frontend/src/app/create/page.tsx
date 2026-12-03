@@ -33,6 +33,10 @@ import {
 import { checkCreateWebsiteAllowed } from '@/lib/quota'
 import { GENERATION_POLL_INTERVAL_MS, afterSleep, initialLiveness, observePoll, pollGiveUpMessage, pollVerdict } from '@/lib/generationPoll'
 import { normalizePriceInput } from '@/lib/priceInput'
+import {
+  emptyTestimonialRow, promoForRequest, testimonialsForRequest, PROMO_MAX_TEXT, TESTIMONIAL_MAX_NAME,
+  TESTIMONIAL_MAX_ROWS, TESTIMONIAL_MAX_TEXT, type TestimonialRow,
+} from '@/lib/socialProof'
 import { parseMenuPaste, rowsForRequest, categoriesOf, saveMenuRows, loadMenuRows, clearMenuRows, slugMismatchWarning, type MenuRow } from '@/lib/menuRows'
 import { looksLikeMenuPaste, firstLineOf, suggestSubdomain, portraitPoster, posterWarning, generateBlockedReason, gatePreviewFromStatus, gatePreviewLine, type GatePreview, type ImageRole } from '@/lib/createGuards'
 import {
@@ -537,6 +541,8 @@ export default function CreatePage() {
     setInstagram('')
     setFacebook('')
     setTiktok('')
+    setPromoText('')
+    setTestimonialRows([])
     setDeliveryArea('')
     setDeliveryFee('')
     setMinimumOrder('')
@@ -570,6 +576,13 @@ export default function CreatePage() {
   const [instagram, setInstagram] = useState('')
   const [facebook, setFacebook] = useState('')
   const [tiktok, setTiktok] = useState('')
+
+  // Optional sections of the generated site: the merchant's own promotion
+  // line and their customers' words. Sent verbatim; never written for them.
+  const [promoText, setPromoText] = useState('')
+  const [testimonialRows, setTestimonialRows] = useState<TestimonialRow[]>([])
+  const updateTestimonialRow = (index: number, patch: Partial<TestimonialRow>) =>
+    setTestimonialRows(rows => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
 
   // Handle QR image upload
   const handleQRUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1419,6 +1432,10 @@ export default function CreatePage() {
           hero_image_prompt: heroImagePrompt.trim() || undefined,
           logo: logoUrl || undefined,
           menu_items: menuItemsForGeneration,
+          // The merchant's own promotion line and customer testimonials:
+          // rendered word for word, and absent when left empty.
+          promo_text: promoForRequest(promoText),
+          testimonials: testimonialsForRequest(testimonialRows),
           // STRICT IMAGE CONTROL: Send explicit image choice
           image_choice: finalImageChoice,
           color_mode: colorMode,
@@ -2791,6 +2808,9 @@ export default function CreatePage() {
                     )
                   })}
                 </div>
+                <div style={{ fontSize: 12, color: '#86869A', lineHeight: 1.45, marginTop: 8 }}>
+                  Gambar tanpa nama item (suasana kedai, hasil kerja) dipaparkan sebagai galeri di laman anda — muat naik sekurang-kurangnya 3.
+                </div>
                 {(() => {
                   const named = uploadedImages.gallery.filter(g => (g.name || '').trim()).length
                   const photoIdx = uploadedImages.gallery.findIndex(g => g.url && !(g.name || '').trim())
@@ -2983,6 +3003,87 @@ export default function CreatePage() {
                 </div>
               </div>
             )}
+
+            {/* Promotion + testimonials: optional, shown word for word */}
+            <div className="cr-sub-card float-in">
+              <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 4 }}>
+                ⭐ Promosi &amp; testimoni <span style={{ fontSize: 12, fontWeight: 400, color: '#86869A' }}>(pilihan)</span>
+              </div>
+              <div style={{ fontSize: 12, color: '#86869A', lineHeight: 1.45, marginBottom: 12 }}>
+                Dipaparkan tepat seperti yang anda taip. Biarkan kosong jika tiada — kami tidak akan mereka promosi atau testimoni.
+              </div>
+              <label htmlFor="binaapp-promo-text" style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Promosi semasa</label>
+              <input
+                id="binaapp-promo-text"
+                type="text"
+                className="cr-input"
+                placeholder="cth: Beli 2 set, percuma 1 air setiap Jumaat"
+                maxLength={PROMO_MAX_TEXT}
+                value={promoText}
+                onChange={(e) => setPromoText(e.target.value.slice(0, PROMO_MAX_TEXT))}
+              />
+              <div style={{ fontSize: 12, color: '#86869A', margin: '14px 0 6px' }}>Testimoni pelanggan</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {testimonialRows.map((row, i) => (
+                  <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid rgba(255,255,255,.08)', borderRadius: 12 }}>
+                    <textarea
+                      className="cr-input"
+                      aria-label={`Testimoni ${i + 1}`}
+                      placeholder="Apa kata pelanggan anda? cth: Sambal dia memang padu, mesti repeat."
+                      rows={2}
+                      maxLength={TESTIMONIAL_MAX_TEXT}
+                      value={row.text}
+                      onChange={(e) => updateTestimonialRow(i, { text: e.target.value.slice(0, TESTIMONIAL_MAX_TEXT) })}
+                      style={{ resize: 'vertical', minHeight: 64, lineHeight: 1.45 }}
+                    />
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className="cr-input"
+                        aria-label={`Nama pelanggan ${i + 1}`}
+                        placeholder="Nama pelanggan (cth: Kak Ana)"
+                        maxLength={TESTIMONIAL_MAX_NAME}
+                        value={row.name}
+                        onChange={(e) => updateTestimonialRow(i, { name: e.target.value.slice(0, TESTIMONIAL_MAX_NAME) })}
+                        style={{ flex: '1 1 160px', minWidth: 0 }}
+                      />
+                      <select
+                        className="cr-input"
+                        aria-label={`Bintang ${i + 1}`}
+                        value={row.rating}
+                        onChange={(e) => updateTestimonialRow(i, { rating: e.target.value })}
+                        style={{ flex: '0 0 auto', width: 'auto' }}
+                      >
+                        <option value="">Tiada bintang</option>
+                        <option value="5">5 bintang</option>
+                        <option value="4">4 bintang</option>
+                        <option value="3">3 bintang</option>
+                        <option value="2">2 bintang</option>
+                        <option value="1">1 bintang</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="cr-btn"
+                        onClick={() => setTestimonialRows(rows => rows.filter((_, j) => j !== i))}
+                        style={{ padding: '8px 12px', fontSize: 12, background: 'rgba(255,255,255,.06)', color: '#F5F5FA' }}
+                      >
+                        Buang
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {testimonialRows.length < TESTIMONIAL_MAX_ROWS && (
+                  <button
+                    type="button"
+                    className="cr-btn"
+                    onClick={() => setTestimonialRows(rows => [...rows, emptyTestimonialRow()])}
+                    style={{ alignSelf: 'flex-start', padding: '8px 14px', fontSize: 13, background: 'rgba(255,255,255,.06)', color: '#F5F5FA' }}
+                  >
+                    + Tambah testimoni
+                  </button>
+                )}
+              </div>
+            </div>
 
             {/* Delivery Settings expand */}
             {selectedFeatures.deliverySystem && (

@@ -117,7 +117,10 @@ def test_composed_page_carries_every_fact_and_item(panglima):
     assert 'id="binaapp-maps-slot"' in html and 'id="binaapp-contact-slot"' in html
     assert "{{" not in html and "[ISI" not in html
     # Section order for a restaurant
-    assert section_order(spec) == ["nav", "hero", "options", "banners", "menu", "coming_soon", "about", "location", "contact", "footer"]
+    assert section_order(spec) == [
+        "nav", "hero", "options", "promo", "banners", "menu", "coming_soon", "about", "gallery", "testimonials",
+        "faq", "location", "contact", "footer",
+    ]
     for sec_id in ("home", "options", "info", "menu", "coming-soon", "about", "location", "contact", "footer"):
         assert f'id="{sec_id}"' in html, sec_id
 
@@ -158,7 +161,7 @@ def test_non_food_vertical_order_and_words(panglima):
     spec = build_spec(req)
     assert spec.vertical == "salon" and not spec.option_chips and not spec.banners
     html = compose_page(spec, theme_from_plan(None), fallback_copy(spec))
-    assert section_order(spec)[:3] == ["nav", "hero", "banners"]
+    assert section_order(spec)[:4] == ["nav", "hero", "promo", "banners"]
     text = _visible(html)
     assert "Servis & Harga" in text and "Lihat servis" in text and "WhatsApp Kami" in text
 

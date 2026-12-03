@@ -274,6 +274,15 @@ def derived_colours(theme: Theme) -> Dict[str, str]:
         band_btn_bg, band_btn_fg = primary, theme.on_primary
         band_line = mix(text, band_bg, 0.26)
         band_rule = theme.accent_fill or theme.accent
+    # The promotion band: the accent as a fill, shifted a shade when
+    # neither white nor near-black text would be readable on it.
+    promo_bg = theme.accent_fill or theme.accent
+    promo_fg = _on(promo_bg)
+    away = "#FFFFFF" if promo_fg == "#111111" else "#000000"
+    for share in (0.06, 0.12, 0.18, 0.26, 0.36):
+        if contrast_ratio(promo_fg, promo_bg) >= AA_TEXT:
+            break
+        promo_bg = mix(away, theme.accent_fill or theme.accent, share)
     if theme.dark:
         ink = mix(bg, "#000000", 0.55)
     else:
@@ -295,6 +304,8 @@ def derived_colours(theme: Theme) -> Dict[str, str]:
         "band_btn_fg": band_btn_fg,
         "band_line": band_line,
         "band_rule": band_rule,
+        "promo_bg": promo_bg,
+        "promo_fg": promo_fg,
         "ink": ink,
         "nav_bg": rgba(bg, 0.9),
         "accent_soft": rgba(theme.accent_fill or theme.accent, 0.22),
@@ -614,6 +625,19 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-banner svg{box-sizing:content-box;width:1.3rem;height:1.3rem;flex:0 0 auto;padding:.65rem;border-radius:var(--btn-radius);background:var(--pill-bg);fill:var(--pill-fg)}
 .bs-banner strong{display:block;font-family:var(--font-heading);font-weight:var(--hw);font-size:1.05rem;letter-spacing:var(--track);margin-bottom:.15rem}
 .bs-banner p{color:var(--text-muted);font-size:.95rem;line-height:1.55}
+/* promotion band: the merchant's own offer, on the accent */
+.bs-promo{padding:clamp(1.5rem,4vw,2.5rem) 0 0}
+.bs-promo-card{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;gap:1.4rem;padding:clamp(1.5rem,3.5vw,2.4rem) clamp(1.25rem,3.5vw,2.6rem);background:var(--promo-bg);color:var(--promo-fg);border-radius:var(--radius-lg)}
+.bs-promo-card::before{content:"";position:absolute;z-index:-1;top:0;right:0;width:min(30rem,75%);height:100%;opacity:.16;background-image:radial-gradient(currentColor 1.5px,transparent 1.6px);background-size:20px 20px;-webkit-mask-image:linear-gradient(250deg,#000 0%,transparent 78%);mask-image:linear-gradient(250deg,#000 0%,transparent 78%)}
+.bs-promo-body{min-width:0}
+.bs-promo-tag{display:inline-flex;align-items:center;gap:.5rem;font-weight:700;font-size:.78rem;line-height:1.3;letter-spacing:.14em;text-transform:uppercase}
+.bs-promo-tag svg{width:1rem;height:1rem;flex:0 0 auto;fill:currentColor}
+.bs-promo-text{margin-top:.65rem;font-family:var(--font-heading);font-weight:var(--hw);font-size:clamp(1.35rem,1.1rem + 1.4vw,2.1rem);line-height:1.2;letter-spacing:var(--track);max-width:32ch;text-wrap:balance}
+.bs-promo-text.bs-promo-long{font-size:clamp(1.12rem,1rem + .7vw,1.45rem);line-height:1.38;max-width:50ch}
+.bs-promo-detail{margin-top:.65rem;font-size:.95rem;line-height:1.5;max-width:50ch}
+.bs-promo-cta{flex:0 0 auto;min-width:0}
+.bs-promo .bs-btn-wa{width:100%;background:var(--promo-fg);color:var(--promo-bg);border-color:var(--promo-fg);box-shadow:0 14px 30px -16px rgba(0,0,0,.45)}
+@media (min-width:768px){.bs-promo-card{flex-direction:row;align-items:center;justify-content:space-between;gap:2.5rem}.bs-promo .bs-btn-wa{width:auto}}
 /* category jump links */
 .bs-cats{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem;margin:0 0 clamp(2rem,4vw,3rem)}
 .bs-cats a{display:inline-flex;align-items:center;min-height:2.6rem;padding:.45rem 1.05rem;border:1px solid var(--line-strong);border-radius:var(--btn-radius);font-size:.92rem;font-weight:600;text-decoration:none;color:var(--text-color);transition:background-color .15s ease,border-color .15s ease,color .15s ease}
@@ -689,6 +713,62 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-about .bs-wrap:not(.bs-has-photo) .bs-about-text{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);column-gap:clamp(2.5rem,6vw,5rem);align-items:start}
 .bs-about .bs-wrap:not(.bs-has-photo) .bs-about-body{margin-top:.35rem}
 }
+/* gallery: the merchant's photos, a grid drawn for their count */
+.bs-gal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(.5rem,1.2vw,1rem)}
+.bs-gal-item{position:relative;margin:0;min-width:0;overflow:hidden;aspect-ratio:1/1;background:var(--tint-2);border:var(--card-border);border-radius:var(--radius)}
+.bs-gal-item img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+@media (hover:hover){.bs-gal-item:hover img{transform:scale(1.045)}}
+/* an odd count leads with one wide photo, so the last row is never short */
+.bs-gal-3 .bs-gal-item:first-child,.bs-gal-5 .bs-gal-item:first-child{grid-column:1 / -1;aspect-ratio:16/10}
+@media (min-width:768px){
+.bs-gal-2 .bs-gal-item{aspect-ratio:4/3}
+.bs-gal-3{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.bs-gal-3 .bs-gal-item{aspect-ratio:4/3}
+.bs-gal-3 .bs-gal-item:first-child{grid-column:1;grid-row:1 / span 2;aspect-ratio:auto}
+.bs-gal-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bs-gal-4 .bs-gal-item{aspect-ratio:4/5}
+.bs-gal-5{grid-template-columns:repeat(4,minmax(0,1fr))}
+.bs-gal-5 .bs-gal-item:first-child{grid-column:1 / span 2;grid-row:1 / span 2;aspect-ratio:auto}
+.bs-gal-6{grid-template-columns:repeat(3,minmax(0,1fr))}
+.bs-gal-6 .bs-gal-item{aspect-ratio:4/3}
+.bs-gal-8{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+/* testimonials: the customer's words, as supplied */
+.bs-quotes{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(1rem,2vw,1.5rem)}
+@media (min-width:768px){.bs-quotes-2,.bs-quotes-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:768px) and (max-width:1023px){.bs-quotes-3 .bs-quote:last-child:nth-child(odd){grid-column:1 / -1}}
+@media (min-width:1024px){.bs-quotes-3{grid-template-columns:repeat(6,minmax(0,1fr))}.bs-quotes-3 .bs-quote{grid-column:span 2}.bs-quotes-3.bs-quotes-5 .bs-quote:nth-child(n+4){grid-column:span 3}}
+.bs-quote{position:relative;display:flex;flex-direction:column;gap:1rem;margin:0;min-width:0;padding:clamp(1.4rem,2.5vw,2rem);background:var(--surface-color);border:var(--card-border);border-radius:var(--radius);box-shadow:var(--card-shadow)}
+.bs-alt .bs-quote{background:var(--bg-color)}
+.bs-quote-mark svg{display:block;width:2rem;height:2rem;fill:var(--accent-fill)}
+.bs-stars{display:flex;gap:.15rem}
+.bs-star svg{display:block;width:1.05rem;height:1.05rem;fill:var(--accent-fill)}
+.bs-star.bs-star-off svg{fill:var(--line-strong)}
+.bs-quote blockquote{flex:1 1 auto;margin:0}
+.bs-quote blockquote p{font-size:1.0625rem;line-height:1.65;color:var(--text-color)}
+.bs-quote-who{display:flex;align-items:center;gap:.75rem;padding-top:1rem;border-top:1px solid var(--line)}
+.bs-quote-initial{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:2.5rem;height:2.5rem;border-radius:var(--btn-radius);background:var(--pill-bg);color:var(--pill-fg);font-family:var(--font-heading);font-weight:var(--hw);font-size:1rem;line-height:1}
+.bs-quote-name{min-width:0;font-weight:700;line-height:1.3}
+/* one quote alone is set large, without the card */
+.bs-quotes-1{max-width:46rem;margin:0 auto}
+.bs-quotes-1 .bs-quote{align-items:center;text-align:center;padding:0;background:transparent;border:0;box-shadow:none}
+.bs-quotes-1 .bs-quote blockquote p{font-family:var(--font-heading);font-weight:var(--hw);font-size:clamp(1.3rem,1.1rem + 1.1vw,1.9rem);line-height:1.4;letter-spacing:var(--track)}
+.bs-quotes-1 .bs-quote-who{justify-content:center;padding-top:.25rem;border-top:0}
+/* questions: native disclosure rows */
+.bs-faq-body{max-width:50rem;margin:0 auto}
+.bs-faq-list{border-top:1px solid var(--line-strong)}
+.bs-faq-item{border-bottom:1px solid var(--line-strong)}
+.bs-faq-item summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:1.25rem;min-height:3.75rem;padding:1.05rem 0;cursor:pointer;font-family:var(--font-heading);font-weight:var(--hw);font-size:clamp(1.05rem,1rem + .3vw,1.2rem);line-height:1.35;letter-spacing:var(--track);color:var(--text-color)}
+.bs-faq-item summary::-webkit-details-marker{display:none}
+.bs-faq-item summary span{min-width:0}
+.bs-faq-item summary svg{box-sizing:content-box;flex:0 0 auto;width:1.1rem;height:1.1rem;padding:.45rem;border-radius:var(--btn-radius);background:var(--pill-bg);fill:var(--pill-fg);transition:transform .2s ease}
+.bs-faq-item[open] summary svg{transform:rotate(180deg)}
+.bs-faq-answer{padding:0 3.25rem 1.4rem 0}
+.bs-faq-answer p{color:var(--text-muted);font-size:1.0625rem;line-height:1.7;max-width:42rem}
+.bs-faq-more{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .6rem;margin-top:1.5rem;color:var(--text-muted)}
+.bs-faq-more a{display:inline-flex;align-items:center;gap:.45rem;min-height:2.75rem;font-weight:700;color:var(--primary-color);text-decoration:none}
+.bs-faq-more a svg{width:1.15rem;height:1.15rem;flex:0 0 auto;fill:currentColor}
+@media (hover:hover){.bs-faq-more a:hover{text-decoration:underline;text-underline-offset:.2em}}
 /* location */
 .bs-location .bs-grid{display:grid;gap:clamp(1.5rem,3vw,2.5rem);grid-template-columns:minmax(0,1fr)}
 @media (min-width:900px){.bs-location .bs-grid{grid-template-columns:minmax(0,5fr) minmax(0,7fr);align-items:start}}
@@ -760,6 +840,11 @@ _ALIGN_LEFT_CSS = """
 .bs-cats{justify-content:flex-start}
 .bs-soon-list{justify-content:flex-start}
 .bs-strip .bs-wrap{justify-content:flex-start}
+.bs-quotes-1{margin-left:0}
+.bs-quotes-1 .bs-quote{align-items:flex-start;text-align:left}
+.bs-quotes-1 .bs-quote-who{justify-content:flex-start}
+.bs-faq-body{margin-left:0}
+@media (min-width:900px){.bs-faq .bs-wrap{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);column-gap:clamp(2rem,5vw,4.5rem);align-items:start}.bs-faq .bs-head{display:block;margin-bottom:0;position:sticky;top:6rem}.bs-faq-body{max-width:none;margin:0}}
 .bs-contact .bs-head{display:block;max-width:44rem;margin-left:auto;margin-right:auto;text-align:center}
 .bs-contact .bs-head .bs-rule,.bs-contact .bs-head .bs-lead{margin-left:auto;margin-right:auto}
 """
@@ -792,6 +877,11 @@ h1,h2,h3,h4{text-transform:uppercase}
 #menu .binaapp-menu-block .bmf-card.bmf-signature{border:3px solid var(--text-color);box-shadow:6px 6px 0 var(--accent-fill)}
 #menu .binaapp-menu-block .bmf-list .bmf-card,#menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature{border:0;border-bottom:2px solid var(--text-color);box-shadow:none}
 .bs-about-facts{border-top:2px solid var(--text-color)}
+.bs-promo-card{border:2px solid var(--text-color);box-shadow:5px 5px 0 var(--text-color)}
+.bs-promo .bs-btn-wa{border-color:var(--promo-fg);box-shadow:none}
+.bs-quote-initial,.bs-faq-item summary svg{border:2px solid var(--text-color)}
+.bs-faq-list{border-top:2px solid var(--text-color)}
+.bs-faq-item{border-bottom:2px solid var(--text-color)}
 .bs-contact .bs-btn-wa,.bs-contact .bs-btn-ghost{border-color:var(--band-fg);box-shadow:4px 4px 0 var(--band-fg)}
 .bs-contact .bs-btn-ghost{background:transparent}
 @media (hover:hover){.bs-btn:hover{transform:translate(-2px,-2px)}}
@@ -804,6 +894,8 @@ _EDITORIAL_CSS = """
 .bs-btn{letter-spacing:.01em}
 .bs-banner{box-shadow:none}
 .bs-info-card{box-shadow:none}
+.bs-quote{box-shadow:none}
+.bs-quote-mark svg,.bs-star svg{fill:var(--text-color)}
 .bs-hero[data-hero="split"] .bs-hero-figure::before,.bs-about .bs-wrap.bs-has-photo .bs-about-photo::before{background:transparent;border:1px solid var(--accent-color)}
 """
 
@@ -825,7 +917,8 @@ def colour_tokens(theme: Theme) -> Dict[str, str]:
         "--cta-dark-bg": d["cta_dark_bg"], "--cta-dark-fg": d["cta_dark_fg"], "--cta-glow": d["cta_glow"],
         "--band-bg": d["band_bg"], "--band-fg": d["band_fg"], "--band-muted": d["band_muted"],
         "--band-btn-bg": d["band_btn_bg"], "--band-btn-fg": d["band_btn_fg"], "--band-line": d["band_line"],
-        "--band-rule": d["band_rule"], "--ink": d["ink"], "--nav-bg": d["nav_bg"],
+        "--band-rule": d["band_rule"], "--promo-bg": d["promo_bg"], "--promo-fg": d["promo_fg"],
+        "--ink": d["ink"], "--nav-bg": d["nav_bg"],
         "--accent-soft": d["accent_soft"], "--dot": d["dot"],
     }
 

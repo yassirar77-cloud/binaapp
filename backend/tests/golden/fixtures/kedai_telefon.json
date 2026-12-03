@@ -13,6 +13,9 @@
     "include_maps": true,
     "include_whatsapp": true,
     "include_contact_form": false,
+    "testimonials": [
+      {"text": "Screen replaced in under an hour and the price was exactly what they quoted.", "name": "Daniel Tan", "rating": 5}
+    ],
     "description": "Mobile Hub Seremban sells new and used phones, accessories and does same-day screen and battery repairs at Seremban Prima. Walk-in repair while you wait, 30 day warranty on every repair. Trade-in accepted. We also do phone wrapping and tempered glass installation.\nComing soon: iPhone trade-in programme, laptop repair.",
     "menu_items": [
       {"name": "Screen Replacement (iPhone 11-13)", "price": "180.00", "category": "Repair"},
@@ -26,5 +29,5 @@
       {"name": "Used Samsung A54", "price": "850.00", "category": "Used Phones"}
     ]
   },
-  "expect": {"min_items": 9, "chips": 0, "banners": 0, "coming_soon": 2, "map": true, "vertical": "general", "language": "en", "hero_forbid": ["camera on a tripod", "burger", "dish", "food"], "hero_require": ["Screen Replacement", "phone"]}
+  "expect": {"min_items": 9, "chips": 0, "banners": 0, "coming_soon": 2, "map": true, "vertical": "general", "language": "en", "testimonials": 1, "faq": 4, "hero_forbid": ["camera on a tripod", "burger", "dish", "food"], "hero_require": ["Screen Replacement", "phone"]}
 }

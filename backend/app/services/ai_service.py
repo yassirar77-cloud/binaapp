@@ -8480,6 +8480,10 @@ IMPORTANT RULES:
             request, image_urls=urls, items=items, ai_image_urls=getattr(self, "_ai_image_urls", None) or (),
             poster_urls=poster_uploads, wa_digits=wa_digits, language=language, color_mode=color_mode,
         )
+        if image_choice == "none":
+            # "No images" means none: the merchant's uploads stay off the
+            # page as a gallery too, not only as the hero and item photos.
+            spec.gallery = []
         theme = theme_from_plan(
             plan, color_mode=color_mode, design_style=getattr(request, "design_style", None),
             brand_colors=getattr(request, "colors", None),

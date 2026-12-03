@@ -27,6 +27,45 @@ class Banner:
 
 
 @dataclass
+class Promo:
+    text: str           # the merchant's own sentence
+    detail: str = ""    # its period / conditions, when the brief gave one
+
+
+@dataclass
+class GalleryPhoto:
+    url: str
+    alt: str = ""
+
+
+@dataclass
+class Testimonial:
+    text: str
+    name: str = ""
+    rating: int = 0     # 1-5 when the merchant gave one; 0 = no stars shown
+
+
+@dataclass
+class Faq:
+    question: str
+    answer: str
+
+
+#: A gallery is a section from this many of the merchant's own photos.
+GALLERY_MIN_PHOTOS = 2
+#: The grids are drawn for these counts; any other count shows the largest
+#: one that fits (seven photos show six).
+GALLERY_COUNTS = (2, 3, 4, 5, 6, 8)
+TESTIMONIALS_MAX = 6
+TESTIMONIAL_MAX_CHARS = 320
+TESTIMONIAL_NAME_MAX = 40
+#: Fewer answers than this is not a section.
+FAQ_MIN = 3
+FAQ_MAX = 8
+PROMO_MAX_CHARS = 200
+
+
+@dataclass
 class SiteSpec:
     business_name: str
     vertical: str = "general"
@@ -48,6 +87,10 @@ class SiteSpec:
     option_chips: List[OptionChip] = field(default_factory=list)
     banners: List[Banner] = field(default_factory=list)
     coming_soon: List[str] = field(default_factory=list)
+    promo: Optional[Promo] = None
+    gallery: List[GalleryPhoto] = field(default_factory=list)
+    testimonials: List[Testimonial] = field(default_factory=list)
+    faqs: List[Faq] = field(default_factory=list)
     socials: Dict[str, str] = field(default_factory=dict)
     payment_methods: List[str] = field(default_factory=list)
     delivery_available: bool = False
@@ -76,6 +119,8 @@ class SiteSpec:
             "logo": bool(self.logo_url), "hero": bool(self.hero_url), "about_photo": bool(self.about_url),
             "items": len(self.items), "chips": [c.label for c in self.option_chips],
             "banners": [b.kind for b in self.banners], "coming_soon": list(self.coming_soon),
+            "promo": bool(self.promo), "gallery": len(self.gallery), "testimonials": len(self.testimonials),
+            "faqs": len(self.faqs),
             "socials": sorted(self.socials), "payment": list(self.payment_methods),
         }
 
@@ -133,6 +178,199 @@ def coming_soon_from_facts(facts: Iterable[Any]) -> List[str]:
         if getattr(fact, "kind", "") == "coming_soon":
             return [str(i) for i in (getattr(fact, "items", []) or []) if str(i).strip()]
     return []
+
+
+# ---------------------------------------------------------------------------
+# Optional sections: promotion, gallery, testimonials, questions
+# ---------------------------------------------------------------------------
+
+def _one_line(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def promo_for(request: Any) -> Optional[Promo]:
+    """The promotion band: the text the merchant typed for it, else the
+    first promotion their story states, in their own words. Never both,
+    and never a sentence too long for a banner."""
+    explicit = _one_line(getattr(request, "promo_text", None))
+    if explicit:
+        return Promo(text=explicit) if len(explicit) <= PROMO_MAX_CHARS else None
+    from app.services.brief_facts import extract_promos
+    found = extract_promos(getattr(request, "description", None), limit=1)
+    return Promo(text=found[0].text, detail=found[0].detail) if found else None
+
+
+_CAMERA_NAME_RE = re.compile(
+    r"^(?:img|dsc|dscn|pxl|mvimg|photo|image|gambar|foto|pic|screenshot|whatsapp\s+image|untitled|gallery|galeri)?[\s_\-.\d()]*$"
+    r"|\.(?:jpe?g|png|webp|heic|gif)$",
+    re.IGNORECASE,
+)
+
+
+def _photo_alt(name: str, business_name: str, index: int, lang: str) -> str:
+    """The merchant's own caption when it reads as words ("Suasana kedai"),
+    else a plain numbered description. A camera file name is not a caption."""
+    name = _one_line(name)
+    if name and len(name) <= 80 and not _CAMERA_NAME_RE.search(name):
+        return name
+    word = "photo" if lang == "en" else "gambar"
+    return f"{business_name} – {word} {index}".strip(" –")
+
+
+def gallery_photos(
+    request: Any, *, taken: Iterable[str] = (), items: Sequence[MenuItemSpec] = (), business_name: str = "", lang: str = "ms",
+) -> List[GalleryPhoto]:
+    """The merchant's uploaded photos that no other part of the page uses:
+    not the hero, the about photo or the logo, not a menu item's photo
+    (attached or named after an item), not a poster and never a generated
+    image. Fewer than ``GALLERY_MIN_PHOTOS`` is no gallery."""
+    from app.services.image_roles import same_image
+    used = [u for u in taken if u] + [it.image_url for it in items if it.image_url]
+    item_names = {(it.name or "").strip().lower() for it in items}
+    photos: List[GalleryPhoto] = []
+    for img in (getattr(request, "uploaded_images", None) or []):
+        if isinstance(img, dict):
+            url, name = str(img.get("url") or img.get("URL") or "").strip(), str(img.get("name") or "").strip()
+        else:
+            url, name = str(img or "").strip(), ""
+        if not url or not url.lower().startswith(("http://", "https://", "data:image/")):
+            continue
+        low = name.lower()
+        if "hero" in low or (low and low in item_names):
+            continue
+        if any(same_image(url, u) for u in used):
+            continue
+        used.append(url)
+        photos.append(GalleryPhoto(url=url, alt=_photo_alt(name, business_name, len(photos) + 1, lang)))
+    if len(photos) < GALLERY_MIN_PHOTOS:
+        return []
+    count = max(c for c in GALLERY_COUNTS if c <= len(photos))
+    return photos[:count]
+
+
+def _rating(value: Any) -> int:
+    try:
+        n = int(round(float(str(value).replace(",", ".").strip())))
+    except (TypeError, ValueError):
+        return 0
+    return n if 1 <= n <= 5 else 0
+
+
+def testimonials_for(request: Any) -> List[Testimonial]:
+    """Customer quotes, only ones the merchant supplied: the structured
+    ``testimonials`` list first, then quotes written into the story in the
+    explicit ``Testimoni: "…" - Nama`` form. A quote is shown whole or not
+    at all, and stars only when the merchant gave a rating."""
+    out: List[Testimonial] = []
+    seen = set()
+
+    def add(text: Any, name: Any = "", rating: Any = None) -> None:
+        quote = _one_line(text).strip("\"“”")
+        quote = quote.strip()
+        who = _one_line(name).strip(" -–—~")[:TESTIMONIAL_NAME_MAX].strip()
+        if len(quote) < 4 or len(quote) > TESTIMONIAL_MAX_CHARS or quote.lower() in seen or len(out) >= TESTIMONIALS_MAX:
+            return
+        seen.add(quote.lower())
+        out.append(Testimonial(text=quote, name=who, rating=_rating(rating)))
+
+    for entry in (getattr(request, "testimonials", None) or []):
+        if isinstance(entry, dict):
+            add(entry.get("text") or entry.get("quote") or entry.get("review"), entry.get("name") or entry.get("author"), entry.get("rating"))
+        elif isinstance(entry, str):
+            add(entry)
+        else:
+            add(getattr(entry, "text", ""), getattr(entry, "name", ""), getattr(entry, "rating", None))
+    from app.services.brief_facts import extract_testimonials
+    for quote in extract_testimonials(getattr(request, "description", None)):
+        add(quote.text, quote.name)
+    return out
+
+
+def _sentence(text: str) -> str:
+    text = _one_line(text)
+    return text if not text or text[-1] in ".!?" else text + "."
+
+
+def faqs_for(spec: "SiteSpec", request: Any = None) -> List[Faq]:
+    """Questions a customer asks before ordering, answered ONLY from what
+    the merchant gave: their own question/answer pairs first, then how to
+    order (a WhatsApp number), the hours, the address, the payment methods,
+    delivery, and the charges, refill and spice levels their story states.
+    A fact the merchant did not give has no question. Fewer than
+    ``FAQ_MIN`` answers is no section."""
+    en = spec.lang == "en"
+    out: List[Faq] = []
+    seen = set()
+
+    def add(question: str, answer: str) -> None:
+        q, a = _one_line(question), _one_line(answer)
+        if q and a and q.lower() not in seen and len(out) < FAQ_MAX:
+            seen.add(q.lower())
+            out.append(Faq(q, a))
+
+    if request is not None:
+        from app.services.brief_facts import extract_qa_pairs
+        for q, a in extract_qa_pairs(getattr(request, "description", None)):
+            add(q, a)
+
+    phone = spec.phone_display or spec.wa_digits
+    if spec.wa_digits:
+        if spec.is_food:
+            add("How do I order?" if en else "Macam mana nak buat pesanan?",
+                f"Tap the WhatsApp button on this page and send us your order at {phone}." if en
+                else f"Tekan butang WhatsApp di laman ini dan hantar pesanan anda kepada kami di {phone}.")
+        else:
+            add("How do I book or ask a question?" if en else "Macam mana nak buat tempahan atau bertanya?",
+                f"Tap the WhatsApp button on this page to reach us directly at {phone}." if en
+                else f"Tekan butang WhatsApp di laman ini untuk berhubung terus dengan kami di {phone}.")
+    if spec.is_24h:
+        add("What are your opening hours?" if en else "Bila waktu operasi?",
+            "We are open 24 hours, every day." if en else "Kami buka 24 jam, setiap hari.")
+    elif spec.hours:
+        add("What are your opening hours?" if en else "Bila waktu operasi?",
+            _sentence(f"Our opening hours: {spec.hours}" if en else f"Waktu operasi kami: {spec.hours}"))
+    if spec.address:
+        more = ""
+        if spec.include_maps:
+            more = " A map and directions are in the Location section below." if en else " Peta dan arah ada di bahagian Lokasi di bawah."
+        add("Where are you located?" if en else "Di mana lokasi anda?",
+            _sentence(f"We are at {spec.address}" if en else f"Kami terletak di {spec.address}") + more)
+    methods = [m for m in spec.payment_methods if m in ("cod", "qr")]
+    if methods:
+        if "cod" in methods and "qr" in methods:
+            answer = "We accept cash on delivery (COD) and QR / online payment." if en else "Kami terima bayaran semasa terima (COD) dan QR / bayaran online."
+        elif "cod" in methods:
+            answer = "We accept cash on delivery (COD)." if en else "Kami terima bayaran semasa terima (COD)."
+        else:
+            answer = "We accept QR / online payment." if en else "Kami terima QR / bayaran online."
+        add("How can I pay?" if en else "Apakah cara bayaran yang diterima?", answer)
+    delivery_title = "Delivery" if en else "Penghantaran"
+    takeaway_title = "Take-away" if en else "Bungkus"
+    delivery_note = " ".join(dict.fromkeys(
+        _sentence(b.text) for b in spec.banners if b.kind == "charge" and b.title == delivery_title
+    ))
+    if spec.delivery_available or delivery_note:
+        lead = ("Yes, we deliver." if en else "Ya, kami menyediakan penghantaran.") if spec.delivery_available else ""
+        add("Do you deliver?" if en else "Ada servis penghantaran?", f"{lead} {delivery_note}".strip())
+    # One question per kind of note; two charges of a kind share an answer.
+    notes: Dict[str, List[str]] = {}
+    for b in spec.banners:
+        if b.kind == "refill":
+            question = "Is there a free refill?" if en else "Ada refill percuma?"
+        elif b.kind == "charge" and b.title == takeaway_title:
+            question = "Is there a take-away charge?" if en else "Ada caj untuk bungkus?"
+        elif b.kind == "charge" and b.title != delivery_title:
+            question = "Are there any extra charges?" if en else "Ada caj tambahan?"
+        else:
+            continue
+        notes.setdefault(question, []).append(_sentence(b.text))
+    for question, sentences in notes.items():
+        add(question, " ".join(dict.fromkeys(sentences)))
+    if spec.option_chips:
+        levels = ", ".join(c.label for c in spec.option_chips)
+        add("Can I choose the spice level?" if en else "Boleh pilih tahap pedas?",
+            f"Yes. Choose from: {levels}." if en else f"Boleh. Pilihan: {levels}.")
+    return out if len(out) >= FAQ_MIN else []
 
 
 # ---------------------------------------------------------------------------
@@ -208,8 +446,10 @@ def build_spec(
             is_24h = hours_are_24h(hours)
         except Exception:
             pass
-    return SiteSpec(
-        business_name=str(getattr(request, "business_name", "") or "").strip(),
+    business_name = str(getattr(request, "business_name", "") or "").strip()
+    logo = str(getattr(request, "logo", None) or "").strip()
+    spec = SiteSpec(
+        business_name=business_name,
         vertical=_vertical_for(request),
         language=lang,
         description=str(getattr(request, "description", "") or ""),
@@ -219,7 +459,7 @@ def build_spec(
         address=str(getattr(request, "location_address", None) or "").strip(),
         hours=hours,
         is_24h=is_24h,
-        logo_url=str(getattr(request, "logo", None) or "").strip(),
+        logo_url=logo,
         hero_url=hero or "",
         hero_illustrative=bool(hero and hero in ai_urls),
         about_url=about,
@@ -237,4 +477,11 @@ def build_spec(
         include_contact_form=bool(getattr(request, "include_contact_form", True)),
         design_style=getattr(request, "design_style", None),
         color_mode=str(color_mode or "light"),
+        promo=promo_for(request),
+        gallery=gallery_photos(
+            request, taken=[hero, about, logo, *posters, *ai_urls], items=items, business_name=business_name, lang=lang,
+        ),
+        testimonials=testimonials_for(request),
     )
+    spec.faqs = faqs_for(spec, request)
+    return spec
