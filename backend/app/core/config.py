@@ -122,7 +122,7 @@ class Settings(BaseSettings):
         env="QWEN_API_URL"
     )
     QWEN_MODEL: str = Field(
-        default="qwen-max",  # Qwen Max model (use qwen-plus for faster/cheaper)
+        default="qwen4-max",  # Qwen Max model (use qwen3.7-plus for faster/cheaper)
         env="QWEN_MODEL"
     )
 

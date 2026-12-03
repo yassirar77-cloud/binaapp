@@ -13,7 +13,7 @@ Before a page reaches the merchant it is rendered in a real browser at
 - the map iframe is visible with both direction buttons (when an address
   was given).
 
-Then a vision model (``qwen3-vl-plus``) answers three questions at once:
+Then a vision model (``qwen3.8-flash``) answers three questions at once:
 
 - the page, as overlapping slices of the mobile screenshot: overlapping,
   tilted, cut-off or unreadable elements. A cut-off, an overlap or
@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 MOBILE = (390, 844)
 DESKTOP = (1280, 800)
 RENDER_TIMEOUT_SECONDS = float(os.getenv("VISUAL_GATE_RENDER_TIMEOUT_SECONDS", "40"))
-VISION_MODEL = os.getenv("VISUAL_GATE_VISION_MODEL", "qwen3-vl-plus")
+VISION_MODEL = os.getenv("VISUAL_GATE_VISION_MODEL", "qwen3.8-flash")
 VISION_TIMEOUT_SECONDS = float(os.getenv("VISUAL_GATE_VISION_TIMEOUT_SECONDS", "60"))
 VISION_MAX_TILES = int(os.getenv("VISUAL_GATE_VISION_TILES", "10"))
 MAX_ATTEMPTS = 3  # original → auto-fixed → regenerated

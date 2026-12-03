@@ -60,7 +60,7 @@ def key(monkeypatch):
 def test_default_model_is_one_dashscope_still_serves(monkeypatch):
     # qwen-vl-plus answers "Model not exist"; with the old fail-open handling
     # that silently approved every image.
-    assert svc.QWEN_VL_MODEL == "qwen3-vl-plus"
+    assert svc.QWEN_VL_MODEL == "qwen3.8-flash"
 
 
 async def test_safe_image_is_allowed_and_sent_to_the_configured_model():
