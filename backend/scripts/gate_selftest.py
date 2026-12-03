@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import List
+from typing import List, Sequence
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent
@@ -116,8 +116,17 @@ class PeakSampler:
         self._t.join(timeout=2)
 
 
-def agp_page() -> str:
-    """The composed agp page with the worker's widgets, built offline."""
+def agp_page(*, hero_url: str = "", item_photos: Sequence[str] = ()) -> str:
+    """The composed agp page with the worker's widgets, built offline.
+
+    Built the way a generation builds it: the composer, the menu block in
+    the composed page's own layout, then the worker's widgets. ``hero_url``
+    and ``item_photos`` (one per item, from the first) put photographs on
+    the page for the checks that measure them; the first item photo is
+    labelled illustrative, as a generated one would be.
+    """
+    import dataclasses
+
     from golden_run import FIXTURES_DIR, load_fixture
 
     from app.models.schemas import WebsiteGenerationRequest
@@ -128,9 +137,16 @@ def agp_page() -> str:
     fx = load_fixture(FIXTURES_DIR / "agp.json")
     req = WebsiteGenerationRequest(**fx["request"])
     spec = build_spec(req)
+    if hero_url:
+        spec.hero_url = hero_url
+    if item_photos:
+        spec.items = [
+            dataclasses.replace(item, image_url=item_photos[i], illustrative=(i == 0)) if i < len(item_photos) else item
+            for i, item in enumerate(spec.items)
+        ]
     html = compose_page(spec, theme_from_plan(None, design_style=req.design_style), fallback_copy(spec))
     html, _ = mf.fill_menu_slot(html, mf.render_menu_block(spec.items, language="ms", wa_digits=spec.wa_digits,
-                                                           order_prefill="Assalamualaikum, saya nak order"))
+                                                           order_prefill="Assalamualaikum, saya nak order", layout="smart"))
     ts = TemplateService()
     html = ts.inject_google_maps(html, req.location_address, business_name=req.business_name, language="ms")
     html = ts.inject_whatsapp_button(html, req.whatsapp_number, language="ms", business_type="food")

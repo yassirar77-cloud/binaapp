@@ -27,6 +27,9 @@ WHAT GETS REWRITTEN
    that belong to the page's *current* palette, so unrelated colours survive.
 4. ``<meta name="theme-color">`` (the Android browser-chrome colour).
 5. The Google Fonts ``<link>`` and every reference to the old font families.
+6. On a composed page (``sections/``), every colour DERIVED from the palette
+   (tints, lines, the order pill, the contact band, the footer ink) is
+   recomputed from the new tokens, contrast-checked the way a fresh build is.
 
 SAFETY RULES
 ------------
@@ -498,6 +501,19 @@ def apply_theme(
 
         if not (hex_count or var_count or tw_count):
             result.notes.append("no_colour_tokens_found")
+        elif html != result.html:
+            # A composed page carries colours DERIVED from these tokens
+            # (tints, the order pill, the contact band, the footer ink) as
+            # precomputed values. Recompute them from the new tokens, or the
+            # new palette would sit on the old palette's tints.
+            try:
+                from app.services.sections.theme import refresh_colour_tokens
+                refreshed = refresh_colour_tokens(html, previous_html=result.html)
+                if refreshed != html:
+                    html = refreshed
+                    result.notes.append("derived_colours_refreshed")
+            except Exception as err:  # never let a refresh break a repaint
+                logger.warning(f"[theme] derived colour refresh skipped: {err}")
 
     if fonts:
         previous_fonts = detect_fonts(result.html)

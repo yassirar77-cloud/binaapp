@@ -107,7 +107,7 @@ async def test_plan_step_falls_back_to_library_on_garbage_and_timeout(service):
         plans = await service._direct_design_plan(brief, history=[])
     assert plans[0].source == "fallback" and plans[0].direction == "warung_cerah"
 
-    async def _slow(_prompt):
+    async def _slow(_prompt, **_kwargs):
         import asyncio
         await asyncio.sleep(5)
         return "{}"

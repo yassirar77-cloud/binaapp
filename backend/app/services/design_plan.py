@@ -239,6 +239,9 @@ class DesignPlan:
     notes: List[str] = field(default_factory=list)
     image_cue: str = ""
     variant: int = 0
+    #: How the composed page is dressed: ``align`` (left | center),
+    #: ``tone`` (bold | quiet), ``surface`` (soft | outline | editorial).
+    layout: Dict[str, str] = field(default_factory=dict)
 
     # ---- serialisation ------------------------------------------------
     def as_dict(self) -> Dict[str, Any]:
@@ -263,6 +266,7 @@ class DesignPlan:
             "adjustments": list(self.adjustments),
             "notes": list(self.notes),
             "variant": self.variant,
+            "layout": dict(self.layout),
         }
 
     @property
@@ -455,6 +459,7 @@ _PLAN_JSON_SHAPE = """{
   "hero_treatment": "photo-full-bleed | photo-split | typographic | pattern | menu-first",
   "signature_element": "the ONE memorable thing on this page, described concretely (what, where, which colour, how big)",
   "layout_notes": "alignment, grid, card vs. no-card, section rhythm",
+  "layout": {"align": "left | center", "tone": "bold | quiet", "surface": "soft | outline | editorial"},
   "motion": "one page-load moment, described; nothing else",
   "avoid": ["default tells this plan deliberately does not use"]
 }"""
@@ -570,6 +575,8 @@ RULES:
 - Palette: 6-digit hex. text on bg ≥ 4.5:1, accent on bg ≥ 3:1, muted on bg ≥ 3:1. Adapt the family, do not copy it blindly.
 - The cream + serif + gold/terracotta combination is the default everything converges on: use it ONLY if the direction is Dapur Keluarga / Warisan Malam and say why.
 - {fonts_line}
+- hero_treatment decides the first screen when there is a hero photo: photo-full-bleed = the photo fills the screen with the headline over it (only for a photo strong enough to carry the page); any other treatment = the headline on the page colour with the photo framed beside it.
+- layout.align: left = section headings flush left with the intro beside them (confident, editorial); center = headings centred over their content (warm, classic). layout.tone: bold = the closing contact band is filled with the accent colour; quiet = a soft tinted band. layout.surface: soft = rounded cards with soft shadows; outline = square corners, ink borders and hard offset shadows; editorial = hairline rules and no card chrome. Choose what THIS business calls for; the three must agree with the type and palette you chose.
 - One signature element. One motion moment. Headlines set whole — no italic word, no recoloured word, no ALL-CAPS eyebrow above every heading.
 - Cards only where content is a set of equal items (menu/products). About, location and story use open layouts.
 - Do not invent business facts (years, awards, ratings, hours, prices) — facts come only from the description and the merchant's data.
@@ -773,6 +780,34 @@ def _validate_hero(raw: Any, direction: dd.Direction, brief: PlanBrief, adjustme
     return treatment
 
 
+LAYOUT_ALIGN = ("left", "center")
+LAYOUT_TONE = ("bold", "quiet")
+LAYOUT_SURFACE = ("soft", "outline", "editorial")
+
+
+def _validate_layout(raw: Any, direction: dd.Direction, brief: PlanBrief, layout_notes: str, adjustments: List[str]) -> Dict[str, str]:
+    """The three layout choices, each from a closed list. Anything missing
+    or unknown falls back to what the direction itself implies, so a plan
+    always carries a complete, renderable ``layout``."""
+    from app.services.sections.theme import align_for, tone_for, variant_for
+    data = raw if isinstance(raw, dict) else {}
+
+    def pick(key: str, allowed: Sequence[str]) -> str:
+        value = _clip(data.get(key), 20).lower()
+        if value in ("centre", "centered", "centred"):
+            value = "center"
+        if value and value not in allowed:
+            adjustments.append(f"layout.{key}: '{value}' unknown — using the direction's default")
+            return ""
+        return value
+
+    style = brief.style
+    surface = variant_for(direction.key, style, pick("surface", LAYOUT_SURFACE))
+    align = align_for(surface, pick("align", LAYOUT_ALIGN), layout_notes or direction.layout_notes)
+    tone = tone_for(surface, pick("tone", LAYOUT_TONE), style)
+    return {"align": align, "tone": tone, "surface": surface}
+
+
 def _string_list(raw: Any, n: int, each: int) -> List[str]:
     if isinstance(raw, str):
         raw = [raw]
@@ -890,6 +925,7 @@ def _plan_from_dict(
     if brief.theme_note:
         notes.append(brief.theme_note)
     quotes = _validate_brief_quotes(data.get("brief_quotes"), why, brief.design_brief, adjustments)
+    page_layout = _validate_layout(data.get("layout"), anchor, brief, layout, adjustments)
     return DesignPlan(
         direction=key,
         direction_name=name,
@@ -911,6 +947,7 @@ def _plan_from_dict(
         notes=notes,
         image_cue=anchor.image_cue,
         variant=variant,
+        layout=page_layout,
     )
 
 

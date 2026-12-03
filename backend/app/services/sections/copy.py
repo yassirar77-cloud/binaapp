@@ -27,6 +27,11 @@ LIMITS = {
     "contact_lead": 120,
 }
 MAX_ABOUT_PARAGRAPHS = 3
+#: A heading is never cut with "…": one that runs a little over its limit
+#: is kept whole (the layout wraps it), one that runs far over is replaced
+#: by the fallback heading.
+TITLE_FIELDS = ("headline", "about_title")
+TITLE_OVERRUN = 1.3
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -72,6 +77,38 @@ def clean_text(value: Any, limit: int) -> str:
     if " " in cut[limit // 2:]:
         cut = cut[: cut.rfind(" ")]
     return cut.rstrip(" ,;:-–—") + "…"
+
+
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+_DANGLING_RE = re.compile(r"\s+(?:and|or|with|at|in|the|of|for|dan|atau|dengan|di|yang|untuk|serta|&)$", re.I)
+
+
+def fit_sentence(value: Any, limit: int) -> str:
+    """One finished line of at most ``limit`` characters (the footer line).
+
+    A sentence cut mid-thought with "…" reads as a mistake in a footer
+    ("...same-day screen and…"). So: the whole text when it fits, else its
+    leading sentences that fit, else its first clause closed with a full
+    stop. Only a line with no usable boundary is cut with "…".
+    """
+    text = clean_text(value, 10_000)
+    if len(text) <= limit:
+        return text
+    kept = ""
+    for sentence in _SENTENCE_END_RE.split(text):
+        candidate = f"{kept} {sentence}".strip()
+        if len(candidate) > limit:
+            break
+        kept = candidate
+    if kept:
+        return kept
+    cut = text[:limit]
+    comma = max(cut.rfind(","), cut.rfind(";"), cut.rfind(" – "), cut.rfind(" — "))
+    if comma >= limit * 2 // 5:
+        clause = _DANGLING_RE.sub("", cut[:comma].rstrip(" ,;:-–—")).rstrip(" ,;:-–—")
+        if clause:
+            return clause + "."
+    return clean_text(text, limit)
 
 
 _SEGMENT_RE = re.compile(r"\s+[·•|/–—-]\s+")
@@ -194,7 +231,7 @@ def fallback_copy(spec: SiteSpec) -> Copy:
         menu_lead=("Prices as listed, order straight on WhatsApp." if lang == "en" else "Harga seperti tertera, pesan terus di WhatsApp.") if spec.is_food else "",
         about_title=("About us" if lang == "en" else "Tentang Kami"),
         about_paragraphs=paragraphs,
-        tagline=clean_text(sub, LIMITS["tagline"]),
+        tagline=fit_sentence(sub, LIMITS["tagline"]),
         contact_lead=("Message or call us, we reply fast." if lang == "en" else "Hantar mesej atau telefon, kami balas segera."),
         source="fallback",
     )
@@ -205,9 +242,24 @@ def fallback_copy(spec: SiteSpec) -> Copy:
 # ---------------------------------------------------------------------------
 
 COPY_SYSTEM_PROMPT = (
-    "You are a copywriter for Malaysian small-business websites. Write short, warm, specific copy "
-    "in the requested language. Use ONLY facts in the brief: never invent prices, phone numbers, years, "
+    "You are a senior copywriter for Malaysian small-business websites. Write short, warm, specific copy "
+    "in the requested language: every line should be something only THIS business could say. "
+    "Use ONLY facts in the brief: never invent prices, phone numbers, years, "
     "ratings, awards or claims. No emojis, no hashtags, no HTML. Respond with ONLY a JSON object."
+)
+
+#: What separates written copy from filled-in copy. Part of the prompt.
+COPY_CRAFT_RULES = (
+    "CRAFT RULES:\n"
+    "- The headline is a promise, not a label: say what a customer gets here, using the brief's own details "
+    "(the dish, the craft, the place, who it is for). The business name already sits in the navigation bar "
+    "right above it, so a headline that is only the name wastes the most valuable line on the page.\n"
+    "- No filler openers or empty superlatives: no \"Selamat datang\", \"Welcome to\", \"terbaik\", \"No. 1\", "
+    "\"berkualiti tinggi\", \"pilihan utama\", unless the brief itself says so.\n"
+    "- Each field says something the others do not. Never reuse a sentence in two fields.\n"
+    "- Prices, charges, opening hours and the item list are shown elsewhere on the page: do not list them again "
+    "in the about paragraphs. The about text is the story: who makes it, how, and why it is worth the trip.\n"
+    "- Plain sentences. At most one exclamation mark in the whole reply. Sentence case, not Title Case."
 )
 
 
@@ -215,14 +267,14 @@ def build_copy_prompt(spec: SiteSpec) -> str:
     lang_name = "English" if spec.lang == "en" else "Bahasa Malaysia (natural, everyday, not formal)"
     items = ", ".join(it.name for it in spec.items[:12]) or "(none supplied)"
     shape = {
-        "kicker": f"≤{LIMITS['kicker']} chars, a tiny eyebrow above the headline, e.g. the type of business + town",
-        "headline": f"≤{LIMITS['headline']} chars, the hero headline — may be the business name or a short promise",
-        "subheadline": f"≤{LIMITS['subheadline']} chars, one sentence under the headline",
+        "kicker": f"≤{LIMITS['kicker']} chars, a tiny eyebrow above the headline: the type of business + the town, joined by ' · ' (e.g. 'Bakeri · Taman Melawati')",
+        "headline": f"3 to 8 words, ≤{LIMITS['headline']} chars, no full stop: the hero headline, a concrete promise in this business's own details",
+        "subheadline": f"≤{LIMITS['subheadline']} chars, one sentence under the headline that adds what the headline left out (what you can get, how to order)",
         "menu_lead": f"≤{LIMITS['menu_lead']} chars, one line under the menu/products heading (empty string if no items)",
-        "about_title": f"≤{LIMITS['about_title']} chars",
-        "about_paragraphs": f"1 to {MAX_ABOUT_PARAGRAPHS} paragraphs, each ≤{LIMITS['about_paragraph']} chars, in the merchant's voice",
-        "tagline": f"≤{LIMITS['tagline']} chars, footer line",
-        "contact_lead": f"≤{LIMITS['contact_lead']} chars, one line above the contact buttons",
+        "about_title": f"≤{LIMITS['about_title']} chars, a heading for the story, not just 'About us'",
+        "about_paragraphs": f"2 paragraphs (3 only if the brief has the material), each ≤{LIMITS['about_paragraph']} chars, in the merchant's voice",
+        "tagline": f"≤{LIMITS['tagline']} chars, the footer line: the business in one breath",
+        "contact_lead": f"≤{LIMITS['contact_lead']} chars, one line above the contact buttons that invites the next step",
     }
     return (
         f"Language: {lang_name}.\n"
@@ -230,6 +282,7 @@ def build_copy_prompt(spec: SiteSpec) -> str:
         f"Town/address: {spec.address or '(not given)'}.\n"
         f"Menu/products (names only): {items}.\n"
         f"Merchant's brief (the only source of facts):\n\"\"\"\n{spec.description.strip()[:3000]}\n\"\"\"\n\n"
+        + COPY_CRAFT_RULES + "\n\n"
         "Write the copy as JSON with exactly these keys:\n" + json.dumps(shape, ensure_ascii=False, indent=1)
     )
 
@@ -261,7 +314,13 @@ def parse_copy(raw: Optional[str], spec: SiteSpec) -> Copy:
 
     def pick(key: str, limit_key: str, fallback: str, required: bool = True) -> str:
         nonlocal used_fallback
-        value = clean_text(data.get(key, ""), LIMITS[limit_key])
+        if key in TITLE_FIELDS:
+            value = clean_text(data.get(key, ""), 10_000).rstrip(".").strip()
+            if len(value) > LIMITS[limit_key] * TITLE_OVERRUN:
+                out.rejected.append(f"{key}: too long ({len(value)} chars)")
+                value = ""
+        else:
+            value = clean_text(data.get(key, ""), LIMITS[limit_key])
         why = suspicious(value, spec)
         if why:
             out.rejected.append(f"{key}: {why}")

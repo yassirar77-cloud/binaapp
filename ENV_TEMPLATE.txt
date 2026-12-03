@@ -82,6 +82,22 @@ ZAI_MODEL=glm-5.4
 AI_GLM_MAX_TOKENS=16000
 AI_GLM_TIMEOUT_SECONDS=240  # GLM call budget; on timeout we fall back to DeepSeek (tighter than the 300s primary budget)
 USE_GLM_FOR_HTML=false  # flip to true to route HTML through GLM first; flip off = instant rollback to DeepSeek
+# glm-5.4 reasoning contract: thinking {type: enabled} + reasoning_effort (low | high | max)
+GLM_EFFORT_MODELS=glm-5.4  # model-name prefixes on this contract (comma separated)
+GLM_REASONING_EFFORT=low  # level for calls that do not name one (the HTML path)
+# Composed pages (BINAAPP_PAGE_MODE=deterministic, the default): GLM writes the design
+# plan and the page copy first whenever ZAI_API_KEY is set, DeepSeek is the fallback.
+AI_DESIGN_PLAN_USE_GLM=true  # false = DeepSeek writes the plan first (instant rollback)
+AI_DESIGN_PLAN_REASONING_EFFORT=high
+AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS=40  # GLM's turn inside AI_DESIGN_PLAN_TIMEOUT_SECONDS (75)
+AI_DESIGN_PLAN_GLM_MAX_TOKENS=6000  # reasoning tokens count against this
+AI_DESIGN_PLAN_MULTI_REASONING_EFFORT=low  # several plans in one reply (style previews)
+AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS=100
+AI_DESIGN_PLAN_MULTI_GLM_TIMEOUT_SECONDS=60
+AI_COPY_USE_GLM=true  # false = DeepSeek writes the copy first
+AI_COPY_REASONING_EFFORT=low
+AI_COPY_GLM_TIMEOUT_SECONDS=25  # GLM's turn inside AI_COPY_TIMEOUT_SECONDS (45)
+AI_COPY_GLM_MAX_TOKENS=3000
 
 # Senior Designer mode (docs/SENIOR_DESIGNER_MODE.md) — the AI writes its own
 # design concept and owns the visual design; facts + technical rules stay fixed.

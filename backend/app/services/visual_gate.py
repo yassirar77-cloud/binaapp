@@ -1602,9 +1602,20 @@ def use_photo_free_hero(html: str) -> Tuple[str, int]:
     hero = soup.select_one("section.bs-hero")
     if hero is not None:
         removed = 0
-        for el in hero.select(".bs-hero-media, .bs-hero-scrim"):
+        # The split hero frames its photo in a figure beside the copy: the
+        # whole figure goes, and with it the two-column layout, or the copy
+        # would share the hero with an empty frame.
+        for el in hero.select(".bs-hero-figure, .bs-hero-media, .bs-hero-scrim"):
+            if el.decomposed:
+                continue
             el.decompose()
             removed += 1
+        if hero.get("data-hero"):
+            del hero["data-hero"]
+        # Buttons drawn for a photo (white outline, white text) would vanish
+        # on the solid hero's light surface.
+        for el in hero.select(".bs-on-dark"):
+            el["class"] = [c for c in (el.get("class") or []) if c != "bs-on-dark"]
         cls = hero.get("class") or []
         if "bs-hero-solid" not in cls:
             hero["class"] = list(cls) + ["bs-hero-solid"]

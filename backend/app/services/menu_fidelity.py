@@ -291,6 +291,10 @@ def attach_item_images(
 # Deterministic render
 # ---------------------------------------------------------------------------
 
+#: ``layout="smart"``: more photo items than this and the photo grids are
+#: marked ``bmf-compact`` (the page lays them out as rows on a phone).
+COMPACT_PHOTO_MENU_FROM = 6
+
 _BLOCK_CSS = """
 <style id="binaapp-menu-block-css">
 .binaapp-menu-block{--bmf-primary:var(--primary-color,#B91C1C);--bmf-accent:var(--accent-color,var(--primary-color,#B91C1C));--bmf-surface:var(--surface-color,#FFFFFF);--bmf-text:var(--text-color,#1C1917);--bmf-muted:var(--text-muted,rgba(28,25,23,.72));}
@@ -367,24 +371,55 @@ def render_menu_block(
     order_label: Optional[str] = None,
     with_css: bool = True,
     variant: str = "default",
+    layout: str = "cards",
 ) -> str:
     """The merchant's items as grouped cards. Names and prices are copied
     from the data; nothing is invented, so there is nothing to validate.
     ``variant="outline"`` = square corners, 3px black borders (for pages
-    styled with thick outlines — see ``detect_outline_style``)."""
+    styled with thick outlines — see ``detect_outline_style``).
+
+    ``layout="smart"`` (composed pages) keeps the same cards and classes
+    but, inside each category, puts the items WITH a photo in the card
+    grid and the items WITHOUT one in a second list (``bmf-grid
+    bmf-list``) that the page styles as a typographic price list: a card
+    with no photo stretched to the height of its photo neighbours is an
+    empty box. A menu with many photos marks its photo grids
+    ``bmf-compact``. Category headings also get ``id="menu-cat-N"`` so the page
+    can link to them. Every item is still rendered exactly once."""
     if not items:
         return ""
     lang = _lang(language)
     order_label = order_label or ("Order" if lang == "en" else "Pesan")
+    smart = layout == "smart"
+    # A long photo menu gets the compact (thumbnail-beside-text) phone layout.
+    compact = " bmf-compact" if smart and sum(1 for it in items if it.image_url) > COMPACT_PHOTO_MENU_FROM else ""
     block_cls = MENU_BLOCK_CLASS + (" bmf-outline" if variant == "outline" else "")
     parts: List[str] = [_BLOCK_CSS if with_css else "", f'<div class="{block_cls}" data-binaapp-menu-items="{len(items)}">']
     groups = group_by_category(items)
     show_headings = any(k for k, _ in groups)
+    runs: List[Tuple[str, List[MenuItemSpec]]] = []
+    named_index = 0
     for cat, members in groups:
         label = cat or (_UNCATEGORISED[lang] if show_headings else "")
         if label:
-            parts.append(f'<div class="bmf-cat"><h3>{_esc(label)}</h3><div class="bmf-rule" aria-hidden="true"></div></div>')
-        parts.append('<ul class="bmf-grid">')
+            anchor = ""
+            if smart and cat:
+                named_index += 1
+                anchor = f' id="menu-cat-{named_index}"'
+            runs.append((f'<div class="bmf-cat"{anchor}><h3>{_esc(label)}</h3><div class="bmf-rule" aria-hidden="true"></div></div>', []))
+        if not smart:
+            runs.append(('<ul class="bmf-grid">', list(members)))
+            continue
+        with_photo = [it for it in members if it.image_url]
+        without = [it for it in members if not it.image_url]
+        if with_photo:
+            runs.append((f'<ul class="bmf-grid{compact}">', with_photo))
+        if without:
+            runs.append(('<ul class="bmf-grid bmf-list">', without))
+    for opener, members in runs:
+        parts.append(opener)
+        if not opener.startswith("<ul"):
+            continue
         for it in members:
             text_only = not it.image_url
             card_cls = "bmf-card bmf-text-only" if text_only else "bmf-card"

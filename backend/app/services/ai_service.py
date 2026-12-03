@@ -291,8 +291,38 @@ AI_DESIGN_CONCEPT_TEMPERATURE = float(os.getenv("AI_DESIGN_CONCEPT_TEMPERATURE",
 # unavailable or unparseable model reply yields the deterministic library
 # plan, which passes the same validation.
 AI_DESIGN_PLAN_ENABLED = os.getenv("AI_DESIGN_PLAN_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
-AI_DESIGN_PLAN_TIMEOUT_SECONDS = float(os.getenv("AI_DESIGN_PLAN_TIMEOUT_SECONDS", "60"))
+AI_DESIGN_PLAN_TIMEOUT_SECONDS = float(os.getenv("AI_DESIGN_PLAN_TIMEOUT_SECONDS", "75"))
 AI_DESIGN_PLAN_MAX_TOKENS = int(os.getenv("AI_DESIGN_PLAN_MAX_TOKENS", "1800"))
+# The plan is the one place a model's design judgement reaches a composed
+# page (palette, type pairing, hero composition, layout), so the strongest
+# model writes it: GLM first whenever a Z.ai key is set, DeepSeek as the
+# fallback, the library plan after that. GLM reasons before it answers and
+# its reasoning tokens count against max_tokens, hence the larger cap; the
+# call gets its own time limit so a long think still leaves DeepSeek its
+# turn inside AI_DESIGN_PLAN_TIMEOUT_SECONDS.
+AI_DESIGN_PLAN_USE_GLM = os.getenv("AI_DESIGN_PLAN_USE_GLM", "true").strip().lower() in ("1", "true", "yes", "on")
+AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS = float(os.getenv("AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS", "40"))
+AI_DESIGN_PLAN_GLM_MAX_TOKENS = int(os.getenv("AI_DESIGN_PLAN_GLM_MAX_TOKENS", "6000"))
+AI_DESIGN_PLAN_REASONING_EFFORT = os.getenv("AI_DESIGN_PLAN_REASONING_EFFORT", "high").strip().lower()
+# Several plans in one reply (the style previews) at high effort ran past
+# the time limit when measured (>40s for three; 16s at low, same quality
+# of answer), so a multi-plan request reasons at the lighter level.
+AI_DESIGN_PLAN_MULTI_REASONING_EFFORT = os.getenv("AI_DESIGN_PLAN_MULTI_REASONING_EFFORT", "low").strip().lower()
+# Even at the lighter level a three-plan answer took 16-37s, so that
+# request gets a longer step and a longer GLM turn inside it.
+AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS = float(os.getenv("AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS", "100"))
+AI_DESIGN_PLAN_MULTI_GLM_TIMEOUT_SECONDS = float(os.getenv("AI_DESIGN_PLAN_MULTI_GLM_TIMEOUT_SECONDS", "60"))
+# Whatever the two limits are set to, GLM never takes more than this share
+# of the step, so the fallback model always has time to answer.
+GLM_FIRST_MAX_SHARE = 0.6
+
+
+def plan_step_timeout(n_plans: int = 1) -> float:
+    """The plan step's overall time limit: longer when several plans are
+    asked for in one reply."""
+    if n_plans <= 1:
+        return AI_DESIGN_PLAN_TIMEOUT_SECONDS
+    return max(AI_DESIGN_PLAN_TIMEOUT_SECONDS, AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS)
 PLAN_SYSTEM_PROMPT = (
     "You are a senior designer writing the design plan for a client's website. "
     "Respond with ONLY the JSON asked for — no markdown fences, no prose."
@@ -348,6 +378,12 @@ PAGE_MODE_FREEFORM = "freeform"
 AI_COPY_TIMEOUT_SECONDS = float(os.getenv("AI_COPY_TIMEOUT_SECONDS", "45"))
 AI_COPY_MAX_TOKENS = int(os.getenv("AI_COPY_MAX_TOKENS", "900"))
 AI_COPY_TEMPERATURE = float(os.getenv("AI_COPY_TEMPERATURE", "0.7"))
+# Copy: GLM first when a Z.ai key is set (same reasoning as the plan), on
+# the lightest reasoning level, with its own time limit and token cap.
+AI_COPY_USE_GLM = os.getenv("AI_COPY_USE_GLM", "true").strip().lower() in ("1", "true", "yes", "on")
+AI_COPY_GLM_TIMEOUT_SECONDS = float(os.getenv("AI_COPY_GLM_TIMEOUT_SECONDS", "25"))
+AI_COPY_GLM_MAX_TOKENS = int(os.getenv("AI_COPY_GLM_MAX_TOKENS", "3000"))
+AI_COPY_REASONING_EFFORT = os.getenv("AI_COPY_REASONING_EFFORT", "low").strip().lower()
 
 
 def page_mode() -> str:
@@ -4385,22 +4421,21 @@ OUTPUT FORMAT - a JSON array of exactly {n} strings, nothing else:
                 self._last_design_plan = plans[0].as_dict()
                 return plans
         candidates = candidates_for(brief, history)
+        step_cap = plan_step_timeout(n_plans)
         try:
             prompt = build_plan_prompt(brief, candidates, history, n_plans=n_plans)
             logger.info(
                 f"🎨 Plan step: vertical={brief.vertical} ({brief.vertical_source}) theme={brief.theme} ({brief.theme_source}) "
                 f"style={brief.style or 'auto'} freedom={brief.freedom} candidates={[d.key for d in candidates[:6]]} "
-                f"history={history} cap {AI_DESIGN_PLAN_TIMEOUT_SECONDS:.0f}s"
+                f"history={history} cap {step_cap:.0f}s"
             )
-            raw = await asyncio.wait_for(
-                self._call_plan_model(prompt), timeout=AI_DESIGN_PLAN_TIMEOUT_SECONDS
-            )
+            raw = await asyncio.wait_for(self._call_plan_model(prompt, n_plans=n_plans), timeout=step_cap)
             if raw:
                 plans = parse_plans(raw, brief, candidates, history, n_plans=n_plans)
             if not plans:
                 logger.warning("🎨 Plan step returned no usable JSON — using the library plan")
         except asyncio.TimeoutError:
-            logger.warning(f"🎨 Plan step timed out after {AI_DESIGN_PLAN_TIMEOUT_SECONDS:.0f}s — using the library plan")
+            logger.warning(f"🎨 Plan step timed out after {step_cap:.0f}s — using the library plan")
         except Exception as err:
             logger.warning(f"🎨 Plan step failed ({err}) — using the library plan")
         used = [p.direction for p in plans]
@@ -4412,10 +4447,30 @@ OUTPUT FORMAT - a JSON array of exactly {n} strings, nothing else:
         self._last_design_plan = plans[0].as_dict()
         return plans
 
-    async def _call_plan_model(self, prompt: str) -> Optional[str]:
-        """Same providers as the concept step, plan system prompt, thinking OK."""
+    async def _call_plan_model(self, prompt: str, n_plans: int = 1) -> Optional[str]:
+        """The design plan's model call: GLM first (the art director), then
+        DeepSeek. GLM gets its own time limit so that a slow answer still
+        leaves DeepSeek a turn before the plan step's overall cap; either
+        one failing, timing out or answering empty falls to the next. A
+        request for several plans reasons at the lighter level."""
         raw = None
-        if self.deepseek_api_key:
+        multi = n_plans > 1
+        effort = AI_DESIGN_PLAN_MULTI_REASONING_EFFORT if multi else AI_DESIGN_PLAN_REASONING_EFFORT
+        glm_timeout = min(
+            AI_DESIGN_PLAN_MULTI_GLM_TIMEOUT_SECONDS if multi else AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS,
+            plan_step_timeout(n_plans) * GLM_FIRST_MAX_SHARE,
+        )
+
+        async def glm() -> Optional[str]:
+            return await self._glm_json_call(
+                prompt, system_prompt=PLAN_SYSTEM_PROMPT, temperature=AI_DESIGN_CONCEPT_TEMPERATURE,
+                max_tokens=AI_DESIGN_PLAN_GLM_MAX_TOKENS, reasoning_effort=effort, timeout=glm_timeout, step="plan",
+            )
+
+        glm_first = bool(AI_DESIGN_PLAN_USE_GLM and self.zai_api_key)
+        if glm_first:
+            raw = await glm()
+        if not raw and self.deepseek_api_key:
             raw = await self._call_deepseek(
                 prompt,
                 temperature=AI_DESIGN_CONCEPT_TEMPERATURE,
@@ -4423,13 +4478,34 @@ OUTPUT FORMAT - a JSON array of exactly {n} strings, nothing else:
                 system_prompt=PLAN_SYSTEM_PROMPT,
                 max_tokens=AI_DESIGN_PLAN_MAX_TOKENS,
             )
-        if not raw and USE_GLM_FOR_HTML and self.zai_api_key:
-            raw = await self._call_glm(
-                prompt,
-                temperature=AI_DESIGN_CONCEPT_TEMPERATURE,
-                system_prompt=PLAN_SYSTEM_PROMPT,
-                max_tokens=AI_DESIGN_PLAN_MAX_TOKENS,
+        if not raw and not glm_first and USE_GLM_FOR_HTML and self.zai_api_key:
+            raw = await glm()
+        return raw
+
+    async def _glm_json_call(
+        self, prompt: str, *, system_prompt: str, temperature: float, max_tokens: int,
+        reasoning_effort: str, timeout: float, step: str,
+    ) -> Optional[str]:
+        """One GLM call that answers in JSON (plan, copy), under its own
+        time limit. Returns the reply or None; never raises."""
+        import time as _time
+        t0 = _time.time()
+        try:
+            raw = await asyncio.wait_for(
+                self._call_glm(
+                    prompt, temperature=temperature, system_prompt=system_prompt, max_tokens=max_tokens,
+                    reasoning_effort=reasoning_effort, expect_html=False,
+                ),
+                timeout=timeout,
             )
+        except asyncio.TimeoutError:
+            logger.warning(f"🟣 GLM {step} call passed its {timeout:.0f}s limit — moving to the next provider")
+            return None
+        except Exception as err:
+            logger.warning(f"🟣 GLM {step} call failed ({err}) — moving to the next provider")
+            return None
+        if raw:
+            logger.info(f"🟣 GLM wrote the {step} in {_time.time() - t0:.1f}s (reasoning_effort={reasoning_effort})")
         return raw
 
     def _build_strict_prompt(
@@ -5662,16 +5738,49 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
         None,
     )
 
+    # glm-5.4 changed the contract again: `thinking.type` only accepts
+    # `enabled` (both `low` and `disabled` are a hard 400) and the depth
+    # moved to a separate `reasoning_effort` field (low | high | max). The
+    # ladder above therefore cost glm-5.4 two rejected round trips per call
+    # before it ran, unsteered, on the provider default. For the models
+    # named here the documented contract is tried FIRST; the older rungs
+    # stay behind it so a future change degrades instead of failing.
+    # GLM_EFFORT_MODELS (comma-separated model-name prefixes) and
+    # GLM_REASONING_EFFORT (the default depth: low) are env-overridable.
+    _GLM_EFFORT_MODEL_PREFIXES = tuple(
+        p.strip().lower() for p in os.getenv("GLM_EFFORT_MODELS", "glm-5.4").split(",") if p.strip()
+    )
+    _GLM_REASONING_EFFORTS = ("low", "high", "max")
+    _GLM_DEFAULT_REASONING_EFFORT = os.getenv("GLM_REASONING_EFFORT", "low").strip().lower()
+
+    @classmethod
+    def _glm_request_ladder(cls, model: str, reasoning_effort: Optional[str] = None) -> List[Dict[str, Any]]:
+        """The request-body fragments to try, in order, for ``model``: each
+        is merged into the body after `thinking` and `reasoning_effort`
+        are cleared, so a rung never inherits the previous rung's fields."""
+        rungs: List[Dict[str, Any]] = []
+        name = str(model or "").strip().lower()
+        if any(name.startswith(prefix) for prefix in cls._GLM_EFFORT_MODEL_PREFIXES):
+            effort = str(reasoning_effort or cls._GLM_DEFAULT_REASONING_EFFORT or "low").strip().lower()
+            if effort not in cls._GLM_REASONING_EFFORTS:
+                effort = "low"
+            rungs.append({"thinking": {"type": "enabled"}, "reasoning_effort": effort})
+        for thinking in cls._GLM_THINKING_LADDER:
+            rungs.append({} if thinking is None else {"thinking": thinking})
+        return rungs
+
     @staticmethod
     def _is_thinking_rejection(response) -> bool:
-        """True when a 400 is about the `thinking` field specifically.
+        """True when a 400 is about the `thinking` / `reasoning_effort`
+        fields specifically.
 
         Keeps the ladder from swallowing unrelated 400s (bad model name,
         oversized prompt) — those should surface on the first attempt rather
-        than being retried three times.
+        than being retried down every rung.
         """
         try:
-            return "thinking" in (response.text or "").lower()
+            text = (response.text or "").lower()
+            return "thinking" in text or "reasoning" in text
         except Exception:
             return False
 
@@ -5729,6 +5838,8 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
         system_prompt: Optional[str] = None,
         plan_mode: bool = False,
         max_tokens: Optional[int] = None,
+        reasoning_effort: Optional[str] = None,
+        expect_html: bool = True,
     ) -> Optional[str]:
         """Call GLM (Z.ai) API. Mirrors _call_deepseek: same signature (plus
         has_images), same return shape, same _last_api_call truncation
@@ -5748,9 +5859,13 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
           others need `disabled` or the whole output budget goes to reasoning
           and the content comes back empty. Neither value works everywhere,
           so a thinking-related 400 retries down the ladder instead of
-          failing the call.
+          failing the call. For glm-5.4 the ladder opens with the documented
+          contract: `thinking: {type: enabled}` + `reasoning_effort`
+          (``reasoning_effort`` here, else GLM_REASONING_EFFORT).
         - Any preamble before the first '<' is stripped (GLM sometimes adds
-          explanation text before the HTML despite instructions).
+          explanation text before the HTML despite instructions). Callers
+          that asked for JSON pass ``expect_html=False``: a JSON reply has
+          no markup to find, and one that quotes a tag must not be cut at it.
         - Empty/whitespace-only content returns None so the fallback chain
           proceeds to DeepSeek.
         """
@@ -5809,21 +5924,21 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
                 # (which need `disabled` to avoid burning the budget on
                 # reasoning) working too.
                 r = None
-                for i, thinking in enumerate(self._GLM_THINKING_LADDER):
-                    if thinking is None:
-                        body.pop("thinking", None)
-                    else:
-                        body["thinking"] = thinking
+                ladder = self._glm_request_ladder(chosen_model, reasoning_effort)
+                for i, rung in enumerate(ladder):
+                    body.pop("thinking", None)
+                    body.pop("reasoning_effort", None)
+                    body.update(rung)
                     r = await client.post(
                         f"{self.zai_base_url}/chat/completions",
                         headers=headers, json=body,
                     )
                     if not (r.status_code == 400 and self._is_thinking_rejection(r)):
                         break
-                    _next = self._GLM_THINKING_LADDER[i + 1:i + 2]
+                    _next = ladder[i + 1:i + 2]
                     logger.warning(
-                        f"🟣 GLM rejected thinking={thinking} (400) — "
-                        + (f"retrying with thinking={_next[0]}" if _next
+                        f"🟣 GLM rejected {rung or 'no thinking field'} (400) — "
+                        + (f"retrying with {_next[0] or 'no thinking field'}" if _next
                            else "no options left on the ladder")
                     )
                 if r.status_code == 200:
@@ -5858,10 +5973,11 @@ Generate ONLY the complete HTML code. No explanations. No markdown. Just pure HT
                         )
                     # GLM sometimes prepends explanation text before the HTML
                     # despite instructions — slice from the first '<'.
-                    i = content.find("<")
-                    if i > 0:
-                        logger.info(f"🟣 GLM: stripped {i} chars of preamble before first '<'")
-                    content = content[i:] if i >= 0 else content
+                    if expect_html:
+                        i = content.find("<")
+                        if i > 0:
+                            logger.info(f"🟣 GLM: stripped {i} chars of preamble before first '<'")
+                        content = content[i:] if i >= 0 else content
                     # Empty/whitespace-only content is a failure — return None
                     # so the caller falls through to DeepSeek.
                     if not content.strip():
@@ -8285,20 +8401,30 @@ IMPORTANT RULES:
     # ------------------------------------------------------------------
 
     async def _call_copy_model(self, prompt: str) -> Optional[str]:
-        """One small text call for the page copy: DeepSeek flash, then GLM,
-        then Qwen. Returns the raw reply or None; never raises."""
+        """One small text call for the page copy: GLM (when it is the copy
+        writer), DeepSeek flash, then Qwen. Returns the raw reply or None;
+        never raises."""
         from app.services.sections.copy import COPY_SYSTEM_PROMPT
         raw = None
         try:
-            if self.deepseek_api_key:
+            glm_timeout = min(AI_COPY_GLM_TIMEOUT_SECONDS, AI_COPY_TIMEOUT_SECONDS * GLM_FIRST_MAX_SHARE)
+            glm_first = bool(AI_COPY_USE_GLM and self.zai_api_key)
+            if glm_first:
+                raw = await self._glm_json_call(
+                    prompt, system_prompt=COPY_SYSTEM_PROMPT, temperature=AI_COPY_TEMPERATURE,
+                    max_tokens=AI_COPY_GLM_MAX_TOKENS, reasoning_effort=AI_COPY_REASONING_EFFORT,
+                    timeout=glm_timeout, step="copy",
+                )
+            if not raw and self.deepseek_api_key:
                 raw = await self._call_deepseek(
                     prompt, temperature=AI_COPY_TEMPERATURE, model=self.deepseek_model,
                     system_prompt=COPY_SYSTEM_PROMPT, max_tokens=AI_COPY_MAX_TOKENS,
                 )
-            if not raw and self.zai_api_key:
-                raw = await self._call_glm(
-                    prompt, temperature=AI_COPY_TEMPERATURE, system_prompt=COPY_SYSTEM_PROMPT,
-                    max_tokens=AI_COPY_MAX_TOKENS,
+            if not raw and not glm_first and self.zai_api_key:
+                raw = await self._glm_json_call(
+                    prompt, system_prompt=COPY_SYSTEM_PROMPT, temperature=AI_COPY_TEMPERATURE,
+                    max_tokens=AI_COPY_GLM_MAX_TOKENS, reasoning_effort=AI_COPY_REASONING_EFFORT,
+                    timeout=glm_timeout, step="copy",
                 )
             if not raw and self.qwen_api_key:
                 raw = await self._call_qwen(
@@ -8376,6 +8502,7 @@ IMPORTANT RULES:
             block = _mf.render_menu_block(
                 spec.items, language=language, wa_digits=spec.wa_digits, show_prices=spec.show_prices,
                 order_prefill=prefill, variant=("outline" if theme.variant == "outline" else "default"),
+                layout="smart",
             )
             html, filled = _mf.fill_menu_slot(html, block)
             logger.info(f"🍽️ Composed menu block: {len(spec.items)} items {'rendered' if filled else 'SLOT MISSING'}")

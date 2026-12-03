@@ -654,9 +654,13 @@ The GLM -> DeepSeek -> Qwen fallback chain is reused for Stage 1. GLM (Z.ai,
 first and any failure — error, empty content, truncation, timeout — falls
 through to the untouched `_call_deepseek()` path (Qwen remains the
 validation-retry/refine fallback). Flipping the flag off in Render is an
-instant rollback to pure DeepSeek, no deploy needed. The GLM call sends
-`"thinking": {"type": "disabled"}` (required — otherwise glm-5.3 spends its
-whole output budget on reasoning) and uses `PHOTO_SLOT_N` image tokens that
+instant rollback to pure DeepSeek, no deploy needed. The GLM call negotiates
+the reasoning contract by model name (`_glm_request_ladder`): glm-5.4 takes
+`"thinking": {"type": "enabled"}` with a separate `"reasoning_effort"`
+(`low | high | max`) and rejects the older values with a 400; older models
+take the level inside `thinking`. A rejected rung falls to the next one, so
+a future contract change degrades to the provider default instead of failing
+the call. The HTML path uses `PHOTO_SLOT_N` image tokens that
 `_replace_photo_slots()` binds to real Cloudinary/Stability URLs
 deterministically. The only change for Stage 1:
 - System prompt changes from "generate HTML" to "generate DesignBrief JSON"

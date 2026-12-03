@@ -57,23 +57,14 @@ def _photo(colour, size=(800, 600), noise: bool = True) -> str:
 
 
 def base_page() -> str:
-    """The composed agp page with a dark hero photo and three card photos."""
+    """The composed agp page with a dark hero photo and three card photos,
+    built by the composer itself (not patched in afterwards), so the page
+    the defects are planted on is a page a merchant could really get."""
     from gate_selftest import agp_page
-    html = agp_page()
-    hero = _photo((70, 45, 25), (1600, 900))
-    html = html.replace('class="bs-hero bs-hero-solid"', 'class="bs-hero"', 1)
-    html = re.sub(
-        r'(<section class="bs-hero"[^>]*>)',
-        r'\1<div class="bs-hero-media"><img src="' + hero + '" alt="Ayam Gepuk Panglima" width="1600" height="900" '
-        r'fetchpriority="high"></div><div class="bs-hero-scrim"></div>', html, count=1)
-    # A photo hero's ghost button is white (the composer adds bs-on-dark).
-    html = html.replace('class="bs-btn bs-btn-ghost"', 'class="bs-btn bs-btn-ghost bs-on-dark"', 1)
-    cards = re.findall(r'<li class="bmf-card bmf-text-only[^"]*">', html)
-    for card, colour in zip(cards[:3], ((150, 90, 40), (40, 120, 70), (60, 80, 150))):
-        html = html.replace(card, card.replace(" bmf-text-only", "") + (
-            f'<div class="bmf-media"><img src="{_photo(colour)}" alt="" loading="lazy" decoding="async">'
-            '<span class="bmf-ai-label">Gambar hiasan</span></div>'), 1)
-    return html
+    return agp_page(
+        hero_url=_photo((70, 45, 25), (1600, 900)),
+        item_photos=[_photo(colour) for colour in ((150, 90, 40), (40, 120, 70), (60, 80, 150))],
+    )
 
 
 def _css(html: str, css: str) -> str:
@@ -82,6 +73,11 @@ def _css(html: str, css: str) -> str:
 
 def _after_hero(html: str, block: str) -> str:
     return html.replace('<section class="bs-banners"', block + '<section class="bs-banners"', 1)
+
+
+#: A card's photo: a merchant's own sits directly in the card, an
+#: illustrative one inside its labelled frame.
+_CARD_IMG = r'(<li class="bmf-card[^"]*">(?:<div class="bmf-media">)?<img src=")([^"]+)'
 
 
 def _first_card_img(html: str, new_img: str) -> str:
@@ -135,7 +131,8 @@ def defects() -> List[Defect]:
         lambda h: _after_hero(h, '<p style="font-size:9px;padding:1rem">Harga termasuk nasi, sambal dan ulam. Tambah RM2 untuk bungkus.</p>'),
         "a paragraph at 9px")
     add("small_tap_target", "tap_targets",
-        lambda h: _css(h, ".bmf-order{padding:0 .3rem!important;font-size:.6rem!important;line-height:1.1!important}"),
+        lambda h: _css(h, ".bmf-order{min-height:0!important;padding:0 .3rem!important;font-size:.6rem!important;"
+                          "line-height:1.1!important}"),
         "order buttons about 13px tall")
     add("text_over_text", "no_overlapping_text",
         lambda h: _after_hero(h, '<div style="padding:1rem"><p style="margin:0">Free refill nasi dan sambal untuk makan di kedai.</p>'
@@ -145,8 +142,7 @@ def defects() -> List[Defect]:
         lambda h: _css(h, ".binaapp-menu-block .bmf-card img{aspect-ratio:auto!important;height:70px!important;object-fit:fill!important}"),
         "card photos squashed to 70px, not cropped")
     add("same_photo_three_cards", "no_duplicate_photos",
-        lambda h: (lambda src: re.sub(r'(<div class="bmf-media"><img src=")[^"]+', lambda m: m.group(1) + src, h, count=3))(
-            re.search(r'<div class="bmf-media"><img src="([^"]+)"', h).group(1)),
+        lambda h: (lambda src: re.sub(_CARD_IMG, lambda m: m.group(1) + src, h, count=3))(re.search(_CARD_IMG, h).group(2)),
         "one photo on three different dishes")
     add("empty_section", "no_empty_sections",
         lambda h: h.replace('<section class="bs-banners"', '<section class="bs-section" id="galeri"><div class="bs-wrap">'

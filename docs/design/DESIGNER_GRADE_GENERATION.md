@@ -83,7 +83,8 @@ The wiring lives in `AIService.generate_website` (`_plan_brief_for`,
 | Variable | Default | Effect |
 |---|---|---|
 | `AI_DESIGN_PLAN_ENABLED` | `true` | Two-pass generation. `false` restores the older concept step. |
-| `AI_DESIGN_PLAN_TIMEOUT_SECONDS` | `60` | Cap on the plan call; timeout = library plan |
+| `AI_DESIGN_PLAN_TIMEOUT_SECONDS` | `75` | Cap on the plan step (GLM first, then DeepSeek); timeout = library plan. Several plans in one reply get `AI_DESIGN_PLAN_MULTI_TIMEOUT_SECONDS` (`100`) |
+| `AI_DESIGN_PLAN_USE_GLM` | `true` | glm-5.4 writes the plan first when `ZAI_API_KEY` is set (`AI_DESIGN_PLAN_REASONING_EFFORT`, default `high`; `AI_DESIGN_PLAN_GLM_TIMEOUT_SECONDS`, default `40`). `false` = DeepSeek first. See QUALITY_SYSTEM.md |
 | `DESIGN_CRITIQUE_ENABLED` | `true` | Screenshot + vision critique (needs `ZAI_API_KEY` or `QWEN_API_KEY`) |
 | `DESIGN_CRITIQUE_MODEL` | `glm-4.5v` | Vision model on Z.ai; `DESIGN_CRITIQUE_QWEN_MODEL` (`qwen-vl-max`) is the fallback |
 | `DESIGN_GATE_MAX_RETRIES` | `2` | Pass 2 regenerations after a failed gate |
