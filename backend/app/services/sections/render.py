@@ -44,6 +44,9 @@ ICONS: Dict[str, str] = {
     "menu": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>',
     "arrow": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.3 5.3 12 6.7l4.3 4.3H4v2h12.3L12 17.3l1.3 1.4L20 12z"/></svg>',
     "sparkle": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l1.8 5.7L19.5 9.5l-5.7 1.8L12 17l-1.8-5.7L4.5 9.5l5.7-1.8L12 2zm7 12l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9L19 14z"/></svg>',
+    "star": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.6l-5.9 3.1 1.2-6.6L2.5 9.5l6.6-.9L12 2.5z"/></svg>',
+    "quote": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18v-5.2C4 8.6 6.2 6 10 5.5v2.3c-1.9.5-2.9 1.8-3 3.7h3V18H4zm10 0v-5.2c0-4.2 2.2-6.8 6-7.3v2.3c-1.9.5-2.900 1.800-3 3.700h3V18h-6z"/></svg>',
+    "chevron": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.6 5.3 8.9l1.4-1.4L12 12.8l5.3-5.3 1.4 1.4z"/></svg>',
     "instagram": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 2h9A5.5 5.5 0 0 1 22 7.5v9a5.5 5.5 0 0 1-5.5 5.5h-9A5.5 5.5 0 0 1 2 16.5v-9A5.5 5.5 0 0 1 7.5 2zm0 2A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-9A3.5 3.5 0 0 0 16.5 4h-9zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm5.3-2.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z"/></svg>',
     "facebook": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 22v-8h2.7l.4-3.2h-3.1V8.8c0-.9.3-1.6 1.6-1.6h1.7V4.4c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.4V14h2.8v8h3.3z"/></svg>',
     "tiktok": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 2c.3 2.3 1.6 3.7 3.9 3.9v3.3c-1.4 0-2.7-.4-3.9-1.2v6.6a5.9 5.9 0 1 1-5-5.8v3.4a2.5 2.5 0 1 0 1.7 2.4V2h3.3z"/></svg>',
@@ -166,6 +169,40 @@ def _page_links(spec: SiteSpec) -> List[Tuple[str, str]]:
     return links
 
 
+def extra_section_words(spec: SiteSpec) -> Dict[str, str]:
+    """Headings of the optional sections, per language and vertical."""
+    en = spec.lang == "en"
+    s = strings(spec)
+    work = spec.vertical in ("salon", "services")
+    return {
+        "promo": "Promotion" if en else "Promosi",
+        "gallery": s["heading_our_work"] if work else s["heading_gallery"],
+        "testimonials": "What our customers say" if en else "Kata pelanggan kami",
+        "testimonials_nav": s["heading_testimonials"],
+        "faq": "Questions & answers" if en else "Soalan lazim",
+        "faq_nav": "FAQ" if en else "Soalan lazim",
+    }
+
+
+def _all_links(spec: SiteSpec) -> List[Tuple[str, str]]:
+    """Every section a visitor can jump to, in page order: the phone menu
+    and the footer list them all. The desktop bar keeps to the short
+    ``_page_links`` so it never wraps."""
+    words = extra_section_words(spec)
+    extra: List[Tuple[str, str]] = []
+    if spec.gallery:
+        extra.append(("#gallery", words["gallery"]))
+    if spec.testimonials:
+        extra.append(("#testimonials", words["testimonials_nav"]))
+    if spec.faqs:
+        extra.append(("#faq", words["faq_nav"]))
+    links = _page_links(spec)
+    if not extra:
+        return links
+    at = next((i + 1 for i, (href, _) in enumerate(links) if href == "#about"), len(links))
+    return links[:at] + extra + links[at:]
+
+
 # ---------------------------------------------------------------------------
 # Sections
 # ---------------------------------------------------------------------------
@@ -181,7 +218,7 @@ def render_nav(spec: SiteSpec) -> str:
     links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in pages)
     cta = primary_cta(spec, in_nav=True) if spec.wa_digits else ""
     open_label = "Open menu" if spec.lang == "en" else "Buka menu"
-    drawer_links = "".join(f'<a class="bs-drawer-link" href="{href}">{esc(label)}</a>' for href, label in pages)
+    drawer_links = "".join(f'<a class="bs-drawer-link" href="{href}">{esc(label)}</a>' for href, label in _all_links(spec))
     drawer = (
         f'<details class="bs-drawer"><summary aria-label="{esc(open_label)}">{icon("menu")}</summary>'
         f'<div class="bs-drawer-panel">{drawer_links}{primary_cta(spec) if spec.wa_digits else ""}</div></details>'
@@ -286,6 +323,27 @@ def render_options_strip(spec: SiteSpec) -> str:
     return f'<div class="bs-strip" id="options" aria-label="{esc(title)}"><div class="bs-wrap"><span class="bs-strip-title">{esc(title)}</span>{chips}</div></div>'
 
 
+#: A promotion line from this many characters is set one step smaller.
+LONG_PROMO_FROM = 90
+
+
+def render_promo(spec: SiteSpec) -> str:
+    """The promotion band: the merchant's own sentence, its conditions
+    when they gave them, and the WhatsApp button."""
+    promo = spec.promo
+    if promo is None or not promo.text:
+        return ""
+    words = extra_section_words(spec)
+    text_cls = "bs-promo-text bs-promo-long" if len(promo.text) >= LONG_PROMO_FROM else "bs-promo-text"
+    detail = f'<p class="bs-promo-detail">{esc(promo.detail)}</p>' if promo.detail else ""
+    cta = f'<div class="bs-promo-cta">{primary_cta(spec)}</div>' if spec.wa_digits else ""
+    return (
+        f'<section class="bs-promo" id="promo" aria-label="{esc(words["promo"])}"><div class="bs-wrap"><div class="bs-promo-card">'
+        f'<div class="bs-promo-body"><span class="bs-promo-tag">{icon("tag")}{esc(words["promo"])}</span>'
+        f'<p class="{text_cls}">{esc(promo.text)}</p>{detail}</div>{cta}</div></div></section>'
+    )
+
+
 def render_banners(spec: SiteSpec) -> str:
     if not spec.banners:
         return ""
@@ -364,6 +422,88 @@ def render_about(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str:
     )
 
 
+def render_gallery(spec: SiteSpec, *, alt: bool = False) -> str:
+    """The merchant's own photos in a grid drawn for their count."""
+    photos = spec.gallery
+    if not photos:
+        return ""
+    words = extra_section_words(spec)
+    tiles = "".join(
+        f'<figure class="bs-gal-item"><img src="{esc(p.url)}" alt="{esc(p.alt)}" loading="lazy" width="800" height="800"></figure>'
+        for p in photos
+    )
+    return (
+        f'<section class="{_section_cls("bs-gallery", alt)}" id="gallery"><div class="bs-wrap">{_head(words["gallery"])}'
+        f'<div class="bs-gal bs-gal-{len(photos)}">{tiles}</div></div></section>'
+    )
+
+
+def _stars(rating: int, lang: str) -> str:
+    if not rating:
+        return ""
+    label = f"{rating} out of 5 stars" if lang == "en" else f"{rating} daripada 5 bintang"
+    stars = "".join(f'<span class="{"bs-star" if i < rating else "bs-star bs-star-off"}">{icon("star")}</span>' for i in range(5))
+    return f'<div class="bs-stars" role="img" aria-label="{esc(label)}">{stars}</div>'
+
+
+def render_testimonials(spec: SiteSpec, *, alt: bool = False) -> str:
+    """What customers said, exactly as the merchant supplied it: the
+    quote, who said it when a name was given, stars when a rating was."""
+    quotes = spec.testimonials
+    if not quotes:
+        return ""
+    words = extra_section_words(spec)
+    cards = []
+    for t in quotes:
+        who = ""
+        if t.name:
+            initial = next((ch for ch in t.name if ch.isalnum()), "")
+            who = (
+                f'<figcaption class="bs-quote-who"><span class="bs-quote-initial" aria-hidden="true">{esc(initial.upper())}</span>'
+                f'<span class="bs-quote-name">{esc(t.name)}</span></figcaption>'
+            )
+        cards.append(
+            f'<figure class="bs-quote"><span class="bs-quote-mark" aria-hidden="true">{icon("quote")}</span>{_stars(t.rating, spec.lang)}'
+            f'<blockquote><p>{esc(t.text)}</p></blockquote>{who}</figure>'
+        )
+    # 1 = one large quote; 2 and 4 = two columns; 3, 5 and 6 = three (five
+    # as a row of three over a row of two, so no row ends on a gap).
+    n = len(cards)
+    count_cls = "bs-quotes-1" if n == 1 else ("bs-quotes-2" if n in (2, 4) else ("bs-quotes-3 bs-quotes-5" if n == 5 else "bs-quotes-3"))
+    return (
+        f'<section class="{_section_cls("bs-testimonials", alt)}" id="testimonials"><div class="bs-wrap">{_head(words["testimonials"])}'
+        f'<div class="bs-quotes {count_cls}">{"".join(cards)}</div></div></section>'
+    )
+
+
+def render_faq(spec: SiteSpec, *, alt: bool = False) -> str:
+    """Questions and answers as native disclosure rows (no script); the
+    first is open so the section never looks like a list of dead links."""
+    faqs = spec.faqs
+    if not faqs:
+        return ""
+    words = extra_section_words(spec)
+    rows = "".join(
+        f'<details class="bs-faq-item"{" open" if i == 0 else ""}><summary><span>{esc(f.question)}</span>{icon("chevron")}</summary>'
+        f'<div class="bs-faq-answer"><p>{esc(f.answer)}</p></div></details>'
+        for i, f in enumerate(faqs)
+    )
+    more = ""
+    if spec.wa_digits:
+        from app.services.whatsapp_prefill import default_prefill
+        ask = "Have another question?" if spec.lang == "en" else "Ada soalan lain?"
+        link = "Ask us on WhatsApp" if spec.lang == "en" else "Tanya kami di WhatsApp"
+        href = wa_link(spec.wa_digits, default_prefill(spec.lang, "general"))
+        more = (
+            f'<p class="bs-faq-more">{esc(ask)} <a href="{esc(href)}" target="_blank" rel="noopener">'
+            f'{icon("whatsapp")}{esc(link)}</a></p>'
+        )
+    return (
+        f'<section class="{_section_cls("bs-faq", alt)}" id="faq"><div class="bs-wrap">{_head(words["faq"])}'
+        f'<div class="bs-faq-body"><div class="bs-faq-list">{rows}</div>{more}</div></div></section>'
+    )
+
+
 def _info_rows(spec: SiteSpec) -> str:
     s = strings(spec)
     rows: List[str] = []
@@ -424,7 +564,7 @@ def render_footer(spec: SiteSpec, copy: Copy) -> str:
     lands beside the copyright line."""
     s = strings(spec)
     brand = (f'<img src="{esc(spec.logo_url)}" alt="" width="120" height="40">' if spec.logo_url else "") + f"<span>{esc(spec.business_name)}</span>"
-    links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in _page_links(spec))
+    links = "".join(f'<li><a href="{href}">{esc(label)}</a></li>' for href, label in _all_links(spec))
     contact: List[str] = []
     if spec.wa_digits:
         contact.append(f'<li><a href="{esc(wa_link(spec.wa_digits, ""))}" target="_blank" rel="noopener">WhatsApp {esc(spec.phone_display)}</a></li>')

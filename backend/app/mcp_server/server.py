@@ -42,8 +42,8 @@ few minutes). Give the merchant the preview_url so they can look at the draft.
 5. Only after the merchant has seen the draft and said to go live, call publish_website.
 
 Rules:
-- Never invent facts. Prices, phone numbers, addresses, hours and item names must come from the \
-merchant. Leave a field out rather than guess it.
+- Never invent facts. Prices, phone numbers, addresses, hours, item names, promotions and customer \
+testimonials must come from the merchant. Leave a field out rather than guess it.
 - Generating and publishing use the merchant's plan quota, and publishing makes the site public. \
 Confirm with the merchant before start_website_generation and again before publish_website.
 - Most merchants write in Bahasa Malaysia. Use language "ms" unless they ask for English.
@@ -159,6 +159,14 @@ class MenuItem(BaseModel):
     )
     description: Optional[str] = Field(default=None, max_length=400)
     category: Optional[str] = Field(default=None, max_length=60, description="e.g. 'Minuman', 'Kek', 'Rawatan'")
+
+
+class Testimonial(BaseModel):
+    """What a real customer said, exactly as the merchant relayed it."""
+
+    text: str = Field(..., min_length=4, max_length=320, description="The customer's words, verbatim. Never write or improve one.")
+    name: Optional[str] = Field(default=None, max_length=40, description="Who said it, e.g. 'Kak Ana'. Omit if the merchant gave no name.")
+    rating: Optional[int] = Field(default=None, ge=1, le=5, description="Stars out of 5, only if the merchant gave a rating.")
 
 
 class SocialMedia(BaseModel):
@@ -327,6 +335,14 @@ async def start_website_generation(
         description="'ai' generates hero and item images (uses the plan's AI image quota); 'none' builds without photos.",
     )] = "ai",
     social_media: Optional[SocialMedia] = None,
+    testimonials: Annotated[Optional[List[Testimonial]], Field(
+        max_length=6,
+        description="Real customer testimonials the merchant gave you. Adds a testimonials section. Omit if they gave none: never invent one.",
+    )] = None,
+    promotion: Annotated[Optional[str], Field(
+        max_length=200,
+        description="A promotion the merchant is running, in their words, e.g. 'Beli 2 set, percuma 1 air setiap Jumaat'. Adds a banner under the hero.",
+    )] = None,
     location_resolution: Annotated[Optional[Dict[str, Literal["story", "address"]]], Field(
         description="Only after a 'location_conflict' error: for each conflict kind, which side is right.",
     )] = None,
@@ -362,6 +378,8 @@ async def start_website_generation(
             "gallery": True,
         },
         "social_media": social or None,
+        "testimonials": [t.model_dump(exclude_none=True) for t in (testimonials or [])],
+        "promo_text": (promotion or "").strip() or None,
         "location_resolution": location_resolution or None,
         "source": "mcp",
     }

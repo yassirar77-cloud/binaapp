@@ -2025,6 +2025,8 @@ async def run_generation_task(
     request_stash: Optional[dict] = None,
     location_fixups: Optional[dict] = None,
     is_24h: bool = False,
+    testimonials: Optional[list] = None,
+    promo_text: Optional[str] = None,
 ):
     """Generate website - SIMPLE VERSION with guaranteed completion"""
 
@@ -2156,6 +2158,8 @@ async def run_generation_task(
             multi_style=bool(multi_style),
             preferred_plan=preferred_plan if isinstance(preferred_plan, dict) else None,
             is_24h=bool(is_24h),
+            testimonials=testimonials or [],
+            promo_text=promo_text,
             # The address the merchant typed. Was hardcoded to "" — the prompt's
             # "use EXACTLY, do not invent" address line only exists when this
             # is set, so the model was reading the address out of the prose.
@@ -2998,12 +3002,43 @@ def _input_payload_for_job(body: dict) -> dict:
         "address": body.get("address"),
         "whatsapp_number": body.get("whatsapp_number"),
         "opening_hours": body.get("opening_hours"),
+        "testimonials": _coerce_testimonials(body.get("testimonials")),
+        "promo_text": body.get("promo_text") or body.get("promoText") or body.get("promo"),
         "multi_style": body.get("multi_style") or body.get("multiStyle"),
         "template_id": body.get("template_id"),
         "payment": payment,
         "delivery": body.get("delivery"),
         "is_24h": body.get("is_24h"),
     }
+
+
+def _coerce_testimonials(raw) -> list:
+    """The create form's testimonial rows as ``[{text, name?, rating?}]``:
+    blank rows dropped, at most six kept, a quote longer than a card can
+    hold dropped whole (a customer's words are never cut)."""
+    out = []
+    for entry in (raw if isinstance(raw, list) else []):
+        if isinstance(entry, str):
+            entry = {"text": entry}
+        if not isinstance(entry, dict):
+            continue
+        text = " ".join(str(entry.get("text") or entry.get("quote") or "").split())
+        if len(text) < 4 or len(text) > 320:
+            continue
+        item = {"text": text}
+        name = " ".join(str(entry.get("name") or "").split())[:40]
+        if name:
+            item["name"] = name
+        try:
+            rating = int(round(float(entry.get("rating"))))
+        except (TypeError, ValueError):
+            rating = 0
+        if 1 <= rating <= 5:
+            item["rating"] = rating
+        out.append(item)
+        if len(out) >= 6:
+            break
+    return out
 
 
 def _stash_request_body(body: dict) -> dict:
@@ -3326,6 +3361,10 @@ async def _start_generation_from_body(
         return items
 
     supplied_menu_items = _coerce_menu_items(body.get("menu_items"))
+    # Optional sections the merchant fills in: their customers' words and a
+    # running promotion. Shown verbatim or not at all; never written for them.
+    supplied_testimonials = _coerce_testimonials(body.get("testimonials"))
+    promo_text = " ".join(str(body.get("promo_text") or body.get("promoText") or body.get("promo") or "").split())[:200] or None
     # Round 2 (§B6): a price is a decimal or it is refused here, before any
     # credit is spent — "RM25.oo" never reaches the page.
     from app.services.data_consistency import format_price as _format_price
@@ -3743,6 +3782,8 @@ MANDATORY REQUIREMENTS:
         request_stash=_stash_request_body(body) if (multi_style and preferred_plan is None) else None,
         location_fixups=location_fixups or None,
         is_24h=is_24h,
+        testimonials=supplied_testimonials,
+        promo_text=promo_text,
     ))
 
     logger.info(f"🚀 Job started: {job_id}")

@@ -301,7 +301,10 @@ def test_phone_drawer_carries_every_page_link_and_the_whatsapp_button():
     assert re.search(r"<summary[^>]*aria-label=\"[^\"]+\"", drawer), "the menu button needs a name for screen readers"
     desktop = re.findall(r'href="(#[a-z-]+)"', html[html.index("bs-nav-links"):html.index("bs-nav-end")])
     in_drawer = re.findall(r'class="bs-drawer-link" href="(#[a-z-]+)"', drawer)
-    assert desktop and in_drawer == desktop
+    # The desktop bar stays short; the drawer adds the optional sections
+    # (here the questions) in page order.
+    assert desktop == ["#menu", "#about", "#location", "#contact"]
+    assert in_drawer == ["#menu", "#about", "#faq", "#location", "#contact"]
     assert "bs-btn-wa" in drawer
 
 
@@ -401,7 +404,8 @@ def test_composed_pages_are_well_formed(name, hero):
     body = _body(html)
     assert body.count("<h1") == 1
     assert body.count("<section") == body.count("</section>")
-    assert body.count("<details") == body.count("</details>") == 1
+    # the phone drawer, plus one disclosure row per question
+    assert body.count("<details") == body.count("</details>") == 1 + len(spec.faqs)
     assert not re.search(r'\son[a-z]+="', body), "no inline event handlers"
     assert not re.search(r"\{\{|\}\}|\bundefined\b|\bNone\b", re.sub(r"<script.*?</script>|<style.*?</style>", "", body, flags=re.S))
     for img in re.findall(r"<img[^>]*>", body):

@@ -6,8 +6,9 @@ from typing import Dict, List, Optional
 
 from app.services.sections.copy import Copy
 from app.services.sections.render import (
-    DRAWER_SCRIPT, render_about, render_banners, render_coming_soon, render_contact, render_footer, render_hero,
-    render_location, render_menu_section, render_nav, render_options_strip,
+    DRAWER_SCRIPT, render_about, render_banners, render_coming_soon, render_contact, render_faq, render_footer,
+    render_gallery, render_hero, render_location, render_menu_section, render_nav, render_options_strip, render_promo,
+    render_testimonials,
 )
 from app.services.sections.spec import SiteSpec
 from app.services.sections.theme import Theme, esc, render_css
@@ -19,17 +20,18 @@ FONT_AWESOME = '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/l
 
 #: The sections that take turns between the page colour and the surface
 #: colour, so two neighbours never share a background.
-_BANDED = ("menu", "coming_soon", "about", "location")
+_BANDED = ("menu", "coming_soon", "about", "gallery", "testimonials", "faq", "location")
 
 
 def section_order(spec: SiteSpec) -> List[str]:
     """Which sections, in which order, for this vertical."""
     order = ["nav", "hero"]
     if spec.is_food:
-        order += ["options", "banners", "menu", "coming_soon", "about"]
+        order += ["options", "promo", "banners", "menu", "coming_soon", "about", "gallery", "testimonials"]
     else:
-        order += ["banners", "menu", "about", "coming_soon"]
-    order += ["location", "contact", "footer"]
+        order += ["promo", "banners", "menu", "about", "gallery", "testimonials", "coming_soon"]
+    # Questions sit right above the address they point to ("the map is below").
+    order += ["faq", "location", "contact", "footer"]
     return order
 
 
@@ -37,7 +39,8 @@ def section_bands(spec: SiteSpec) -> Dict[str, bool]:
     """``{section: on_surface}`` for the banded sections this page really
     has, alternating from the page colour."""
     present = {
-        "menu": spec.has_menu, "coming_soon": bool(spec.coming_soon), "about": True, "location": bool(spec.address),
+        "menu": spec.has_menu, "coming_soon": bool(spec.coming_soon), "about": True, "gallery": bool(spec.gallery),
+        "testimonials": bool(spec.testimonials), "faq": bool(spec.faqs), "location": bool(spec.address),
     }
     bands: Dict[str, bool] = {}
     alt = False
@@ -54,10 +57,14 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
         "nav": lambda: render_nav(spec),
         "hero": lambda: render_hero(spec, copy, theme.hero),
         "options": lambda: render_options_strip(spec),
+        "promo": lambda: render_promo(spec),
         "banners": lambda: render_banners(spec),
         "menu": lambda: render_menu_section(spec, copy, alt=bands.get("menu", False)),
         "coming_soon": lambda: render_coming_soon(spec, alt=bands.get("coming_soon", False)),
         "about": lambda: render_about(spec, copy, alt=bands.get("about", False)),
+        "gallery": lambda: render_gallery(spec, alt=bands.get("gallery", False)),
+        "testimonials": lambda: render_testimonials(spec, alt=bands.get("testimonials", False)),
+        "faq": lambda: render_faq(spec, alt=bands.get("faq", False)),
         "location": lambda: render_location(spec, alt=bands.get("location", False)),
         "contact": lambda: render_contact(spec, copy),
         "footer": lambda: render_footer(spec, copy),

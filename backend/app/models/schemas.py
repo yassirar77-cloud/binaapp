@@ -85,6 +85,15 @@ class UserResponse(UserBase):
 
 
 # Website Generation Schemas
+class TestimonialInput(BaseModel):
+    """One customer testimonial the merchant supplied. Shown word for word
+    or not at all: the generator never writes, completes or rates one."""
+
+    text: str = Field(..., min_length=4, max_length=320, description="What the customer said, as the merchant typed it.")
+    name: Optional[str] = Field(default=None, max_length=40, description="Who said it. Omitted = the quote is shown unsigned.")
+    rating: Optional[int] = Field(default=None, ge=1, le=5, description="Stars out of 5. Omitted = no stars are shown.")
+
+
 class MenuItemInput(BaseModel):
     """One merchant-supplied menu/product item — the source of truth.
 
@@ -245,6 +254,18 @@ class WebsiteGenerationRequest(BaseModel):
             "Pass 1 validates it instead of asking the model for a new one, so the full critique loop "
             "runs on exactly the plan they chose."
         ),
+    )
+    testimonials: Optional[List[TestimonialInput]] = Field(
+        default=[],
+        description=(
+            "Customer testimonials supplied by the merchant (max 6 are shown). Empty = the page has no "
+            "testimonials section; one is never invented."
+        ),
+    )
+    promo_text: Optional[str] = Field(
+        default=None,
+        max_length=200,
+        description="A running promotion in the merchant's own words. Shown as a banner under the hero. None = no banner unless the story states a promotion.",
     )
     menu_items: Optional[List[MenuItemInput]] = Field(
         default=[],

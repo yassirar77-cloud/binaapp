@@ -14,7 +14,9 @@ merchant give us what a good site needs".
 **What.** Every structural section is rendered by code from the merchant's
 data: nav, hero (photo or solid), options strip (spice levels), info
 banners (free refill, charges), menu slot (filled by the existing
-`menu_fidelity` block), coming soon, about, location (address card + the
+`menu_fidelity` block), coming soon, about, and when the merchant supplied
+them a promotion band, a photo gallery, testimonials and questions (see
+"Optional sections" below), location (address card + the
 `binaapp-maps-slot` the worker fills), contact (CTAs + `binaapp-contact-slot`),
 footer. The model contributes exactly two things:
 
@@ -67,8 +69,8 @@ vertical no longer get the same page in different colours:
   photo menus become thumbnail rows on a phone, and menus with three or
   more categories get jump links. Every item still appears exactly once.
   The default layout (freeform pages, already-published sites) is unchanged.
-- *Rhythm.* Menu, coming-soon, about and location alternate between the
-  page colour and the surface colour; the contact section is a full-width
+- *Rhythm.* Menu, coming-soon, about, gallery, testimonials, questions and
+  location alternate between the page colour and the surface colour; the contact section is a full-width
   band in the plan's tone; the footer closes on its own row.
 - *Copy.* A stricter brief (a headline is a promise, not the shop's name;
   no filler openers), headings are never cut with "…" (kept whole within
@@ -82,6 +84,35 @@ photo-free hero repair handles all three compositions, and the gate's own
 calibration page (`scripts/gate_calibration.py`) is now built by the
 composer with real photo slots instead of being patched together.
 Pinned by `tests/test_composer_v2.py`.
+
+**Optional sections (2026-12).** Four more sections, each present only
+when the merchant gave the material for it and each showing that material
+as given (amounts are written like every other price on the page:
+`reformat_prices` turns "RM5" into "RM5.00"). No model writes any of them,
+so the page mode's rule holds: nothing on the page is invented.
+
+| Section | Appears when | Source |
+|---|---|---|
+| Promotion band (`#promo`, under the hero) | the merchant typed a promotion, or their story states one | `promo_text` on the request, else `brief_facts.extract_promos(description)` (first offer, with the "sah sehingga…" sentence that follows it). The design brief is never read for facts. |
+| Gallery (`#gallery`) | 2 or more uploaded photos that nothing else uses | `gallery_photos`: uploads minus the hero, the about photo, the logo, item photos (attached or named after an item), posters, and every generated image. Shown for the counts the grids are drawn for (2, 3, 4, 5, 6, 8; seven uploads show six). |
+| Testimonials (`#testimonials`) | the merchant supplied at least one | `testimonials` on the request (create form, MCP), then quotes in the story in the explicit `Testimoni: "…" - Nama` form. At most 6. A quote is shown whole or not at all; stars only when a rating was given; a name only when one was given. Praise elsewhere in the story is never promoted to a testimonial. |
+| Questions (`#faq`, above the location) | 3 or more real answers exist | `faqs_for`: the merchant's own `S:/J:` (or `Q:/A:`) pairs first, then how to order (WhatsApp number), hours, address, payment methods, delivery, and the charge / refill / spice-level sentences from the brief. A fact that was not given has no question. Native `<details>` rows, no script. |
+
+Layout follows the page's surface, alignment, tone and colour mode like
+every other section. The gallery, testimonials and questions join the
+alternating bands. The desktop bar keeps its four links; the phone drawer
+and the footer list every section. The promotion band has its own
+contrast-checked pair (`--promo-bg`, `--promo-fg`: the accent, shifted a
+shade when neither white nor near-black text would read on it), and it is
+recomputed on a repaint with the other derived colours.
+
+Where the merchant fills these in: the create page has an optional
+"Promosi & testimoni" card (`frontend/src/lib/socialProof.ts` builds the
+request fields); the MCP tool `start_website_generation` takes
+`testimonials` and `promotion`; gallery photos are uploads left without an
+item name. `POST /api/generate/start` accepts `testimonials`
+(`[{text, name?, rating?}]`) and `promo_text`, and both are kept in the
+job's `input_payload`. Pinned by `tests/test_optional_sections.py`.
 
 **Who writes the plan and the copy.** glm-5.4 first whenever a Z.ai key is
 set (the plan at `reasoning_effort: high`, the copy at `low`), each under

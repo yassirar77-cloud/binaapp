@@ -171,6 +171,25 @@ def structural_checks(html: str, fixture: Dict[str, Any]) -> Dict[str, Any]:
         checks["social_links"] = sum(1 for k in ("instagram.com", "tiktok.com", "facebook.com") if k in html) >= int(expect["socials"])
     if expect.get("dark"):
         checks["dark_background"] = bool(re.search(r"--bg-color:#(0|1)[0-9A-Fa-f]{5}", html))
+    # Optional sections: present when the fixture supplies the material,
+    # word for word, and never present when it does not.
+    quotes = req.get("testimonials") or []
+    if expect.get("promo"):
+        # The merchant's line, with its amounts written like every other
+        # price on the page (data_consistency.reformat_prices: RM5 -> RM5.00).
+        promo = re.sub(r"RM\s?(\d+)(?![\d.])", r"RM\1.00", str(req.get("promo_text") or ""))
+        checks["promo_band"] = html.count('class="bs-promo-card"') == 1 and promo in text
+    else:
+        checks["no_invented_promo"] = 'class="bs-promo-card"' not in html
+    if quotes:
+        checks["testimonials_verbatim"] = (
+            html.count('<figure class="bs-quote">') == int(expect.get("testimonials", len(quotes)))
+            and all(q["text"] in text for q in quotes)
+        )
+    else:
+        checks["no_invented_testimonials"] = '<figure class="bs-quote">' not in html
+    if expect.get("faq"):
+        checks["faq_rows"] = len(re.findall(r'<details class="bs-faq-item"', html)) >= int(expect["faq"])
     if req.get("business_type") in ("food", "bakery"):
         checks["fnb_whatsapp_prefill"] = "saya%20nak%20order" in html or "like%20to%20order" in html
     return {
