@@ -85,6 +85,16 @@ def _fake_api() -> FastAPI:
         return {"success": True, "website_id": "site-9", "subdomain": body["subdomain"],
                 "url": f"https://{body['subdomain']}.binaapp.my"}
 
+    @api.post("/api/v1/websites/hero-video/prepare")
+    async def prepare_video(request: Request):
+        body = await request.json()
+        _record(request, body)
+        if body.get("business_name") == "Tiada Kredit":
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=402, content={"detail": {
+                "error": "payment_required", "message": "Kredit tidak mencukupi."}})
+        return {"success": True, "job_id": "video-77", "status": "submitted"}
+
     return api
 
 
@@ -509,6 +519,42 @@ class TestTools:
         assert body["social_media"] == {"instagram": "@kakyah"}
         # Who is asking is the token's business, never the body's.
         assert "user_id" not in body and "email" not in body
+
+    def test_no_hero_video_unless_asked(self, mcp):
+        mcp.tool("start_website_generation", {
+            "business_name": "Kedai Kak Yah", "description": "Nasi lemak sedap di Shah Alam sejak 1998.",
+        })
+        assert [c["path"] for c in mcp.calls] == ["/api/generate/start"]
+        assert mcp.calls[-1]["body"]["hero_video"] is False
+
+    def test_hero_video_is_prepared_and_carried_to_publish(self, mcp):
+        result = mcp.tool("start_website_generation", {
+            "business_name": "Kopi Senja Cafe", "description": "Kafe santai di Seksyen 7, Shah Alam.",
+            "business_type": "food", "hero_video": True,
+        })
+        assert [c["path"] for c in mcp.calls] == ["/api/v1/websites/hero-video/prepare", "/api/generate/start"]
+        assert mcp.calls[0]["body"]["business_name"] == "Kopi Senja Cafe"
+        start = mcp.calls[1]["body"]
+        assert start["hero_video"] is True and start["hero_video_job_id"] == "video-77"
+        assert result["hero_video"]["status"] == "preparing"
+        assert result["hero_video"]["video_job_id"] == "video-77"
+
+        JOBS["job-own-1234"]["input_payload"]["hero_video_job_id"] = "video-77"
+        try:
+            mcp.tool("publish_website", {"job_id": "job-own-1234", "subdomain": "kopisenja"})
+        finally:
+            JOBS["job-own-1234"]["input_payload"].pop("hero_video_job_id", None)
+        assert mcp.calls[-1]["body"]["hero_video_job_id"] == "video-77"
+
+    def test_hero_video_refusal_still_builds_the_page(self, mcp):
+        result = mcp.tool("start_website_generation", {
+            "business_name": "Tiada Kredit", "description": "Kafe santai di Seksyen 7, Shah Alam.",
+            "hero_video": True,
+        })
+        assert result["ok"] is True and result["job_id"] == "job-own-1234"
+        assert result["hero_video"]["status"] == "not_started"
+        assert result["hero_video"]["error"] == "payment_required"
+        assert mcp.calls[-1]["body"]["hero_video_job_id"] is None
 
     def test_arguments_are_validated_before_anything_is_called(self, mcp):
         resp = mcp.rpc("tools/call", {"name": "start_website_generation",

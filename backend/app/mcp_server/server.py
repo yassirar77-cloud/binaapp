@@ -343,6 +343,11 @@ async def start_website_generation(
         max_length=200,
         description="A promotion the merchant is running, in their words, e.g. 'Beli 2 set, percuma 1 air setiap Jumaat'. Adds a banner under the hero.",
     )] = None,
+    hero_video: Annotated[bool, Field(
+        description="True adds an AI video behind the hero (the paid Hero Video add-on, charged when the clip "
+                    "starts). It is made while the page builds and goes on the page at publish, so the preview "
+                    "still shows the hero photo. Confirm the cost with the merchant first.",
+    )] = False,
     location_resolution: Annotated[Optional[Dict[str, Literal["story", "address"]]], Field(
         description="Only after a 'location_conflict' error: for each conflict kind, which side is right.",
     )] = None,
@@ -353,6 +358,20 @@ async def start_website_generation(
     caller = _caller(ctx)
     items = [item.model_dump(exclude_none=True) for item in (menu_items or [])]
     social = social_media.model_dump(exclude_none=True) if social_media else None
+    video_job_id: Optional[str] = None
+    video_problem: Optional[Dict[str, Any]] = None
+    if hero_video:
+        video = await backend.call(caller, "POST", "/api/v1/websites/hero-video/prepare", json={
+            "business_name": business_name.strip(),
+            "business_type": business_type or "",
+            "description": description[:2000],
+        })
+        if video.ok:
+            video_job_id = video.data.get("job_id")
+            logger.info(f"🎬 MCP hero video prepared: user={caller.user_id} video_job={video_job_id}")
+        else:
+            # The page still builds; the merchant hears why there is no video.
+            video_problem = video.failure()
     body = {
         "description": description,
         "business_description": description,
@@ -381,6 +400,8 @@ async def start_website_generation(
         "testimonials": [t.model_dump(exclude_none=True) for t in (testimonials or [])],
         "promo_text": (promotion or "").strip() or None,
         "location_resolution": location_resolution or None,
+        "hero_video": bool(hero_video),
+        "hero_video_job_id": video_job_id,
         "source": "mcp",
     }
     result = await backend.call(caller, "POST", "/api/generate/start", json=body)
@@ -392,13 +413,20 @@ async def start_website_generation(
         return failure
     job_id = result.data.get("job_id")
     logger.info(f"🔌 MCP generation started: user={caller.user_id} job={job_id}")
-    return {
+    out = {
         "ok": True,
         "job_id": job_id,
         "status": result.data.get("status") or "processing",
         "already_running": bool(result.data.get("deduplicated")),
         "next": "Call get_generation_status with this job_id until status is 'completed'.",
     }
+    if hero_video:
+        out["hero_video"] = (
+            {"status": "preparing", "video_job_id": video_job_id,
+             "note": "The video is attached when the site is published; the preview shows the hero photo."}
+            if video_job_id else {"status": "not_started", **(video_problem or {})}
+        )
+    return out
 
 
 @mcp.tool(title="Generation status", annotations=READ_ONLY)
@@ -507,6 +535,8 @@ async def publish_website(
         "delivery": None,
         "menu_items": menu_items,
     }
+    if brief.get("hero_video_job_id"):
+        body["hero_video_job_id"] = brief["hero_video_job_id"]
     result = await backend.call(caller, "POST", "/api/publish", json=body, timeout=180.0)
     if not result.ok:
         failure = result.failure()
@@ -527,6 +557,7 @@ async def publish_website(
         "subdomain": result.data.get("subdomain") or clean,
         "message": "The website is live.",
         "edit_url": "https://www.binaapp.my/my-projects",
+        **({"hero_video": result.data["hero_video"]} if isinstance(result.data.get("hero_video"), dict) else {}),
     }
 
 

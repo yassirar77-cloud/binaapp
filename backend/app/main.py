@@ -2997,6 +2997,8 @@ def _input_payload_for_job(body: dict) -> dict:
         "image_choice": body.get("image_choice"),
         "show_prices": body.get("show_prices"),
         "hero_video": body.get("hero_video"),
+        # A clip prepared alongside the page (MCP): publish attaches it.
+        "hero_video_job_id": body.get("hero_video_job_id"),
         "hero_image_prompt": body.get("hero_image_prompt"),
         "logo": body.get("logo") or body.get("logo_url"),
         "address": body.get("address"),
