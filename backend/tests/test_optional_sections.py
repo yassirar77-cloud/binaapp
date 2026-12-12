@@ -119,6 +119,14 @@ def test_promo_text_field_is_shown_word_for_word_with_the_whatsapp_button():
     assert 'id="promo"' in out and "bs-btn-wa" in out and "wa.me/" in out
 
 
+def test_promo_button_claims_the_offer_and_names_it_in_the_message():
+    from urllib.parse import unquote
+    line = "Beli 2 set, percuma 1 air setiap Jumaat"
+    out = render_promo(build_spec(_req("agp", promo_text=line)))
+    assert "Tuntut Promosi" in out and "Pesan di WhatsApp" not in out
+    assert line in unquote(out.split("wa.me/", 1)[1].split('"', 1)[0])
+
+
 def test_promo_is_read_from_the_story_with_its_conditions():
     story = _raw("agp")["description"] + "\nPromo: Diskaun 10% untuk pelajar setiap Isnin. Sah sehingga 31 Disember 2026."
     spec = build_spec(_req("agp", description=story))

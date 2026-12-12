@@ -141,3 +141,6 @@ scripts/howitworks_raw/
 
 # Chromium installed by backend/build.sh for the visual gate
 backend/.playwright-browsers/
+
+# GLM improvement agent run output
+agent-output/

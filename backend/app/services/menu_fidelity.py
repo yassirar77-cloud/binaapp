@@ -339,6 +339,9 @@ def attach_item_images(
 #: ``layout="smart"``: more photo items than this and the photo grids are
 #: marked ``bmf-compact`` (the page lays them out as rows on a phone).
 COMPACT_PHOTO_MENU_FROM = 6
+#: An item name this long is set one step smaller on composed pages, so it
+#: keeps to two lines on a 375px phone instead of three.
+LONG_NAME_FROM = 34
 
 _BLOCK_CSS = """
 <style id="binaapp-menu-block-css">
@@ -479,7 +482,8 @@ def render_menu_block(
             card.append('<div class="bmf-body">')
             if it.signature:
                 card.append(f'<span class="bmf-badge">{_SIGNATURE_LABEL[lang]}</span>')
-            card.append(f'<h4 class="bmf-name">{_esc(it.name)}</h4>')
+            name_cls = "bmf-name bmf-name-long" if smart and len(it.name) >= LONG_NAME_FROM else "bmf-name"
+            card.append(f'<h4 class="{name_cls}">{_esc(it.name)}</h4>')
             if it.description:
                 card.append(f'<p class="bmf-desc">{_esc(it.description)}</p>')
             foot = []
@@ -767,11 +771,19 @@ def _card_for(node: Tag, root: Tag) -> Optional[Tag]:
     return None
 
 
+#: Marks page furniture inside the menu section that is not an item (the
+#: section's closing WhatsApp button). Reconciliation never treats it as a
+#: stray card.
+NOT_ITEM_ATTR = "data-binaapp-not-item"
+
+
 def _collect_cards(root: Tag) -> List[Tag]:
     cards: List[Tag] = []
     seen = set()
 
     def _add(c: Optional[Tag]):
+        if c is not None and (c.has_attr(NOT_ITEM_ATTR) or c.find_parent(attrs={NOT_ITEM_ATTR: True})):
+            return
         if c is not None and id(c) not in seen:
             seen.add(id(c))
             cards.append(c)

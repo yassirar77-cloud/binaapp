@@ -116,8 +116,10 @@ def defects() -> List[Defect]:
         lambda h: _first_card_img(h, '<img src="http://127.0.0.1:9/tiada.jpg" alt="">'),
         "a card photo that does not load")
     add("cta_without_icon", "cta_icon_and_label",
-        lambda h: re.sub(r'(<a[^>]*class="bs-btn bs-btn-wa"[^>]*>)<svg.*?</svg>', r"\1", h, count=1, flags=re.S),
-        "the WhatsApp button without its icon")
+        # the hero's button: the bar's copy is not shown on phones
+        lambda h: h[:h.index('class="bs-hero')] + re.sub(r'(<a[^>]*class="bs-btn bs-btn-wa"[^>]*>)<svg.*?</svg>', r"\1",
+                                                          h[h.index('class="bs-hero'):], count=1, flags=re.S),
+        "the hero's WhatsApp button without its icon")
     add("map_squashed", "map_visible",
         lambda h: _css(h, 'iframe[src*="google.com/maps"]{height:40px!important;min-height:0!important}'),
         "the map 40px tall")

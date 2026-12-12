@@ -452,6 +452,30 @@ class TestPlainDeliveryOrder:
         assert resp.status_code == 400
         assert resp.json()["detail"]["error"] == "MISSING_COORDINATES"
 
+    def test_the_same_dish_on_two_lines_is_a_valid_order(self, api, db):
+        # IN (...) returns one row per distinct id; the old count check read
+        # that as a missing item and refused the order.
+        resp = api.post("/api/v1/delivery/orders", json=_order_body(items=[
+            {"menu_item_id": ITEM_ID, "quantity": 1, "notes": "tak pedas"},
+            {"menu_item_id": ITEM_ID, "quantity": 2, "notes": "pedas"},
+        ]))
+        assert resp.status_code == 200, resp.text
+        order = _stored_order(db)
+        assert order["subtotal"] == 30.0
+        saved = db.tables["order_items"]
+        assert sorted(i["quantity"] for i in saved) == [1, 2]
+        assert sorted(i["notes"] for i in saved) == ["pedas", "tak pedas"]
+
+    def test_an_unknown_item_is_still_refused(self, api, db):
+        missing = "99999999-9999-9999-9999-999999999999"
+        resp = api.post("/api/v1/delivery/orders", json=_order_body(items=[
+            {"menu_item_id": ITEM_ID, "quantity": 1},
+            {"menu_item_id": missing, "quantity": 1},
+        ]))
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Some menu items not found"
+        assert not db.tables.get("delivery_orders")
+
 
 class TestDineInOrder:
     def _body(self, **overrides):

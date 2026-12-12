@@ -123,6 +123,21 @@ def _shade_hex(color: str, amount: int) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def submit_button_colours(primary: str) -> "tuple[str, str]":
+    """A filled button in the brand colour and a text colour on it that
+    meets WCAG AA (4.5:1): white when white passes, else near-black, else
+    white."""
+    from app.services.theme_patcher import contrast_ratio
+    norm = _normalize_hex(primary)
+    bg = primary.strip() if norm else WIDGET_FALLBACK_PRIMARY
+    norm = norm or WIDGET_FALLBACK_PRIMARY
+    if contrast_ratio("#ffffff", norm) >= 4.5:
+        return bg, "#ffffff"
+    if contrast_ratio("#111111", norm) >= 4.5:
+        return bg, "#111111"
+    return bg, "#ffffff"
+
+
 def _hex_with_alpha(color: str, alpha: int) -> str:
     """#rrggbb + 0-255 alpha → 8-digit #rrggbbaa."""
     c = _normalize_hex(color) or WIDGET_FALLBACK_PRIMARY
@@ -357,6 +372,82 @@ def _inject_into_slot(html: str, slot_id: str, inner_html: str) -> str:
 
 
 
+FLOAT_GUARD_ID = "binaapp-float-guard"
+
+#: Floating buttons step aside for content. Injected once per page (with the
+#: WhatsApp float at generation time, and by the subdomain middleware at
+#: serve time so sites generated before it existed get it too).
+#:
+#: * A float never sits on a price, a link, a button or a form field: while
+#:   one is under it, the float fades out and lets taps through; it returns
+#:   when the spot is clear. Checked on scroll and resize, at every width.
+#: * The WhatsApp float is hidden while another WhatsApp button is already
+#:   on screen (the hero button, an item's order link, the contact section):
+#:   one WhatsApp action in view at a time.
+#: * Phones get a smaller button (52px) and the home-indicator inset.
+FLOAT_GUARD_SNIPPET = (
+    '<style id="binaapp-float-guard-css">'
+    "#whatsapp-button,#binaapp-chat-btn{transition:opacity .2s ease,transform .2s ease!important}"
+    "#whatsapp-button{animation:none!important;margin-bottom:env(safe-area-inset-bottom,0px)}"
+    "#whatsapp-button.binaapp-float-away,#binaapp-chat-btn.binaapp-float-away"
+    "{opacity:0!important;pointer-events:none!important;transform:scale(.7)!important}"
+    "@media (max-width:640px){#whatsapp-button{width:52px!important;height:52px!important}"
+    "#whatsapp-button svg{width:28px;height:28px}}"
+    "@media (prefers-reduced-motion:reduce){#whatsapp-button,#binaapp-chat-btn{transition:none!important}}"
+    "</style>"
+    '<script id="binaapp-float-guard">(function(){'
+    "if(window.__binaappFloatGuard)return;window.__binaappFloatGuard=1;"
+    "var FLOATS='#whatsapp-button,#binaapp-chat-btn';"
+    "var PROTECT='a[href],button,summary,input,select,textarea,label,.bmf-price,.bs-hero-card-price,[data-price]';"
+    "function isFloat(el){return !!(el&&el.closest&&el.closest(FLOATS+',#binaapp-chat-window,.binaapp-order-button'))}"
+    "function isPrice(el){return el.children.length===0&&/RM\\s?\\d/.test(el.textContent||'')}"
+    "function hits(a,b){return Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1}"
+    # Measure the float at its full size: one that is stepping aside is
+    # scaled down, and judging the smaller box would bring it back on top.
+    "function covers(f){var g=f.getBoundingClientRect(),w=f.offsetWidth,h=f.offsetHeight;if(!w||!h)return false;"
+    "var cx=(g.left+g.right)/2,cy=(g.top+g.bottom)/2,r={left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2};"
+    "var pad={left:r.left-4,right:r.right+4,top:r.top-4,bottom:r.bottom+4};"
+    "var ps=document.querySelectorAll(PROTECT);for(var n=0;n<ps.length;n++){var p=ps[n];if(isFloat(p))continue;"
+    "var b=p.getBoundingClientRect();if(b.bottom<pad.top||b.top>pad.bottom||!b.width||!b.height)continue;"
+    "if(hits(pad,b)&&getComputedStyle(p).visibility!=='hidden')return true}"
+    "var xs=[r.left+3,(r.left+r.right)/2,r.right-3],ys=[r.top+3,(r.top+r.bottom)/2,r.bottom-3];"
+    "for(var i=0;i<3;i++)for(var j=0;j<3;j++){var els=document.elementsFromPoint(xs[i],ys[j]);"
+    "for(var k=0;k<els.length;k++){var el=els[k];if(isFloat(el))continue;"
+    "if(el===document.body||el===document.documentElement)break;"
+    "if(el.closest(PROTECT)||isPrice(el))return true;"
+    "var bg=getComputedStyle(el).backgroundColor;"
+    "if(bg&&bg!=='transparent'&&!/,\\s*0\\)$/.test(bg))break}}"
+    "return false}"
+    "function waInView(wa){var as=document.querySelectorAll('a[href*=\"wa.me\"],a[href*=\"api.whatsapp.com\"]');"
+    "var vh=window.innerHeight,vw=window.innerWidth;"
+    "for(var i=0;i<as.length;i++){var a=as[i];if(a===wa||isFloat(a))continue;"
+    "var r=a.getBoundingClientRect();if(r.width<8||r.height<8)continue;"
+    "var cs=getComputedStyle(a);if(cs.visibility==='hidden'||cs.display==='none')continue;"
+    "var cy=(r.top+r.bottom)/2,cx=(r.left+r.right)/2;"
+    "if(cy>0&&cy<vh&&cx>0&&cx<vw&&document.elementFromPoint(cx,cy)&&a.contains(document.elementFromPoint(cx,cy)))return true}"
+    "return false}"
+    "function check(){var wa=document.getElementById('whatsapp-button'),chat=document.getElementById('binaapp-chat-btn');"
+    "if(document.documentElement.classList.contains('binaapp-chat-open'))return;"
+    "if(wa)wa.classList.toggle('binaapp-float-away',waInView(wa)||covers(wa));"
+    "if(chat)chat.classList.toggle('binaapp-float-away',covers(chat))}"
+    "var q=0;function later(){if(q)return;q=1;(window.requestAnimationFrame||setTimeout)(function(){q=0;check()})}"
+    "window.addEventListener('scroll',later,{passive:true});window.addEventListener('resize',later);"
+    "document.addEventListener('DOMContentLoaded',later);window.addEventListener('load',later);"
+    "[300,1200,3000].forEach(function(t){setTimeout(later,t)});later()"
+    "})();</script>"
+)
+
+
+def ensure_float_guard(html: str) -> str:
+    """Add the float guard once, before ``</body>``; a page that already
+    carries it is returned unchanged."""
+    if FLOAT_GUARD_ID in (html or ""):
+        return html
+    if "</body>" in html:
+        return insert_before_body(html, FLOAT_GUARD_SNIPPET)
+    return html + FLOAT_GUARD_SNIPPET
+
+
 class TemplateService:
     """Service for website template detection and feature injection"""
 
@@ -540,17 +631,12 @@ class TemplateService:
    style="position:fixed;bottom:20px;right:20px;background:#25D366;color:white;
           width:60px;height:60px;border-radius:50%;display:flex;align-items:center;
           justify-content:center;font-size:30px;z-index:1000;text-decoration:none;
-          box-shadow:0 4px 12px rgba(37,211,102,0.4);transition:all 0.3s ease;
-          animation:pulse 2s infinite;">
+          box-shadow:0 4px 12px rgba(37,211,102,0.4);transition:all 0.3s ease;">
   <svg viewBox="0 0 24 24" width="32" height="32" fill="white">
     <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.890-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/>
   </svg>
 </a>
 <style>
-@keyframes pulse {{
-  0%, 100% {{ transform: scale(1); }}
-  50% {{ transform: scale(1.05); }}
-}}
 #whatsapp-button:hover {{
   transform: scale(1.1);
   box-shadow: 0 6px 20px rgba(37,211,102,0.6);
@@ -564,7 +650,7 @@ class TemplateService:
         else:
             html += whatsapp_html
 
-        return html
+        return ensure_float_guard(html)
 
     @staticmethod
     def map_direction_buttons(address: str, language: Optional[str] = None, *, lat: Optional[float] = None, lng: Optional[float] = None) -> str:
@@ -964,6 +1050,11 @@ updateCartUI();
         near-black one without knowing which it is on.
         """
         t = self.contact_form_strings(language)
+        # One solid brand colour, with the text colour that reads on it. The
+        # old primary→accent gradient ended on the accent, which on many
+        # themes is near-white, under white text (1.1:1 at the button's end).
+        # The accent stays as the button's bottom edge, never under text.
+        button_bg, button_fg = submit_button_colours(primary)
         field = (
             "width:100%;padding:12px;border:1px solid rgba(127,127,127,0.4);"
             "border-radius:8px;font-size:1rem;background:rgba(127,127,127,0.08);"
@@ -1000,8 +1091,8 @@ updateCartUI();
                   style="{field}resize:vertical;"></textarea>
       </div>
       <button type="submit"
-              style="width:100%;padding:15px;background:linear-gradient(135deg,{primary},{accent});
-              color:white;border:none;border-radius:8px;font-size:1.1rem;font-weight:bold;cursor:pointer;">
+              style="width:100%;padding:15px;background:{button_bg};
+              color:{button_fg};border:none;box-shadow:inset 0 -3px 0 {accent};border-radius:8px;font-size:1.1rem;font-weight:bold;cursor:pointer;">
         {t['submit']}
       </button>
     </form>
