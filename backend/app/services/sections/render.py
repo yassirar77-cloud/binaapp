@@ -58,7 +58,18 @@ DRAWER_SCRIPT = (
     '<script id="binaapp-sections-js">(function(){var d=document.querySelector(".bs-drawer");if(!d)return;'
     'd.addEventListener("click",function(e){if(e.target.closest("a"))d.removeAttribute("open")});'
     'document.addEventListener("click",function(e){if(d.open&&!d.contains(e.target))d.removeAttribute("open")});'
-    'document.addEventListener("keydown",function(e){if(e.key==="Escape")d.removeAttribute("open")})})();</script>'
+    'document.addEventListener("keydown",function(e){if(e.key==="Escape")d.removeAttribute("open")})})();'
+    # category links: mark the category on screen, keep its link in view
+    '(function(){var bar=document.querySelector(".bs-cats");if(!bar||!("IntersectionObserver" in window))return;'
+    'var links={};bar.querySelectorAll("a[href^=\'#\']").forEach(function(a){links[a.getAttribute("href").slice(1)]=a});'
+    'var heads=Object.keys(links).map(function(id){return document.getElementById(id)}).filter(Boolean);if(!heads.length)return;'
+    'function mark(id){for(var k in links){if(k===id)links[k].setAttribute("aria-current","true");else links[k].removeAttribute("aria-current")}'
+    'var a=links[id];if(a&&bar.scrollWidth>bar.clientWidth){bar.scrollTo({left:a.offsetLeft-bar.clientWidth/2+a.offsetWidth/2,behavior:"smooth"})}}'
+    'function update(){var line=window.innerHeight*0.35,cur=null;heads.forEach(function(h){if(h.getBoundingClientRect().top<=line)cur=h.id});'
+    'var m=document.getElementById("menu");if(m){var r=m.getBoundingClientRect();if(r.bottom<line||r.top>window.innerHeight)cur=null}'
+    'if(cur)mark(cur);else for(var k in links)links[k].removeAttribute("aria-current")}'
+    'var q=0;window.addEventListener("scroll",function(){if(q)return;q=1;requestAnimationFrame(function(){q=0;update()})},{passive:true});update()})();'
+    '</script>'
 )
 
 
@@ -125,15 +136,43 @@ def category_anchor(index: int) -> str:
     return f"menu-cat-{index}"
 
 
+def wa_cta_label(spec: SiteSpec) -> str:
+    """What the WhatsApp button says, for what this kind of business's
+    customer comes to do: order food, book an appointment, ask for a
+    quote, buy. One label for every trade reads as a template."""
+    s = strings(spec)
+    if spec.is_food:
+        return s["cta_order_whatsapp"]
+    return s.get(f"cta_wa_{spec.vertical}") or s["cta_chat_whatsapp"]
+
+
+def item_cta_label(spec: SiteSpec) -> str:
+    """The word on an item's own order link, per vertical."""
+    s = strings(spec)
+    if spec.is_food:
+        return s["cta_order_item"]
+    return s.get(f"cta_item_{spec.vertical}") or s["cta_item_general"]
+
+
 def primary_cta(spec: SiteSpec, *, on_dark: bool = False, in_nav: bool = False) -> str:
     """The WhatsApp CTA: icon + label, always."""
     from app.services.whatsapp_prefill import default_prefill
-    s = strings(spec)
-    label = s["cta_order_whatsapp"] if spec.is_food else s["cta_chat_whatsapp"]
+    label = wa_cta_label(spec)
     href = wa_link(spec.wa_digits, default_prefill(spec.lang, "food" if spec.is_food else "general"))
     cls = "bs-btn bs-btn-wa"
     text = f'<span class="bs-btn-text">{esc(label)}</span>' if in_nav else esc(label)
     return f'<a class="{cls}" href="{esc(href)}" target="_blank" rel="noopener" aria-label="{esc(label)}">{icon("whatsapp")}{text}</a>'
+
+
+def promo_cta(spec: SiteSpec) -> str:
+    """The promotion's own button: it claims the offer, and the message it
+    opens names the offer, so it is not a third copy of the order button."""
+    s = strings(spec)
+    label = s["cta_promo"]
+    text = " ".join((spec.promo.text if spec.promo else "").split())[:160]
+    href = wa_link(spec.wa_digits, s["promo_prefill"].format(promo=text))
+    return (f'<a class="bs-btn bs-btn-wa" href="{esc(href)}" target="_blank" rel="noopener" '
+            f'aria-label="{esc(label)}">{icon("tag")}{esc(label)}</a>')
 
 
 def secondary_cta(spec: SiteSpec, *, on_dark: bool = False) -> str:
@@ -145,6 +184,15 @@ def secondary_cta(spec: SiteSpec, *, on_dark: bool = False) -> str:
     if spec.wa_digits:
         return f'<a class="{cls}" href="{esc(tel_link(spec.wa_digits))}">{icon("phone")}{esc(s["cta_call"])}</a>'
     return f'<a class="{cls}" href="#about">{icon("sparkle")}{esc(s["nav_about"])}</a>'
+
+
+def _same_line(a: str, b: str) -> bool:
+    """Two lines that say the same thing: equal once case, spacing and
+    punctuation are ignored, or one is the start of the other."""
+    na, nb = (re.sub(r"[^a-z0-9]+", " ", str(t or "").lower()).strip() for t in (a, b))
+    if not na or not nb:
+        return False
+    return na == nb or na.startswith(nb) or nb.startswith(na)
 
 
 def _head(title: str, lead: str = "") -> str:
@@ -262,7 +310,9 @@ def _hero_card(spec: SiteSpec) -> str:
     lis = []
     for it in rows:
         price = f'<span class="bs-hero-card-price">{esc(it.price)}</span>' if spec.show_prices and it.price else ""
-        lis.append(f'<li><span class="bs-hero-card-name">{esc(it.name)}</span>{price}</li>')
+        from app.services.menu_fidelity import LONG_NAME_FROM
+        name_cls = "bs-hero-card-name bs-name-long" if len(it.name) >= LONG_NAME_FROM else "bs-hero-card-name"
+        lis.append(f'<li><span class="{name_cls}">{esc(it.name)}</span>{price}</li>')
     more = ""
     if len(spec.items) > len(rows):
         n = len(spec.items)
@@ -336,7 +386,7 @@ def render_promo(spec: SiteSpec) -> str:
     words = extra_section_words(spec)
     text_cls = "bs-promo-text bs-promo-long" if len(promo.text) >= LONG_PROMO_FROM else "bs-promo-text"
     detail = f'<p class="bs-promo-detail">{esc(promo.detail)}</p>' if promo.detail else ""
-    cta = f'<div class="bs-promo-cta">{primary_cta(spec)}</div>' if spec.wa_digits else ""
+    cta = f'<div class="bs-promo-cta">{promo_cta(spec)}</div>' if spec.wa_digits else ""
     return (
         f'<section class="bs-promo" id="promo" aria-label="{esc(words["promo"])}"><div class="bs-wrap"><div class="bs-promo-card">'
         f'<div class="bs-promo-body"><span class="bs-promo-tag">{icon("tag")}{esc(words["promo"])}</span>'
@@ -366,9 +416,16 @@ def render_menu_section(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str
         label = "Categories" if spec.lang == "en" else "Kategori"
         links = "".join(f'<a href="#{category_anchor(i)}">{esc(c)}</a>' for i, c in enumerate(cats, 1))
         jump = f'<nav class="bs-cats" aria-label="{esc(label)}">{links}</nav>'
+    # One filled button for the whole list (each row is its own quiet
+    # order link), with the line that says the rows can be tapped.
+    closing = ""
+    if spec.wa_digits:
+        s = strings(spec)
+        hint_key = "food" if spec.is_food else (spec.vertical if spec.vertical in ("salon", "services") else "general")
+        closing = f'<div class="bs-menu-cta" data-binaapp-not-item><p>{esc(s["hint_tap_" + hint_key])}</p>{primary_cta(spec)}</div>'
     return (
         f'<section class="{_section_cls("", alt)}" id="menu"><div class="bs-wrap">{_head(words["heading"], copy.menu_lead)}'
-        f'{jump}<div id="{MENU_SLOT_ID}"></div></div></section>'
+        f'{jump}<div id="{MENU_SLOT_ID}"></div>{closing}</div></section>'
     )
 
 
@@ -384,19 +441,12 @@ def render_coming_soon(spec: SiteSpec, *, alt: bool = True) -> str:
 
 
 def about_facts(spec: SiteSpec) -> List[Tuple[str, str]]:
-    """Countable facts about the business, all from the merchant's data.
-    Shown only as a row of two or more: one number alone reads as filler."""
+    """Facts about the BUSINESS that help a customer decide, all from the
+    merchant's data. Shown only as a row of two or more: one alone reads
+    as filler. A count of the page's own items or categories is not a
+    fact about the business (the menu is right there), so none is made."""
     en = spec.lang == "en"
     facts: List[Tuple[str, str]] = []
-    if spec.has_menu:
-        n = len(spec.items)
-        if spec.is_food:
-            facts.append((str(n), "items on the menu" if en else "pilihan dalam menu"))
-        else:
-            facts.append((str(n), "products & services" if en else "produk & servis"))
-        cats = named_categories(spec)
-        if len(cats) >= 2:
-            facts.append((str(len(cats)), "categories" if en else "kategori"))
     if spec.is_24h:
         facts.append(("24h", "open every day" if en else "buka setiap hari"))
     if spec.delivery_available:
@@ -528,8 +578,10 @@ def render_location(spec: SiteSpec, *, alt: bool = True) -> str:
     s = strings(spec)
     map_html = f'<div class="bs-map"><div id="{MAPS_SLOT_ID}"></div></div>' if spec.include_maps else ""
     grid_cls = "bs-grid" if map_html else "bs-grid bs-solo"
+    # "Lokasi & Waktu" only when opening hours are shown under it.
+    heading = s["heading_location"] if (spec.is_24h or spec.hours) else s["nav_location"]
     return (
-        f'<section class="{_section_cls("bs-location", alt)}" id="location"><div class="bs-wrap">{_head(s["heading_location"])}'
+        f'<section class="{_section_cls("bs-location", alt)}" id="location"><div class="bs-wrap">{_head(heading)}'
         f'<div class="{grid_cls}"><div class="bs-info-card">{_info_rows(spec)}</div>{map_html}</div></div></section>'
     )
 
@@ -583,7 +635,10 @@ def render_footer(spec: SiteSpec, copy: Copy) -> str:
         for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
     )
     social_html = f'<div class="bs-footer-social">{social}</div>' if social else ""
-    tagline = f'<p class="bs-footer-tag">{esc(copy.tagline)}</p>' if copy.tagline else ""
+    # The footer line is shown only when it says something the hero did
+    # not: the same sentence at the top and the bottom of one page reads
+    # as generated.
+    tagline = f'<p class="bs-footer-tag">{esc(copy.tagline)}</p>' if copy.tagline and not _same_line(copy.tagline, copy.subheadline) else ""
     import datetime as _dt
     year = _dt.date.today().year
     links_title = s["nav_menu"] if spec.is_food else ("Explore" if spec.lang == "en" else "Pautan")

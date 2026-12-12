@@ -163,7 +163,8 @@ def test_non_food_vertical_order_and_words(panglima):
     html = compose_page(spec, theme_from_plan(None), fallback_copy(spec))
     assert section_order(spec)[:4] == ["nav", "hero", "promo", "banners"]
     text = _visible(html)
-    assert "Servis & Harga" in text and "Lihat servis" in text and "WhatsApp Kami" in text
+    # a salon customer books: the WhatsApp button says so
+    assert "Servis & Harga" in text and "Lihat servis" in text and "Tempah Temujanji" in text
 
 
 def test_english_strings(panglima):

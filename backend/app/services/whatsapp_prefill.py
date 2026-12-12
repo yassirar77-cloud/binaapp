@@ -57,6 +57,31 @@ def order_options(description: Optional[str], language: Optional[str] = "ms") ->
     return out
 
 
+#: What an item's own WhatsApp link opens with, per (vertical, language);
+#: the item name follows. A salon customer books, a repair customer asks
+#: for a price: "saya nak order Rebonding" is the wrong sentence for both.
+ITEM_PREFILL = {
+    ("salon", "ms"): "Assalamualaikum, saya nak tempah",
+    ("salon", "en"): "Hi, I would like to book",
+    ("services", "ms"): "Assalamualaikum, saya nak tanya harga untuk",
+    ("services", "en"): "Hi, I would like a quote for",
+    ("clothing", "ms"): "Assalamualaikum, saya nak beli",
+    ("clothing", "en"): "Hi, I would like to buy",
+    ("general", "ms"): "Assalamualaikum, saya berminat dengan",
+    ("general", "en"): "Hi, I'm interested in",
+}
+
+
+def item_prefill(language: Optional[str], vertical: Optional[str]) -> str:
+    """The opening of an item's order link for this vertical; food and
+    bakery keep the order sentence."""
+    v = str(vertical or "").strip().lower()
+    if is_food_type(v) or v in ("food", "bakery"):
+        return DEFAULT_PREFILL[("food", _lang(language))]
+    key = v if (v, "ms") in ITEM_PREFILL else "general"
+    return ITEM_PREFILL[(key, _lang(language))]
+
+
 def order_suffix(options: List[str]) -> str:
     return f" ({', '.join(options)})" if options else ""
 

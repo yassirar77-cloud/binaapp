@@ -361,17 +361,26 @@ def test_category_links_appear_only_for_a_long_menu_and_all_resolve():
     assert "bs-cats" not in render_menu_section(short, fallback_copy(short))
 
 
-def test_about_facts_are_real_counts_or_absent():
+def test_about_facts_are_about_the_business_not_the_page():
+    """A count of the page's own items or categories ("18 pilihan dalam
+    menu", "4 kategori") is filler: the menu is right there. Only facts a
+    customer decides on (open 24 hours, delivers) make the row, and only
+    two or more of them."""
     spec = _spec("agp")
-    facts = about_facts(spec)
-    assert len(facts) >= 2
-    assert (str(len(spec.items)) in {value for value, _label in facts})
+    labels = {label for _value, label in about_facts(spec)}
+    assert not labels & {"pilihan dalam menu", "produk & servis", "kategori", "items on the menu", "categories"}
     html = render_about(spec, fallback_copy(spec))
-    assert html.count('class="bs-fact"') == len(facts) or "bs-facts" in html
+    assert "pilihan dalam menu" not in html and "kategori</span>" not in html
+
+    open_and_delivering = _spec("agp")
+    open_and_delivering.is_24h = True
+    open_and_delivering.delivery_available = True
+    assert [v for v, _ in about_facts(open_and_delivering)] == ["24h", "Hantar"]
 
     bare = _spec("agp")
     bare.items = []
-    assert about_facts(bare) == [], "one lonely number is not a fact row"
+    bare.is_24h, bare.delivery_available = True, False
+    assert about_facts(bare) == [], "one lonely fact is not a fact row"
     assert "bs-facts" not in render_about(bare, fallback_copy(bare))
 
 
@@ -426,7 +435,7 @@ def _menu(spec, layout="smart"):
 def test_smart_menu_shows_every_item_exactly_once(photos):
     spec = _spec("agp", photos=photos)
     block = _menu(spec)
-    assert block.count('class="bmf-name"') == len(spec.items)
+    assert block.count('class="bmf-name') == len(spec.items)
     assert block.count("<img") == min(photos, len(spec.items))
 
 

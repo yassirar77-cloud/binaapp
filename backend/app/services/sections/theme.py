@@ -198,8 +198,16 @@ def _readable(fg: str, backgrounds: List[str], target: float = AA_TEXT) -> str:
 
 
 def _on(colour: str) -> str:
-    """Text colour for a solid ``colour`` fill: white or near-black."""
-    return "#FFFFFF" if contrast_ratio("#FFFFFF", colour) >= contrast_ratio("#111111", colour) else "#111111"
+    """Text colour for a solid ``colour`` fill: white or near-black.
+
+    White wins whenever it clears AA on the fill, even where near-black
+    would score higher: on a saturated mid-tone (a brand red, an orange,
+    a green) dark text measures well and reads muddy, and white is what a
+    designer would set. Near-black is for fills too light for white."""
+    white = contrast_ratio("#FFFFFF", colour)
+    if white >= AA_TEXT:
+        return "#FFFFFF"
+    return "#FFFFFF" if white >= contrast_ratio("#111111", colour) else "#111111"
 
 
 #: A fill fainter than this against the page is not a visible shape.
@@ -539,6 +547,7 @@ a{color:inherit}
 .bs-nav-end{display:flex;align-items:center;gap:.5rem;flex:0 0 auto}
 .bs-nav .bs-btn{min-height:2.75rem;padding:.5rem 1.1rem;font-size:.92rem;box-shadow:none}
 .bs-nav .bs-btn .bs-btn-text{display:none}
+@media (max-width:879px){.bs-nav-end > .bs-btn-wa{display:none}}
 .bs-drawer{position:relative}
 .bs-drawer summary{list-style:none;display:inline-flex;align-items:center;justify-content:center;width:2.75rem;height:2.75rem;border:2px solid var(--line-strong);border-radius:var(--btn-radius);cursor:pointer;color:var(--text-color)}
 .bs-drawer summary::-webkit-details-marker{display:none}
@@ -606,7 +615,9 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-hero-card ul{list-style:none;margin:0;padding:0}
 .bs-hero-card li{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;padding:.95rem 0;border-bottom:1px solid var(--line)}
 .bs-hero-card li:last-child{border-bottom:0;padding-bottom:.2rem}
-.bs-hero-card-name{font-family:var(--font-heading);font-weight:var(--hw);font-size:1.1rem;line-height:1.3;letter-spacing:var(--track);min-width:0}
+.bs-hero-card-name{font-family:var(--font-heading);font-weight:var(--hw);font-size:1.1rem;line-height:1.3;letter-spacing:var(--track);min-width:0;text-wrap:balance}
+.bs-hero-card-name.bs-name-long{font-size:.98rem}
+@media (max-width:479px){.bs-hero-card li:has(.bs-name-long){flex-wrap:wrap;row-gap:.3rem}.bs-hero-card-name.bs-name-long{flex:1 1 100%}.bs-name-long + .bs-hero-card-price{margin-left:auto}}
 .bs-hero-card-price{flex:0 0 auto;font-weight:700;color:var(--primary-color);font-variant-numeric:tabular-nums;white-space:nowrap}
 .bs-hero-card-more{display:inline-flex;align-items:center;gap:.45rem;min-height:2.75rem;margin-top:.6rem;font-weight:700;font-size:.95rem;color:var(--primary-color);text-decoration:none}
 .bs-hero-card-more svg{width:1.1rem;height:1.1rem;flex:0 0 auto;fill:currentColor;transition:transform .18s ease}
@@ -641,7 +652,9 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 /* category jump links */
 .bs-cats{display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem;margin:0 0 clamp(2rem,4vw,3rem)}
 .bs-cats a{display:inline-flex;align-items:center;min-height:2.6rem;padding:.45rem 1.05rem;border:1px solid var(--line-strong);border-radius:var(--btn-radius);font-size:.92rem;font-weight:600;text-decoration:none;color:var(--text-color);transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.bs-cats a[aria-current="true"]{background:var(--text-color);border-color:var(--text-color);color:var(--bg-color)}
 @media (hover:hover){.bs-cats a:hover{background:var(--text-color);border-color:var(--text-color);color:var(--bg-color)}}
+@media (max-width:879px){.bs-cats{position:sticky;top:4.25rem;z-index:30;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;-webkit-overflow-scrolling:touch;margin:0 calc(var(--gutter) * -1) clamp(1.5rem,4vw,2.5rem);padding:.6rem var(--gutter);background:var(--bg-color);border-bottom:1px solid var(--line)}.bs-cats::-webkit-scrollbar{display:none}.bs-cats a{flex:0 0 auto;white-space:nowrap}.bs-alt .bs-cats{background:var(--surface-color)}#menu .binaapp-menu-block .bmf-cat{scroll-margin-top:9.5rem}}
 /* the menu block, dressed for this page */
 #menu .binaapp-menu-block .bmf-cat{display:flex;align-items:center;gap:1.1rem;margin:clamp(2.75rem,5vw,4rem) 0 1.5rem;text-align:left;scroll-margin-top:5.5rem}
 #menu .binaapp-menu-block .bmf-cat:first-child{margin-top:0}
@@ -654,11 +667,11 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 #menu .binaapp-menu-block .bmf-media{overflow:hidden}
 #menu .binaapp-menu-block .bmf-body{gap:.4rem;padding:1.1rem 1.2rem 1.2rem}
 #menu .binaapp-menu-block .bmf-card.bmf-text-only .bmf-body{padding-top:1.2rem;border-top:0}
-#menu .binaapp-menu-block .bmf-name{font-size:1.1rem;font-weight:var(--hw);letter-spacing:var(--track);line-height:1.3;color:var(--text-color)}
+#menu .binaapp-menu-block .bmf-name{font-family:var(--font-body);font-size:1.06rem;font-weight:600;letter-spacing:0;line-height:1.3;color:var(--text-color);text-wrap:balance}
 #menu .binaapp-menu-block .bmf-desc{font-size:.92rem;line-height:1.55;color:var(--text-muted)}
 #menu .binaapp-menu-block .bmf-foot{padding-top:.75rem}
 #menu .binaapp-menu-block .bmf-price{font-family:var(--font-body);font-size:1.08rem;font-weight:700;color:var(--primary-color);font-variant-numeric:tabular-nums}
-#menu .binaapp-menu-block .bmf-order{justify-content:center;min-height:2.5rem;padding:.45rem 1.05rem;border:0;border-radius:var(--btn-radius);background:var(--primary-color);color:var(--on-primary);font-size:.85rem;font-weight:700;transition:background-color .15s ease,color .15s ease,transform .15s ease}
+#menu .binaapp-menu-block .bmf-order{justify-content:center;min-height:2.75rem;padding:.45rem 1.05rem;border:0;border-radius:var(--btn-radius);background:var(--pill-bg);color:var(--pill-fg);font-size:.85rem;font-weight:700;transition:background-color .15s ease,color .15s ease,transform .15s ease}
 #menu .binaapp-menu-block .bmf-badge{border-radius:var(--btn-radius);background:var(--accent-fill);color:var(--on-accent-fill);border:0}
 #menu .binaapp-menu-block .bmf-card.bmf-signature{border:2px solid var(--accent-fill);background:var(--surface-color);box-shadow:0 0 0 4px var(--accent-soft),var(--card-shadow)}
 /* a long photo menu on a phone: thumbnail beside the text, so 20 dishes are not 20 screens */
@@ -679,14 +692,31 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 #menu .binaapp-menu-block .bmf-grid + .bmf-grid.bmf-list{margin-top:1.25rem}
 @media (min-width:880px){#menu .binaapp-menu-block .bmf-grid.bmf-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #menu .binaapp-menu-block .bmf-list .bmf-card,#menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;overflow:visible}
-#menu .binaapp-menu-block .bmf-list .bmf-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.2rem 1rem;padding:1rem 0}
+#menu .binaapp-menu-block .bmf-list .bmf-card{position:relative}
+#menu .binaapp-menu-block .bmf-list .bmf-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 .9rem;min-height:3.5rem;padding:.7rem 0}
 #menu .binaapp-menu-block .bmf-list .bmf-badge{position:static;grid-column:1;justify-self:start;margin:0 0 .15rem;box-shadow:none}
-#menu .binaapp-menu-block .bmf-list .bmf-name{grid-column:1;font-size:1.05rem}
-#menu .binaapp-menu-block .bmf-list .bmf-desc{grid-column:1}
-#menu .binaapp-menu-block .bmf-list .bmf-foot{grid-column:2;grid-row:1 / span 3;align-self:center;margin:0;padding:0;gap:.85rem}
-#menu .binaapp-menu-block .bmf-list .bmf-order{background:var(--pill-bg);color:var(--pill-fg)}
+/* Item names are read, not displayed: the body face at a firm weight. The
+   display face stays on the headings. The name carries the row; the price
+   is the one accent; the order action is a quiet arrow, because a filled
+   button on every row leaves no button that reads as the main one. */
+#menu .binaapp-menu-block .bmf-list .bmf-name{grid-column:1;font-family:var(--font-body);font-size:1.03rem;font-weight:600;letter-spacing:0;line-height:1.35;text-wrap:balance}
+#menu .binaapp-menu-block .bmf-list .bmf-desc{grid-column:1;margin-top:.15rem;font-size:.9rem;line-height:1.5}
+#menu .binaapp-menu-block .bmf-list .bmf-foot{grid-column:2;grid-row:1 / span 3;align-self:center;align-items:center;margin:0;padding:0;gap:.35rem}
+#menu .binaapp-menu-block .bmf-list .bmf-price{font-size:1.05rem}
+#menu .binaapp-menu-block .bmf-list .bmf-order{justify-content:flex-end;min-width:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:0;background:transparent;color:var(--primary-color);font-size:.85rem;gap:.4rem;box-shadow:none}
+/* the whole row is the tap target (at least 56px tall) */
+#menu .binaapp-menu-block .bmf-list .bmf-order::before{content:"";position:absolute;inset:0}
+#menu .binaapp-menu-block .bmf-list .bmf-order::after{content:"";flex:0 0 auto;width:.45rem;height:.45rem;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg)}
+#menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible{outline:0}
+#menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible::before{outline:2px solid var(--primary-color);outline-offset:2px;border-radius:.35rem}
 #menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature .bmf-name{color:var(--primary-color)}
-@media (hover:hover){#menu .binaapp-menu-block .bmf-order:hover{filter:none;transform:translateY(-1px)}#menu .binaapp-menu-block .bmf-list .bmf-order:hover{background:var(--primary-color);color:var(--on-primary)}}
+#menu .binaapp-menu-block .bmf-name.bmf-name-long{font-size:.95rem;line-height:1.3}
+@media (max-width:639px){#menu .binaapp-menu-block .bmf-list .bmf-order{font-size:0;gap:0;min-width:2rem}}
+@media (hover:hover){#menu .binaapp-menu-block .bmf-order:hover{filter:none;transform:translateY(-1px)}#menu .binaapp-menu-block .bmf-list .bmf-order:hover{transform:none}#menu .binaapp-menu-block .bmf-list .bmf-card:hover .bmf-name{color:var(--primary-color)}#menu .binaapp-menu-block .bmf-list .bmf-card:hover .bmf-order::after{transform:translateX(3px) rotate(45deg)}}
+/* the one filled button of the section sits under the list */
+.bs-menu-cta{display:flex;flex-direction:column;align-items:center;gap:.75rem;margin-top:clamp(2rem,4vw,3rem);text-align:center}
+.bs-menu-cta p{margin:0;font-size:.92rem;color:var(--text-muted)}
+.bs-menu-cta .bs-btn{width:100%;max-width:24rem}
 /* coming soon */
 .bs-soon-list{display:flex;flex-wrap:wrap;justify-content:center;gap:.6rem;list-style:none;margin:0;padding:0}
 .bs-soon-list li{padding:.6rem 1.1rem;border-radius:var(--btn-radius);background:var(--bg-color);border:1px dashed var(--line-strong);font-weight:600;font-size:.95rem}
@@ -782,7 +812,7 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-info-row div{min-width:0}
 .bs-info-row strong{display:block;font-size:.76rem;letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted);margin-bottom:.2rem}
 .bs-info-row span{display:block;line-height:1.55}
-.bs-info-row a{text-decoration:none;color:var(--primary-color);font-weight:700}
+.bs-info-row a{display:inline-flex;align-items:center;min-height:2.75rem;margin:-.6rem 0;text-decoration:none;color:var(--primary-color);font-weight:700}
 .bs-map{border-radius:var(--radius);overflow:visible;min-height:1px}
 .bs-map iframe{width:100%;aspect-ratio:16/10;border:0;border-radius:var(--radius);display:block}
 .bs-map .binaapp-map-widget{padding:0!important}
@@ -811,8 +841,10 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 @media (min-width:768px){.bs-footer-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.4fr);gap:3rem}}
 .bs-footer h4{font-family:var(--font-body);font-weight:700;color:#B8AFA3;font-size:.76rem;letter-spacing:.14em;text-transform:uppercase;margin-bottom:1rem}
 .bs-footer p,.bs-footer li{color:#D6CFC4;font-size:.95rem;line-height:1.6}
-.bs-footer ul{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}
+.bs-footer ul{list-style:none;margin:0;padding:0;display:grid;gap:0}
 .bs-footer a{color:#F5F0E8;text-decoration:none}
+/* every footer link is a 44px tap target; the rows keep their rhythm */
+.bs-footer li > a{display:inline-flex;align-items:center;min-height:2.75rem}
 @media (hover:hover){.bs-footer a:hover{text-decoration:underline;text-underline-offset:.2em}}
 .bs-footer .bs-brand{color:#F5F0E8;font-size:1.3rem;margin-bottom:.9rem}
 .bs-footer-tag{max-width:26rem}
@@ -872,6 +904,7 @@ h1,h2,h3,h4{text-transform:uppercase}
 .bs-soon-list li{border:2px solid var(--text-color)}
 .bs-banner svg,.bs-info-row svg{border:2px solid var(--text-color)}
 #menu .binaapp-menu-block .bmf-cat .bmf-rule{height:3px;background:var(--text-color)}
+#menu .binaapp-menu-block .bmf-name{text-transform:none}
 #menu .binaapp-menu-block .bmf-card img{border-bottom:2px solid var(--text-color)}
 #menu .binaapp-menu-block .bmf-order,#menu .binaapp-menu-block .bmf-badge{border:2px solid var(--text-color)}
 #menu .binaapp-menu-block .bmf-card.bmf-signature{border:3px solid var(--text-color);box-shadow:6px 6px 0 var(--accent-fill)}
