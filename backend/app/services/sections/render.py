@@ -73,6 +73,36 @@ DRAWER_SCRIPT = (
 )
 
 
+#: Phones: a bar with the order button, fixed to the bottom of the screen
+#: once the hero's button has scrolled away, so an order can be placed from
+#: anywhere in the page. It steps away while another order button is on
+#: screen, while the chat window is open, and on a site whose ordering runs
+#: through BinaApp delivery (its own order button already stays on screen).
+ORDER_BAR_ID = "bs-orderbar"
+ORDER_BAR_SCRIPT = (
+    '<script id="binaapp-orderbar-js">(function(){var bar=document.getElementById("bs-orderbar");if(!bar)return;'
+    'var root=document.documentElement,hero=document.querySelector(".bs-hero .bs-cta-row"),'
+    'mq=window.matchMedia?window.matchMedia("(max-width:767px)"):{matches:false};'
+    'var OWN="a.binaapp-order-button,#binaapp-delivery-btn,#delivery-floating-cart-btn";'
+    'function others(){var as=document.querySelectorAll("a.bs-btn-wa"),vh=window.innerHeight;'
+    'for(var i=0;i<as.length;i++){var a=as[i];if(bar.contains(a)||a.closest(".bs-nav,.bs-drawer"))continue;'
+    'var r=a.getBoundingClientRect();if(r.width&&r.bottom>0&&r.top<vh)return true}return false}'
+    'function update(){var on=mq.matches&&!document.querySelector(OWN);'
+    'if(on){if(hero){on=hero.getBoundingClientRect().bottom<0}else{on=window.scrollY>window.innerHeight*0.6}}'
+    'if(on)on=!others();root.classList.toggle("bs-bar-on",on)}'
+    'var q=0;function later(){if(q)return;q=1;(window.requestAnimationFrame||setTimeout)(function(){q=0;update()})}'
+    'window.addEventListener("scroll",later,{passive:true});window.addEventListener("resize",later);'
+    'window.addEventListener("load",later);[600,2000].forEach(function(t){setTimeout(later,t)});update()})();</script>'
+)
+
+
+def render_order_bar(spec: SiteSpec) -> str:
+    """The phone order bar; nothing when the page has no WhatsApp number."""
+    if not spec.wa_digits:
+        return ""
+    return f'<div class="bs-orderbar" id="{ORDER_BAR_ID}" data-binaapp-not-item>{primary_cta(spec)}</div>{ORDER_BAR_SCRIPT}'
+
+
 def icon(name: str) -> str:
     return ICONS.get(name, "")
 

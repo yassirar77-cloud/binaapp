@@ -367,3 +367,77 @@ def test_a_general_shop_that_sells_goods_keeps_the_plain_whatsapp_button(panglim
     req = _request(panglima, business_type="general", description="Kedai aksesori telefon di Seremban.", menu_items=items)
     spec = build_spec(req)
     assert "Dapatkan Sebut Harga" not in _visible(compose_page(spec, theme_from_plan(None), fallback_copy(spec)))
+
+
+# ---------------------------------------------------------------------------
+# Phone order bar
+# ---------------------------------------------------------------------------
+
+def test_order_bar_carries_the_trade_button_and_is_not_a_menu_item(panglima):
+    html = _compose(panglima)[3]
+    bar = re.search(r'<div class="bs-orderbar" id="bs-orderbar" data-binaapp-not-item>(.*?)</div>', html, re.S)
+    assert bar and "wa.me/60126973105" in bar.group(1) and "Pesan di WhatsApp" in bar.group(1)
+    assert html.count('id="binaapp-orderbar-js"') == 1
+
+
+def test_no_order_bar_without_a_whatsapp_number(panglima):
+    assert "bs-orderbar" not in _compose(panglima, whatsapp_number="")[3].split("</style>")[-1]
+
+
+def test_order_bar_starts_hidden_and_only_exists_on_phones():
+    css = render_css(default_theme()).replace(" ", "")
+    assert ".bs-orderbar{display:none}" in css
+    phone = css.split("@media(max-width:767px){.bs-orderbar{", 1)[1]
+    assert phone.startswith("display:block;position:fixed") and "visibility:hidden" in phone.split("}", 1)[0]
+    assert "htmlhtml" not in css and "html.binaapp-chat-open.bs-orderbar{visibility:hidden" in css
+
+
+HAS_BROWSER = bool(os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
+
+
+@pytest.mark.skipif(not HAS_BROWSER, reason="no headless browser")
+def test_order_bar_shows_after_the_hero_and_steps_aside(panglima, tmp_path):
+    from playwright.sync_api import sync_playwright
+    page_file = tmp_path / "site.html"
+    page_file.write_text(_compose(panglima)[3], encoding="utf-8")
+
+    def state(page):
+        return page.evaluate("[document.documentElement.classList.contains('bs-bar-on'),"
+                             " getComputedStyle(document.getElementById('bs-orderbar')).visibility]")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE"))
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(page_file.as_uri())
+            page.wait_for_timeout(300)
+            assert state(page) == [False, "hidden"], "the hero's own button is on screen"
+            hero_bottom = page.evaluate("document.querySelector('.bs-hero').getBoundingClientRect().bottom + scrollY")
+            page.evaluate(f"scrollTo({{top: {hero_bottom} + 200, behavior: 'instant'}})")
+            page.wait_for_timeout(300)
+            assert state(page) == [True, "visible"]
+            # the closing button under the menu is on screen: no second copy
+            page.evaluate("scrollTo({top: document.querySelector('.bs-menu-cta').getBoundingClientRect().top + scrollY - 300,"
+                          " behavior: 'instant'})")
+            page.wait_for_timeout(300)
+            assert state(page)[0] is False
+            page.evaluate(f"scrollTo({{top: {hero_bottom} + 200, behavior: 'instant'}})")
+            page.wait_for_timeout(300)
+            page.evaluate("document.documentElement.classList.add('binaapp-chat-open')")
+            page.wait_for_timeout(300)
+            assert state(page)[1] == "hidden", "the chat window is open"
+            # a delivery site keeps its own order button; no bar
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(page_file.as_uri())
+            page.evaluate("(() => { const a = document.createElement('a'); a.className = 'binaapp-order-button';"
+                          " a.href = '#'; document.body.appendChild(a); })()")
+            page.evaluate(f"scrollTo({{top: {hero_bottom} + 200, behavior: 'instant'}})")
+            page.wait_for_timeout(300)
+            assert state(page) == [False, "hidden"]
+            desktop = browser.new_page(viewport={"width": 1440, "height": 900})
+            desktop.goto(page_file.as_uri())
+            desktop.evaluate(f"scrollTo({{top: {hero_bottom} + 400, behavior: 'instant'}})")
+            desktop.wait_for_timeout(300)
+            assert desktop.evaluate("getComputedStyle(document.getElementById('bs-orderbar')).display") == "none"
+        finally:
+            browser.close()

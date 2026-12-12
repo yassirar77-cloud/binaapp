@@ -219,7 +219,7 @@ def check_site(browser, name: str, html_path: Path, out_dir: Path, *, chat_stack
         y, step, first = 0, int(h * 0.45), True
         max_wa = 0
         while True:
-            page.evaluate(f"window.scrollTo(0, {y})")
+            page.evaluate(f"window.scrollTo({{top: {y}, behavior: 'instant'}})")
             page.wait_for_timeout(330)  # the guard runs on the next frame; the fade is 200ms
             m = page.evaluate(MEASURE_SCROLL)
             res["float_overlap"].extend(m["hits"])
@@ -232,7 +232,7 @@ def check_site(browser, name: str, html_path: Path, out_dir: Path, *, chat_stack
             if y + h >= total:
                 break
             y += step
-        page.evaluate("window.scrollTo(0, 0)")
+        page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
         page.wait_for_timeout(250)
         res.update(page.evaluate(MEASURE_STATIC))
         if shots and vp_name in ("m390", "d1440"):

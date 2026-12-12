@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 from app.services.sections.copy import Copy
 from app.services.sections.render import (
-    DRAWER_SCRIPT, render_about, render_banners, render_coming_soon, render_contact, render_faq, render_footer,
+    DRAWER_SCRIPT, render_about, render_order_bar, render_banners, render_coming_soon, render_contact, render_faq, render_footer,
     render_gallery, render_hero, render_location, render_menu_section, render_nav, render_options_strip, render_promo,
     render_testimonials,
 )
@@ -86,7 +86,7 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
         '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
         '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
         f'<link href="{esc(theme.fonts_href)}" rel="stylesheet">\n'
-        f"{FONT_AWESOME}\n{render_css(theme)}\n</head>\n<body>\n{body}\n{DRAWER_SCRIPT}\n</body>\n</html>\n"
+        f"{FONT_AWESOME}\n{render_css(theme)}\n</head>\n<body>\n{body}\n{render_order_bar(spec)}\n{DRAWER_SCRIPT}\n</body>\n</html>\n"
     )
 
 

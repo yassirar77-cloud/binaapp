@@ -112,6 +112,7 @@ REVIEWS:
 {reviews}"""
 
 
+SCROLL = False  # set from --scroll-shots
 CONTEXT_NOTE = ""  # set from --context: facts about how these pages were built
 
 
@@ -142,6 +143,15 @@ def tiles(png: bytes, kind: str) -> list[str]:
     return out
 
 
+def whole_jpeg(png: bytes) -> str:
+    """One viewport screenshot, uncut, as base64 JPEG."""
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.open(io.BytesIO(png)).convert("RGB").save(buf, "JPEG", quality=82)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
 def screenshot_url(url: str) -> dict[str, bytes]:
     from playwright.sync_api import sync_playwright
 
@@ -159,12 +169,52 @@ def screenshot_url(url: str) -> dict[str, bytes]:
     return shots
 
 
+#: What production adds at serve time: the chat button owns bottom:24 and
+#: the WhatsApp float moves above it (as backend/scripts/design_qa.py does).
+CHAT_STACK_JS = """(() => { if (document.getElementById('binaapp-chat-btn')) return;
+  const b = document.createElement('button'); b.id = 'binaapp-chat-btn'; b.setAttribute('aria-label', 'Chat');
+  b.style.cssText = 'position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:#1e293b;border:0;z-index:9998';
+  document.body.appendChild(b); const st = document.createElement('style');
+  st.textContent = '#whatsapp-button{bottom:96px!important;right:24px!important}'; document.head.appendChild(st); })();"""
+SCROLL_POINTS = (0.35, 0.65)
+
+
+def scroll_shots(html_path: Path) -> list[bytes]:
+    """Phone viewport screenshots part-way down the page. A full-page
+    screenshot is taken from the top, so anything fixed that appears only
+    while scrolling (a sticky order bar, floating buttons stepping aside)
+    is invisible in it; these show the page as a visitor scrolling sees it."""
+    from playwright.sync_api import sync_playwright
+
+    out = []
+    with sync_playwright() as p:
+        exe = os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None
+        browser = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.goto(html_path.resolve().as_uri(), wait_until="load")
+            page.evaluate(CHAT_STACK_JS)
+            total = page.evaluate("document.documentElement.scrollHeight")
+            for frac in SCROLL_POINTS:
+                page.evaluate(f"window.scrollTo({{top: {int(total * frac)}, behavior: 'instant'}})")
+                page.wait_for_timeout(700)
+                out.append(page.screenshot())
+        finally:
+            browser.close()
+    return out
+
+
 def collect(golden_dir: str, urls: list[str]) -> list[tuple[str, dict[str, bytes]]]:
     sites = []
     if golden_dir:
         for d in sorted(Path(golden_dir).iterdir()):
             shots = {k: (d / f"{k}.png").read_bytes() for k in ("mobile", "desktop") if (d / f"{k}.png").is_file()}
             if d.is_dir() and shots:
+                if SCROLL and (d / "site.html").is_file():
+                    try:
+                        shots["scroll"] = scroll_shots(d / "site.html")
+                    except Exception as e:  # the full-page review still runs
+                        log(f"{d.name}: no scroll screenshots ({e})")
                 sites.append((d.name, shots))
     for url in urls:
         name = re.sub(r"^https?://|/$", "", url)
@@ -228,6 +278,14 @@ def review_site(name: str, shots: dict[str, bytes]) -> dict | None:
         parts = tiles(shots[kind], kind)
         content.append({"type": "text", "text": f"{kind.upper()} page, {len(parts)} tiles top to bottom:"})
         content += [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b}"}} for b in parts]
+    if shots.get("scroll"):
+        content.append({"type": "text", "text": (
+            "MOBILE while scrolling: 390x844 phone viewport screenshots at about "
+            + " and ".join(f"{round(f * 100)}%" for f in SCROLL_POINTS)
+            + " of the way down, with the fixed buttons exactly as a visitor scrolling sees them "
+            "(the full-page tiles above are taken from the top and cannot show this):")})
+        for png in shots["scroll"]:
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{whole_jpeg(png)}"}})
     for attempt in range(2):
         data = parse_json(chat(content))
         if data and isinstance(data.get("scores"), dict):
@@ -290,8 +348,12 @@ def main() -> int:
     ap.add_argument("--url", action="append", default=[])
     ap.add_argument("--out", default="agent-output")
     ap.add_argument("--context", default="", help="how the pages were built, e.g. 'offline build: no photos'")
+    ap.add_argument("--scroll-shots", action="store_true",
+                    help="also show the reviewer phone screenshots taken part-way down each golden site "
+                         "(needs site.html and Playwright), so fixed elements that appear on scroll are seen")
     a = ap.parse_args()
-    global CONTEXT_NOTE
+    global CONTEXT_NOTE, SCROLL
+    SCROLL = a.scroll_shots
     if a.context:
         CONTEXT_NOTE = ("\n\nContext about how these pages were built (do not report what it explains "
                         f"as a design flaw): {a.context}")

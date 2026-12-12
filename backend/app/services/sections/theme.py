@@ -719,6 +719,10 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-menu-cta{display:flex;flex-direction:column;align-items:center;gap:.75rem;margin-top:clamp(2rem,4vw,3rem);text-align:center}
 .bs-menu-cta p{margin:0;font-size:.92rem;color:var(--text-muted)}
 .bs-menu-cta .bs-btn{width:100%;max-width:24rem}
+/* phone order bar: hidden until the hero button has scrolled away (script sets html.bs-bar-on) */
+.bs-orderbar{display:none}
+@media (max-width:767px){.bs-orderbar{display:block;position:fixed;left:0;right:0;bottom:0;z-index:60;padding:.6rem var(--gutter) calc(.6rem + env(safe-area-inset-bottom,0px));background:var(--bg-color);border-top:1px solid var(--line);box-shadow:0 -12px 28px -20px rgba(0,0,0,.45);visibility:hidden;transform:translateY(110%);transition:transform .25s ease,visibility 0s linear .25s}.bs-orderbar .bs-btn{width:100%;justify-content:center;box-shadow:none}body:has(> .bs-orderbar){padding-bottom:calc(4.75rem + env(safe-area-inset-bottom,0px))}html.bs-bar-on .bs-orderbar{visibility:visible;transform:none;transition:transform .25s ease,visibility 0s}html.bs-bar-on #whatsapp-button{visibility:hidden!important;pointer-events:none!important}html.bs-bar-on #binaapp-chat-btn{bottom:calc(5.5rem + env(safe-area-inset-bottom,0px))!important}html.binaapp-chat-open .bs-orderbar{visibility:hidden;transform:translateY(110%)}}
+@media (prefers-reduced-motion:reduce){.bs-orderbar,html.bs-bar-on .bs-orderbar{transition:none}}
 /* coming soon */
 .bs-soon-list{display:flex;flex-wrap:wrap;justify-content:center;gap:.6rem;list-style:none;margin:0;padding:0}
 .bs-soon-list li{padding:.6rem 1.1rem;border-radius:var(--btn-radius);background:var(--bg-color);border:1px dashed var(--line-strong);font-weight:600;font-size:.95rem}
