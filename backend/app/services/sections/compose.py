@@ -71,7 +71,9 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
     }
     parts = [renderers[name]() for name in section_order(spec)]
     body = "\n".join(p for p in parts if p)
-    meta_desc = (description or copy.subheadline or spec.business_name)[:160]
+    # Ends at a sentence or a whole word, never mid-word ("...Biji kop").
+    from app.services.seo_metadata import meta_description as _meta_description
+    meta_desc = _meta_description(description or copy.subheadline or spec.business_name)
     lang = "en" if spec.lang == "en" else "ms"
     return (
         f'<!DOCTYPE html>\n<html lang="{lang}">\n<head>\n<meta charset="UTF-8">\n'

@@ -507,6 +507,13 @@ _OG_URL_RE = re.compile(
     r"""(<meta\b[^>]*property\s*=\s*["']og:url["'][^>]*content\s*=\s*["'])([^"']*)(["'])""",
     re.IGNORECASE,
 )
+# The same tag with its attributes the other way round (content before
+# property), as an HTML serializer writes it. Missing it left the page with
+# two og:url tags.
+_OG_URL_REV_RE = re.compile(
+    r"""(<meta\b[^>]*content\s*=\s*["'])([^"']*)(["'][^>]*property\s*=\s*["']og:url["'])""",
+    re.IGNORECASE,
+)
 _LD_JSON_RE = re.compile(
     r"""(<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>)(.*?)(</script>)""",
     re.IGNORECASE | re.DOTALL,
@@ -576,6 +583,9 @@ def finalize_published_seo(
 
     if _OG_URL_RE.search(out):
         out = _OG_URL_RE.sub(lambda m: f"{m.group(1)}{site_url}{m.group(3)}", out, count=1)
+        head_additions = []
+    elif _OG_URL_REV_RE.search(out):
+        out = _OG_URL_REV_RE.sub(lambda m: f"{m.group(1)}{site_url}{m.group(3)}", out, count=1)
         head_additions = []
     else:
         head_additions = [f'<meta property="og:url" content="{_esc(site_url)}">']
