@@ -269,23 +269,23 @@ def fn(name, desc, props, required=()):
         "parameters": {"type": "object", "properties": props, "required": list(required)}}}
 
 
-S = {"type": "string"}
-I = {"type": "integer"}
+STR = {"type": "string"}
+INT = {"type": "integer"}
 TOOL_SPECS = [
-    fn("list_dir", "List a directory of the repository.", {"path": S}),
+    fn("list_dir", "List a directory of the repository.", {"path": STR}),
     fn("read_file", "Read a file with line numbers (up to 400 lines per call).",
-       {"path": S, "start_line": I, "end_line": I}, ["path"]),
+       {"path": STR, "start_line": INT, "end_line": INT}, ["path"]),
     fn("search", "Regex search (git grep -E) over tracked files. Optional glob like '*.py'.",
-       {"pattern": S, "path": S, "glob": S}, ["pattern"]),
+       {"pattern": STR, "path": STR, "glob": STR}, ["pattern"]),
     fn("edit_file", "Replace old_text (must occur exactly once) with new_text in a file.",
-       {"path": S, "old_text": S, "new_text": S}, ["path", "old_text", "new_text"]),
-    fn("create_file", "Create a new file.", {"path": S, "content": S}, ["path", "content"]),
+       {"path": STR, "old_text": STR, "new_text": STR}, ["path", "old_text", "new_text"]),
+    fn("create_file", "Create a new file.", {"path": STR, "content": STR}, ["path", "content"]),
     fn("run_check", "Run a project check. backend_tests and frontend_tests accept an optional "
        "target (a test file or directory path) to run only part of the suite.",
-       {"name": {"type": "string", "enum": sorted(CHECKS)}, "target": S}, ["name"]),
+       {"name": {"type": "string", "enum": sorted(CHECKS)}, "target": STR}, ["name"]),
     fn("git_diff", "Show your changes so far.", {}),
     fn("finish", "End the run. Give a PR title and a markdown summary, or no_change=true.",
-       {"title": S, "summary": S, "no_change": {"type": "boolean"}}, ["summary"]),
+       {"title": STR, "summary": STR, "no_change": {"type": "boolean"}}, ["summary"]),
 ]
 
 
