@@ -360,22 +360,30 @@ class TestGenerationOuterTimeout:
     healthy premium-loop generation mid-revision (worst case ~510s), while
     normal generations keep the tight 180s budget."""
 
+    @staticmethod
+    def _image_allowance():
+        """Z.ai images (the only provider since Stability was retired) always
+        add their phase budget plus one in-flight image to the outer wait."""
+        m = ai_service_module
+        return (m.zai_image_phase_budget_seconds() + m.ZAI_IMAGE_TIMEOUT_SECONDS * 2
+                + sum(m.ZAI_IMAGE_RETRY_BACKOFF_SECONDS) + sum(m.ZAI_IMAGE_DOWNLOAD_RETRY_DELAYS_SECONDS))
+
     def test_default_budget_when_flags_off(self):
         with patch.object(ai_service_module, "USE_GLM_FOR_HTML", False), \
              patch.object(ai_service_module, "PREMIUM_DESIGN_LOOP", False):
-            assert ai_service_module.generation_outer_timeout_seconds() == 180.0
+            assert ai_service_module.generation_outer_timeout_seconds() == 180.0 + self._image_allowance()
 
     def test_premium_without_glm_keeps_default(self):
         """The loop only runs on the GLM path — premium alone doesn't
         justify a longer budget."""
         with patch.object(ai_service_module, "USE_GLM_FOR_HTML", False), \
              patch.object(ai_service_module, "PREMIUM_DESIGN_LOOP", True):
-            assert ai_service_module.generation_outer_timeout_seconds() == 180.0
+            assert ai_service_module.generation_outer_timeout_seconds() == 180.0 + self._image_allowance()
 
     def test_glm_without_premium_keeps_default(self):
         with patch.object(ai_service_module, "USE_GLM_FOR_HTML", True), \
              patch.object(ai_service_module, "PREMIUM_DESIGN_LOOP", False):
-            assert ai_service_module.generation_outer_timeout_seconds() == 180.0
+            assert ai_service_module.generation_outer_timeout_seconds() == 180.0 + self._image_allowance()
 
     def test_premium_glm_budget_covers_worst_case(self):
         with patch.object(ai_service_module, "USE_GLM_FOR_HTML", True), \

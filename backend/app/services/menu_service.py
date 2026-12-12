@@ -247,7 +247,7 @@ def get_menu_items(
     SCENARIO D: Delivery not enabled → Return empty list
 
     STRICT IMAGE RULES:
-    - generate_images=True → Use Stability AI to generate images
+    - generate_images=True → template items with category stock images (Stability retired)
     - generate_images=False → Use stock/fallback images only
     - User uploaded images → NEVER use AI images, use user images only
 
@@ -293,7 +293,7 @@ def get_menu_items(
 
     # SCENARIO B/C: No user items but delivery enabled → Generate from business type
     if generate_images:
-        logger.info("🤖 SCENARIO B: No user items + AI images requested, generating with Stability AI")
+        logger.info("🤖 SCENARIO B: No user items + AI images requested, template items with stock images")
     else:
         logger.info("📷 SCENARIO C: No user items + NO AI images, generating with stock images")
 
@@ -480,7 +480,7 @@ def generate_menu_from_business(
     Generates appropriate items for the business type with optional Stability AI images.
 
     STRICT IMAGE CONTROL:
-    - generate_images=True → Use Stability AI to generate images
+    - generate_images=True → template items with category stock images (Stability retired)
     - generate_images=False → Use stock/fallback images only (DEFAULT)
     """
     # Detect business type from description
@@ -568,20 +568,12 @@ def refine_business_type(description: str, base_type: str) -> str:
 
 def generate_item_image(prompt: str, business_type: str, category: str) -> str:
     """
-    Generate image for menu item using Stability AI.
-    Falls back to stock image if Stability AI is unavailable.
+    Image for a template menu item (merchant gave no items of their own).
+
+    Used to call Stability AI, whose API is retired (410) and no longer used
+    anywhere in BinaApp. These are placeholder dishes, so they get the
+    category stock image; real items get Z.ai photos in the site build.
     """
-    # Try Stability AI first
-    try:
-        from app.services.stability_service import generate_stability_image
-        image_url = generate_stability_image(prompt)
-        if image_url:
-            logger.info(f"   🎨 Generated Stability AI image for: {prompt[:40]}...")
-            return image_url
-    except Exception as e:
-        logger.warning(f"   ⚠️ Stability AI failed: {e}")
-    
-    # Fallback to stock image
     return get_fallback_image(business_type, category)
 
 

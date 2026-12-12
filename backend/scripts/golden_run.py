@@ -344,16 +344,13 @@ def live_missing(service) -> List[str]:
     that quietly falls back to the library plan, the fallback copy and
     stock photos proves nothing about the real models, so it must not
     report success: every entry here stops the run before it starts."""
-    from app.services import ai_service as svc
     missing = []
     if not (getattr(service, "deepseek_api_key", "") or getattr(service, "qwen_api_key", "")):
         missing.append("text models (DEEPSEEK_API_KEY or QWEN_API_KEY): the design plan and the copy would be the offline fallbacks")
     if not (getattr(service, "qwen_api_key", "") or getattr(service, "zai_api_key", "")):
         missing.append("the vision reviewer (QWEN_API_KEY or ZAI_API_KEY): photos and layout would go unreviewed")
-    provider = svc.image_provider()
-    image_key = getattr(service, "zai_api_key", "") if provider == "zai" else getattr(service, "stability_api_key", "")
-    if not image_key:
-        missing.append(f"AI images (IMAGE_PROVIDER={provider} needs {'ZAI_API_KEY' if provider == 'zai' else 'STABILITY_API_KEY'}): every photo would be a stock photo")
+    if not getattr(service, "zai_api_key", ""):
+        missing.append("AI images (Z.ai GLM-Image needs ZAI_API_KEY): every photo would be a stock photo")
     return missing
 
 

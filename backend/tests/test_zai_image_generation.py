@@ -112,6 +112,11 @@ def zai_env(monkeypatch):
     monkeypatch.delenv("FREE_AI_IMAGES_PER_SITE", raising=False)
     monkeypatch.delenv("STABILITY_API_KEY", raising=False)
     monkeypatch.delenv("ZAI_IMAGE_B64", raising=False)
+    # These tests exercise the synchronous images/generations call, which
+    # stays available behind ZAI_IMAGE_ASYNC=false. The async GLM-Image path
+    # (the default) is covered in TestZaiAsyncImage.
+    monkeypatch.setenv("ZAI_IMAGE_ASYNC", "false")
+    monkeypatch.delenv("ZAI_IMAGE_CONCURRENCY", raising=False)
 
 
 @pytest.fixture
@@ -343,24 +348,21 @@ class TestZaiRateLimitAndSerialization:
         assert len(fake_client.post_calls) == 3  # initial + 2 retries
         cloudinary_upload.assert_not_called()
 
-    async def test_429_exhausted_falls_back_to_stability(self, zai_env, cloudinary_upload, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
+    async def test_429_exhausted_never_calls_stability(self, zai_env, cloudinary_upload, monkeypatch):
         monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
         monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_RETRY_BACKOFF_SECONDS", (0.0, 0.0))
         fake_client = make_fake_async_client(post_responses=[RATE_LIMIT_RESPONSE])
         monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake_client)
 
         service = AIService()
-        service.stability_api_key = "test-stability-key"
+        service.stability_api_key = "test-stability-key"  # set, but retired
         service._generate_stability_image = AsyncMock(
             return_value="https://res.cloudinary.com/stability.png"
         )
-        url = await service._generate_image("a test prompt", food=False)
-        assert url == "https://res.cloudinary.com/stability.png"
-        service._generate_stability_image.assert_awaited_once()
+        assert await service._generate_image("a test prompt", food=False) is None
+        service._generate_stability_image.assert_not_awaited()
 
     async def test_zai_requests_are_serialized(self, zai_env, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
         monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
         service = AIService()
 
@@ -387,22 +389,34 @@ class TestZaiRateLimitAndSerialization:
         # to non-food prompts, so compare on the subject prefix.
         assert [p.split(",")[0] for p in state["order"]] == prompts
 
-    async def test_stability_path_keeps_parallelism(self, zai_env):
-        service = AIService()  # IMAGE_PROVIDER unset → stability
-
+    async def test_async_jobs_run_three_at_a_time(self, zai_env, monkeypatch):
+        monkeypatch.setenv("ZAI_IMAGE_ASYNC", "true")
+        monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
+        service = AIService()
         state = {"active": 0, "max_active": 0}
 
-        async def fake_stability(prompt, food=True, doodle=False):
+        async def fake_zai(prompt):
             state["active"] += 1
             state["max_active"] = max(state["max_active"], state["active"])
             await asyncio.sleep(0.02)
             state["active"] -= 1
-            return "https://res.cloudinary.com/stability.png"
+            return "https://res.cloudinary.com/zai.png"
 
-        service._generate_stability_image = fake_stability
+        service._generate_image_zai = fake_zai
+        await asyncio.gather(*[service._generate_image(f"p{i}", food=False) for i in range(7)])
+        assert state["max_active"] == 3  # ZAI_IMAGE_CONCURRENCY default
 
-        await asyncio.gather(*[service._generate_image(f"p{i}") for i in range(4)])
-        assert state["max_active"] > 1  # unchanged: parallel generation
+    async def test_concurrency_env_is_clamped(self, zai_env, monkeypatch):
+        monkeypatch.setenv("ZAI_IMAGE_ASYNC", "true")
+        monkeypatch.setenv("ZAI_IMAGE_CONCURRENCY", "50")
+        assert ai_service_module.zai_image_concurrency() == 8
+        monkeypatch.setenv("ZAI_IMAGE_CONCURRENCY", "0")
+        assert ai_service_module.zai_image_concurrency() == 1
+        monkeypatch.setenv("ZAI_IMAGE_CONCURRENCY", "x")
+        assert ai_service_module.zai_image_concurrency() == 3
+        monkeypatch.setenv("ZAI_IMAGE_ASYNC", "false")
+        monkeypatch.setenv("ZAI_IMAGE_CONCURRENCY", "5")
+        assert ai_service_module.zai_image_concurrency() == 1  # sync endpoint 429s on concurrency
 
     async def test_request_spacing_delay(self, zai_env, monkeypatch):
         monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "5")
@@ -419,8 +433,7 @@ class TestZaiRateLimitAndSerialization:
 
         assert sleeps and 4.5 < sleeps[0] <= 5.0
 
-    async def test_phase_budget_cutover_to_stability(self, zai_env, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
+    async def test_phase_budget_stops_images_without_stability(self, zai_env, monkeypatch):
         monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
         service = AIService()
         service.stability_api_key = "test-stability-key"
@@ -438,24 +451,23 @@ class TestZaiRateLimitAndSerialization:
         first = await service._generate_image("one", food=False, zai_phase=phase)
         second = await service._generate_image("two", food=False, zai_phase=phase)
 
-        # First image spends the whole budget on Z.ai; the second goes
-        # straight to Stability without touching Z.ai again.
+        # First image spends the whole budget on Z.ai; the second is skipped
+        # (stock fallback downstream) so the build cannot time out. Stability
+        # is never asked.
         assert first == "https://res.cloudinary.com/zai.png"
-        assert second == "https://res.cloudinary.com/stability.png"
+        assert second is None
         assert phase["exhausted"] is True
-        service._generate_stability_image.assert_awaited_once()
+        service._generate_stability_image.assert_not_awaited()
 
     def test_phase_budget_default(self, zai_env):
         service = AIService()
         phase = service._new_zai_image_phase()
         assert {k: phase[k] for k in ("spent", "budget", "exhausted")} == {"spent": 0.0, "budget": 300.0, "exhausted": False}
-        # Deadline routing state (IMAGE_PHASE_TARGET_SECONDS): nothing queued,
-        # the first-guess seconds per Z.ai image until one is measured.
+        # Timing state: nothing queued, the first-guess seconds per Z.ai
+        # image until one is measured.
         assert phase["queued"] == 0 and phase["calls"] == 0 and phase["avg"] == 40.0
 
     def test_outer_timeout_extends_for_zai(self, zai_env, monkeypatch):
-        assert ai_service_module.generation_outer_timeout_seconds() == 180.0
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
         expected = (
             180.0
             + 300.0  # phase budget
@@ -464,6 +476,113 @@ class TestZaiRateLimitAndSerialization:
             + sum(ai_service_module.ZAI_IMAGE_DOWNLOAD_RETRY_DELAYS_SECONDS)
         )
         assert ai_service_module.generation_outer_timeout_seconds() == expected
+
+
+# ---------------------------------------------------------------------------
+# Part 1a-async: GLM-Image through Z.ai's async API (the default since
+# Stability was retired): submit, poll /async-result/{id}, download.
+# ---------------------------------------------------------------------------
+
+ASYNC_SUBMITTED = FakeResponse(json_data={"id": "task-1", "model": "glm-image", "task_status": "PROCESSING"})
+ASYNC_PROCESSING = FakeResponse(json_data={"model": "glm-image", "task_status": "PROCESSING"})
+ASYNC_SUCCESS = FakeResponse(json_data={
+    "model": "glm-image", "task_status": "SUCCESS",
+    "image_result": [{"url": "https://mfile.z.ai/async-generated.png"}],
+})
+
+
+@pytest.fixture
+def async_env(zai_env, monkeypatch):
+    monkeypatch.setenv("ZAI_IMAGE_ASYNC", "true")
+    monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_POLL_SECONDS", 0.0)
+    monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_RETRY_BACKOFF_SECONDS", (0.0, 0.0))
+
+
+@pytest.mark.asyncio
+class TestZaiAsyncImage:
+    async def test_submit_poll_download_upload(self, async_env, cloudinary_upload, monkeypatch):
+        fake = make_fake_async_client(
+            post_responses=[ASYNC_SUBMITTED],
+            get_responses=[ASYNC_PROCESSING, ASYNC_SUCCESS, FakeResponse(content=b"png-bytes")],
+        )
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        url = await AIService()._generate_image_zai("kopi senja signature")
+        assert url == "https://res.cloudinary.com/demo/binaapp/generated.png"
+        submit = fake.post_calls[0]
+        assert submit["url"] == "https://api.z.ai/api/paas/v4/async/images/generations"
+        assert submit["json"] == {"model": "glm-image", "prompt": "kopi senja signature", "size": "1024x1024"}
+        assert [c["url"] for c in fake.get_calls[:2]] == ["https://api.z.ai/api/paas/v4/async-result/task-1"] * 2
+        assert fake.get_calls[2]["url"] == "https://mfile.z.ai/async-generated.png"
+        cloudinary_upload.assert_called_once()
+
+    async def test_failed_task_returns_none(self, async_env, cloudinary_upload, monkeypatch):
+        fake = make_fake_async_client(
+            post_responses=[ASYNC_SUBMITTED],
+            get_responses=[FakeResponse(json_data={"task_status": "FAIL"})],
+        )
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        assert await AIService()._generate_image_zai("x") is None
+        cloudinary_upload.assert_not_called()
+
+    async def test_submit_429_is_retried(self, async_env, cloudinary_upload, monkeypatch):
+        fake = make_fake_async_client(
+            post_responses=[RATE_LIMIT_RESPONSE, ASYNC_SUBMITTED],
+            get_responses=[ASYNC_SUCCESS, FakeResponse(content=b"png")],
+        )
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        assert await AIService()._generate_image_zai("x")
+        assert len(fake.post_calls) == 2
+
+    async def test_missing_async_endpoint_uses_sync_call(self, async_env, cloudinary_upload, monkeypatch):
+        fake = make_fake_async_client(
+            post_responses=[FakeResponse(status_code=404), ZAI_OK_RESPONSE],
+            get_response=FakeResponse(content=b"png"),
+        )
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        assert await AIService()._generate_image_zai("x")
+        assert [c["url"] for c in fake.post_calls] == [
+            "https://api.z.ai/api/paas/v4/async/images/generations",
+            "https://api.z.ai/api/paas/v4/images/generations",
+        ]
+
+    async def test_poll_times_out(self, async_env, cloudinary_upload, monkeypatch):
+        monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_POLL_SECONDS", 0.01)
+        fake = make_fake_async_client(post_responses=[ASYNC_SUBMITTED], get_response=ASYNC_PROCESSING)
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        assert await AIService()._generate_image_zai("x") is None
+        cloudinary_upload.assert_not_called()
+
+    async def test_other_models_keep_the_sync_call(self, async_env, cloudinary_upload, monkeypatch):
+        monkeypatch.setenv("ZAI_IMAGE_MODEL", "cogview-4-250304")  # async API is GLM-Image only
+        fake = make_fake_async_client(post_response=ZAI_OK_RESPONSE, get_response=FakeResponse(content=b"png"))
+        monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+        assert await AIService()._generate_image_zai("x")
+        assert fake.post_calls[0]["url"] == "https://api.z.ai/api/paas/v4/images/generations"
+
+    async def test_kopi_senja_five_photos_with_three_in_flight(self, async_env, monkeypatch):
+        """The Dec 2026 test site: 5 photos queued. All five come from Z.ai,
+        three at a time, and Stability is never touched."""
+        monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
+        service = AIService()
+        service.stability_api_key = "retired"
+        service._generate_stability_image = AsyncMock(return_value="https://stability")
+        state = {"active": 0, "max": 0}
+
+        async def fake_zai(prompt):
+            state["active"] += 1
+            state["max"] = max(state["max"], state["active"])
+            await asyncio.sleep(0.02)
+            state["active"] -= 1
+            return "https://res.cloudinary.com/zai.png"
+
+        service._generate_image_zai = fake_zai
+        phase = service._new_zai_image_phase()
+        names = ["hero", "Kopi Senja Signature", "Spanish Latte", "Americano", "Kopi O Kampung"]
+        urls = await asyncio.gather(*[service._generate_image(n, zai_phase=phase) for n in names])
+        assert all(u == "https://res.cloudinary.com/zai.png" for u in urls)
+        assert state["max"] == 3
+        service._generate_stability_image.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -603,19 +722,20 @@ class TestProviderSelection:
         service._generate_stability_image = AsyncMock(return_value="https://res.cloudinary.com/stability.png")
         return service
 
-    async def test_default_provider_is_stability(self, zai_env):
+    async def test_default_provider_is_zai(self, zai_env):
         service = self._service()
         url = await service._generate_image("nasi lemak")
-        assert url == "https://res.cloudinary.com/stability.png"
-        service._generate_stability_image.assert_awaited_once_with("nasi lemak", food=True, doodle=False)
-        service._generate_image_zai.assert_not_awaited()
+        assert url == "https://res.cloudinary.com/zai.png"
+        service._generate_image_zai.assert_awaited_once()
+        service._generate_stability_image.assert_not_awaited()
 
-    async def test_unknown_provider_value_falls_back_to_stability(self, zai_env, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "something-else")
+    async def test_image_provider_env_no_longer_selects_stability(self, zai_env, monkeypatch):
+        monkeypatch.setenv("IMAGE_PROVIDER", "stability")
+        monkeypatch.setenv("STABILITY_API_KEY", "test-stability-key")
         service = self._service()
         url = await service._generate_image("nasi lemak")
-        assert url == "https://res.cloudinary.com/stability.png"
-        service._generate_image_zai.assert_not_awaited()
+        assert url == "https://res.cloudinary.com/zai.png"
+        service._generate_stability_image.assert_not_awaited()
 
     async def test_zai_provider_selected_by_flag(self, zai_env, monkeypatch):
         monkeypatch.setenv("IMAGE_PROVIDER", "zai")
@@ -649,22 +769,12 @@ class TestProviderSelection:
         assert sent.startswith(prompt)
         assert "no text" in sent and "no people's faces" in sent
 
-    async def test_zai_failure_falls_back_to_stability(self, zai_env, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
+    async def test_zai_failure_never_falls_back_to_stability(self, zai_env, monkeypatch):
         monkeypatch.setenv("STABILITY_API_KEY", "test-stability-key")
         service = self._service()
         service._generate_image_zai = AsyncMock(return_value=None)  # Z.ai fails/times out
-        url = await service._generate_image("nasi lemak")
-        assert url == "https://res.cloudinary.com/stability.png"
-        service._generate_stability_image.assert_awaited_once_with("nasi lemak", food=True, doodle=False)
-
-    async def test_both_providers_fail_returns_none(self, zai_env, monkeypatch):
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
-        monkeypatch.setenv("STABILITY_API_KEY", "test-stability-key")
-        service = self._service()
-        service._generate_image_zai = AsyncMock(return_value=None)
-        service._generate_stability_image = AsyncMock(return_value=None)
         assert await service._generate_image("nasi lemak") is None
+        service._generate_stability_image.assert_not_awaited()
 
     async def test_zai_failure_without_stability_key_returns_none(self, zai_env, monkeypatch):
         monkeypatch.setenv("IMAGE_PROVIDER", "zai")
@@ -673,13 +783,12 @@ class TestProviderSelection:
         assert await service._generate_image("nasi lemak") is None
         service._generate_stability_image.assert_not_awaited()
 
-    async def test_availability_check_tracks_provider(self, zai_env, monkeypatch):
+    async def test_availability_needs_the_zai_key(self, zai_env, monkeypatch):
         service = AIService()
-        # provider=stability, no key → unavailable
-        assert service._image_generation_available() is False
-        # provider=zai, zai key set → available even without Stability
-        monkeypatch.setenv("IMAGE_PROVIDER", "zai")
         assert service._image_generation_available() is True
+        service.zai_api_key = ""
+        service.stability_api_key = "test-stability-key"
+        assert service._image_generation_available() is False  # Stability no longer counts
 
 
 # ---------------------------------------------------------------------------
