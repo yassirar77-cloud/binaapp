@@ -266,10 +266,16 @@ _MEASURE_JS = r"""
   // --- floating button(s) ---
   out.floating = [];
   const fixedEls = Array.from(document.querySelectorAll('#whatsapp-button, a[href*="wa.me"], .binaapp-order-button, #binaapp-chat-btn, [style*="position:fixed"], [style*="position: fixed"]'))
-    .filter(el => visible(el) && getComputedStyle(el).position === 'fixed');
+    .filter(el => (visible(el) || el.classList.contains('binaapp-float-away')) && getComputedStyle(el).position === 'fixed');
   const seen = new Set();
   for (const el of fixedEls) {
     if (seen.has(el)) continue; seen.add(el);
+    // Stepped aside by the float guard (another WhatsApp button is on
+    // screen, or the spot is over content): present, covering nothing.
+    if (el.classList.contains('binaapp-float-away')) {
+      out.floating.push({ id: el.id || path(el), rect: [0, 0, 0, 0], obstructedBy: null, away: true, isWa: /wa\.me/.test(el.getAttribute('href') || '') });
+      continue;
+    }
     const r = el.getBoundingClientRect();
     const ob = obstructed(el);
     out.floating.push({ id: el.id || path(el), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], obstructedBy: ob, isWa: /wa\.me/.test(el.getAttribute('href') || '') });
@@ -316,7 +322,10 @@ _MEASURE_JS = r"""
     const r = node.getBoundingClientRect();
     // clipped: content wider than its box and the box hides overflow, or the box runs off the viewport
     const hidesX = cs.overflowX === 'hidden' || cs.overflowX === 'clip' || cs.textOverflow === 'clip' && cs.whiteSpace === 'nowrap';
-    if ((node.scrollWidth > node.clientWidth + 2 && hidesX && cs.textOverflow !== 'ellipsis') || r.right > W + 2 || r.left < -2) {
+    // Past the screen edge inside a horizontal scroller (a category bar
+    // that scrolls sideways) is reachable by swiping, not clipped.
+    const inScroller = (r.right > W + 2 || r.left < -2) && (() => { for (let e = node.parentElement; e && e !== document.body; e = e.parentElement) { const ox = getComputedStyle(e).overflowX; if (ox === 'auto' || ox === 'scroll') { const er = e.getBoundingClientRect(); return er.left >= -2 && er.right <= W + 2; } } return false; })();
+    if (((node.scrollWidth > node.clientWidth + 2 && hidesX && cs.textOverflow !== 'ellipsis') || r.right > W + 2 || r.left < -2) && !inScroller) {
       if (out.clipped.length < 20) out.clipped.push({ text: t.slice(0, 40), path: path(node), sel: uniq(node), scrollWidth: node.scrollWidth, clientWidth: node.clientWidth, right: Math.round(r.right) });
     }
     // contrast

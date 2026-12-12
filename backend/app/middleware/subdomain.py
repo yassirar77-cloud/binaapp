@@ -991,6 +991,15 @@ def _inject_widgets(html_content: str, website_id: str, business_type: str = "fo
     else:
         html_content += widget_injection
 
+    # Floating buttons step aside for prices, links and buttons, and the
+    # WhatsApp float hides while another WhatsApp button is on screen. Added
+    # at serve time so sites generated before the guard existed get it too.
+    try:
+        from app.services.templates import ensure_float_guard
+        html_content = ensure_float_guard(html_content)
+    except Exception as e:
+        logger.warning(f"[Subdomain] Float guard injection failed: {e}")
+
     # AOS animation library JS injection
     # Some AI-generated websites load aos.css but not aos.js,
     # causing data-aos elements to stay invisible (opacity:0) forever.

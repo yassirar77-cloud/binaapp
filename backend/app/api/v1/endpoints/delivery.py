@@ -784,7 +784,12 @@ async def create_order(
             "id", menu_item_ids
         ))
 
-        if len(items_response.data) != len(menu_item_ids):
+        # IN (...) returns one row per DISTINCT id. The same dish can appear
+        # on two lines (one "tak pedas", one "pedas"), so compare the set of
+        # ids, not the counts: a count comparison refused every such order
+        # with "Some menu items not found".
+        found_ids = {item['id'] for item in items_response.data}
+        if set(menu_item_ids) - found_ids:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Some menu items not found"
