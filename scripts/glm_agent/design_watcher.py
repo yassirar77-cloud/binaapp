@@ -173,7 +173,8 @@ def screenshot_url(url: str) -> dict[str, bytes]:
 #: the WhatsApp float moves above it (as backend/scripts/design_qa.py does).
 CHAT_STACK_JS = """(() => { if (document.getElementById('binaapp-chat-btn')) return;
   const b = document.createElement('button'); b.id = 'binaapp-chat-btn'; b.setAttribute('aria-label', 'Chat');
-  b.style.cssText = 'position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:#1e293b;border:0;z-index:9998';
+  b.style.cssText = 'position:fixed;bottom:24px;right:24px;width:56px;height:56px;border-radius:50%;background:#16233F;border:0;z-index:9998;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 24px rgba(15,23,42,.3)';
+  b.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
   document.body.appendChild(b); const st = document.createElement('style');
   st.textContent = '#whatsapp-button{bottom:96px!important;right:24px!important}'; document.head.appendChild(st); })();"""
 SCROLL_POINTS = (0.35, 0.65)

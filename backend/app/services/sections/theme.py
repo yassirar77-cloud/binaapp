@@ -626,7 +626,7 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-strip{background:var(--surface-color);border-bottom:1px solid var(--line);padding:1.1rem 0}
 .bs-strip .bs-wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:.6rem}
 .bs-strip-title{font-weight:700;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted);margin-right:.5rem;white-space:nowrap}
-.bs-chip{display:inline-flex;align-items:center;gap:.4rem;padding:.5rem .95rem;border-radius:var(--btn-radius);background:var(--pill-bg);color:var(--pill-fg);font-weight:700;font-size:.9rem;white-space:nowrap}
+.bs-chip{display:inline-flex;align-items:center;gap:.35rem;padding:.3rem .7rem;border-radius:.4rem;background:var(--tint-2);color:var(--text-color);font-weight:600;font-size:.85rem;white-space:nowrap;cursor:default}
 .bs-chip svg{width:1rem;height:1rem;fill:currentColor}
 /* info banners */
 .bs-banners{padding:clamp(1.5rem,4vw,2.5rem) 0 0}
@@ -713,7 +713,8 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 #menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible::before{outline:2px solid var(--primary-color);outline-offset:2px;border-radius:.35rem}
 #menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature .bmf-name{color:var(--primary-color)}
 #menu .binaapp-menu-block .bmf-name.bmf-name-long{font-size:.95rem;line-height:1.3}
-@media (max-width:639px){#menu .binaapp-menu-block .bmf-list .bmf-order{font-size:0;gap:0;min-width:2rem}}
+/* phones: the verb stays (a bare chevron reads as "details"), set small under the price */
+@media (max-width:639px){#menu .binaapp-menu-block .bmf-list .bmf-foot{flex-direction:column;align-items:flex-end;gap:0;margin-top:0}#menu .binaapp-menu-block .bmf-list .bmf-order{min-width:0;min-height:1.75rem;font-size:.8rem;font-weight:600;gap:.3rem}#menu .binaapp-menu-block .bmf-list .bmf-order::after{width:.38rem;height:.38rem}}
 @media (hover:hover){#menu .binaapp-menu-block .bmf-order:hover{filter:none;transform:translateY(-1px)}#menu .binaapp-menu-block .bmf-list .bmf-order:hover{transform:none}#menu .binaapp-menu-block .bmf-list .bmf-card:hover .bmf-name{color:var(--primary-color)}#menu .binaapp-menu-block .bmf-list .bmf-card:hover .bmf-order::after{transform:translateX(3px) rotate(45deg)}}
 /* the one filled button of the section sits under the list */
 .bs-menu-cta{display:flex;flex-direction:column;align-items:center;gap:.75rem;margin-top:clamp(2rem,4vw,3rem);text-align:center}
@@ -904,10 +905,9 @@ h1,h2,h3,h4{text-transform:uppercase}
 .bs-kicker{padding:.35rem .7rem;background:var(--primary-color);color:var(--on-primary);border:2px solid var(--text-color)}
 .bs-hero[data-hero="split"] .bs-kicker,.bs-hero.bs-hero-solid .bs-kicker{color:var(--on-primary)}
 .bs-kicker::before{display:none}
-.bs-chip{border:2px solid var(--text-color)}
 .bs-strip{border-bottom:2px solid var(--text-color)}
 .bs-cats a{border:2px solid var(--text-color)}
-.bs-soon-list li{border:2px solid var(--text-color)}
+.bs-soon-list li{border:2px dashed var(--text-color)}
 .bs-banner svg,.bs-info-row svg{border:2px solid var(--text-color)}
 #menu .binaapp-menu-block .bmf-cat .bmf-rule{height:3px;background:var(--text-color)}
 #menu .binaapp-menu-block .bmf-name{text-transform:none}
