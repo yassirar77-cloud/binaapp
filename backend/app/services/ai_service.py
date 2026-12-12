@@ -109,12 +109,36 @@ AI_GLM_TIMEOUT_SECONDS = float(os.getenv("AI_GLM_TIMEOUT_SECONDS", "240"))
 # instant rollback to pure DeepSeek — no code change or rollback deploy needed.
 USE_GLM_FOR_HTML = os.getenv("USE_GLM_FOR_HTML", "false").strip().lower() in ("1", "true", "yes", "on")
 
-# AI image provider selection: 'stability' (default — existing behaviour,
-# byte-for-byte) or 'zai' (CogView / GLM-Image via the Z.ai images API, with
-# the Stability path as automatic fallback when STABILITY_API_KEY is set).
-# Read at call time so an env flip (or test patch) needs no re-import/redeploy.
+# AI image provider: Z.ai GLM-Image only (Stability retired, Dec 2026).
 def image_provider() -> str:
-    return os.getenv("IMAGE_PROVIDER", "stability").strip().lower()
+    """Always 'zai'. Stability's image API was retired (410 endpoint_sunset,
+    Dec 2026) and is no longer used: every AI photo comes from Z.ai's
+    GLM-Image. IMAGE_PROVIDER is no longer read."""
+    return "zai"
+
+
+def zai_image_async_enabled() -> bool:
+    """GLM-Image through Z.ai's async API (submit, then poll
+    /async-result/{id}) instead of one long blocking request. On by default;
+    ZAI_IMAGE_ASYNC=false restores the old synchronous call."""
+    return os.getenv("ZAI_IMAGE_ASYNC", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
+def zai_image_concurrency() -> int:
+    """How many Z.ai images may be in flight at once. Async jobs can run side
+    by side (default 3); the synchronous endpoint 429s on concurrency, so it
+    stays at 1. ZAI_IMAGE_CONCURRENCY overrides (1-8)."""
+    if not zai_image_async_enabled():
+        return 1
+    try:
+        n = int(os.getenv("ZAI_IMAGE_CONCURRENCY", "3"))
+    except ValueError:
+        n = 3
+    return max(1, min(8, n))
+
+
+# Seconds between polls of a submitted async GLM-Image job.
+ZAI_IMAGE_POLL_SECONDS = float(os.getenv("ZAI_IMAGE_POLL_SECONDS", "3"))
 
 
 # Hard cap for the Z.ai image call (generation + download of the returned
@@ -123,13 +147,11 @@ def image_provider() -> str:
 # is what protects total generation time now.
 ZAI_IMAGE_TIMEOUT_SECONDS = float(os.getenv("ZAI_IMAGE_TIMEOUT_SECONDS", "120"))
 
-# The Z.ai image endpoint tolerates far less concurrency than Stability:
-# parallel requests trip its rate limiter (HTTP 429, code 1302). When
-# IMAGE_PROVIDER=zai, image requests are therefore SERIALIZED (concurrency 1)
-# with a small spacing delay between requests, 429s are retried with the
-# backoff below, and the total Z.ai image time per build is bounded by the
-# phase budget — once spent, remaining images go straight to Stability.
-# The Stability path keeps its original parallel behaviour.
+# The synchronous Z.ai image endpoint 429s on concurrency (code 1302), so it
+# runs one image at a time; async GLM-Image jobs run zai_image_concurrency()
+# at a time. Requests are spaced by a small delay, 429s are retried with the
+# backoff below, and a build's Z.ai image time is bounded by the phase
+# budget — once spent, remaining images use the stock fallback.
 ZAI_IMAGE_RETRY_BACKOFF_SECONDS = (3.0, 8.0)  # waits before 429 retries (max 2)
 
 # Browser-like User-Agent for downloading the generated image from
@@ -165,18 +187,6 @@ def zai_image_request_delay_seconds() -> float:
         return 1.0
 
 
-def image_phase_target_seconds() -> float:
-    """How long a build's image phase should take. Z.ai runs one image at a
-    time (~40s each); an image whose turn in that queue would come after
-    this target goes to Stability at once instead (in parallel, ~5-10s), so
-    8 images take ~1.5 min instead of 5+ (agp: 352s of a 362s build).
-    0 = no target (every image waits for Z.ai, the old behaviour)."""
-    try:
-        return max(0.0, float(os.getenv("IMAGE_PHASE_TARGET_SECONDS", "100")))
-    except (TypeError, ValueError):
-        return 100.0
-
-
 def zai_image_expected_seconds() -> float:
     """First guess at one Z.ai image (request + download + upload); the
     build's own measured average replaces it after the first image."""
@@ -186,42 +196,11 @@ def zai_image_expected_seconds() -> float:
         return 40.0
 
 
-def stability_api_base_url() -> str:
-    """Base URL for the Stability image API. api.stability.ai retired
-    /v2beta/stable-image/generate/core (410 endpoint_sunset, Dec 2026); the
-    same routes now live on Comfy (https://stability.comfy.org, Comfy API
-    key in STABILITY_API_KEY). Read at call time so an env flip needs no
-    redeploy of code."""
-    return (os.getenv("STABILITY_API_BASE_URL") or "https://api.stability.ai").rstrip("/")
-
-
-#: Set once Stability answers 410 Gone for this process: a retired endpoint
-#: never comes back, so later images stop being rerouted to it and wait for
-#: Z.ai instead (Kopi Senja test: 3 of 5 photos lost to the 410).
-_STABILITY_RETIRED = {"value": False, "base": ""}
-
-
-def stability_retired() -> bool:
-    """True when the CURRENT base URL answered 410. Changing
-    STABILITY_API_BASE_URL (e.g. to Comfy) clears it."""
-    return _STABILITY_RETIRED["value"] and _STABILITY_RETIRED["base"] == stability_api_base_url()
-
-
-def mark_stability_retired() -> None:
-    if not stability_retired():
-        logger.error(
-            f"🪦 Stability endpoint at {stability_api_base_url()} is retired (410) — "
-            "images will wait for Z.ai instead. Set STABILITY_API_BASE_URL=https://stability.comfy.org "
-            "and a Comfy key in STABILITY_API_KEY to restore the fast fallback."
-        )
-    _STABILITY_RETIRED["value"] = True
-    _STABILITY_RETIRED["base"] = stability_api_base_url()
-
-
 def zai_image_phase_budget_seconds() -> float:
     """Cap on the CUMULATIVE time a single build may spend inside Z.ai image
-    calls (auto-fill + food-image pass combined). Once exceeded, remaining
-    images go straight to the Stability fallback. Read at call time."""
+    calls (auto-fill + food-image pass combined), measured as wall time
+    (summed image time / concurrency). Once exceeded, remaining images use
+    the stock fallback, so a slow Z.ai cannot time the build out."""
     try:
         return max(0.0, float(os.getenv("ZAI_IMAGE_PHASE_BUDGET_SECONDS", "300")))
     except (TypeError, ValueError):
@@ -284,7 +263,7 @@ def generation_outer_timeout_seconds(base: float = 180.0) -> float:
             + per_attempt * (1 + DESIGN_GATE_MAX_RETRIES) + 90.0,
         )
     if image_provider() == "zai":
-        # Serialized Z.ai images add up to the phase budget, plus one
+        # Z.ai images add up to the phase budget, plus one
         # in-flight image admitted just before the budget ran out (its own
         # generation + download timeouts + 429 backoffs + download-404
         # retry waits).
@@ -1072,11 +1051,11 @@ class AIService:
         # endpoint are 'glm-image' (default) and 'cogview-4-250304'; plain
         # 'cogview-4' is rejected by the API (error 1211 "Unknown Model").
         self.zai_image_model = os.getenv("ZAI_IMAGE_MODEL", "glm-image")
-        # Z.ai image serialization state (its endpoint rejects concurrent
-        # requests with 429/1302): a lock enforcing concurrency 1, created
-        # lazily inside the event loop, plus the last-request timestamp used
-        # to space consecutive requests. The Stability path never touches it.
-        self._zai_image_lock: Optional[asyncio.Lock] = None
+        # Z.ai image concurrency gate: a semaphore of zai_image_concurrency()
+        # slots (1 for the synchronous endpoint, which 429s on concurrency;
+        # 3 by default for async jobs), created lazily inside the event loop,
+        # plus the last-request timestamp used to space submissions.
+        self._zai_image_lock: Optional[asyncio.Semaphore] = None
         self._zai_last_request_at: float = 0.0
         self.stability_api_key = os.getenv("STABILITY_API_KEY")
         self.supabase_url = os.getenv("SUPABASE_URL")
@@ -1102,7 +1081,7 @@ class AIService:
         )
         logger.info(f"   DeepSeek: {'✅ Ready' if self.deepseek_api_key else '❌ NOT SET'}")
         logger.info(f"   Qwen: {'✅ Ready' if self.qwen_api_key else '❌ NOT SET'}")
-        logger.info(f"   Stability AI: {'✅ Ready' if self.stability_api_key and STABILITY_AVAILABLE else '❌ NOT SET'}")
+        logger.info(f"   Images: Z.ai {os.getenv('ZAI_IMAGE_MODEL', 'glm-image')} ({'async' if zai_image_async_enabled() else 'sync'}, {zai_image_concurrency()} at a time)")
         logger.info(
             f"   Image provider: {image_provider()} "
             f"(Z.ai image model={self.zai_image_model}, "
@@ -2023,9 +2002,8 @@ Respond ONLY with valid JSON, no other text."""
                 else:
                     logger.info(f"📝 AI Description: {detailed_description[:100]}...")
 
-            # Step 2: Generate image with the selected provider (IMAGE_PROVIDER:
-            # Z.ai with Stability fallback, or Stability directly) using the
-            # detailed description
+            # Step 2: Generate image with Z.ai GLM-Image from the detailed
+            # description
             image_url = await self._generate_image(
                 detailed_description, zai_phase=zai_phase, doodle=doodle
             )
@@ -2181,7 +2159,7 @@ Format: Just the image description, no explanations."""
 
             async with httpx.AsyncClient(timeout=60) as client:
                 response = await client.post(
-                    f"{stability_api_base_url()}/v2beta/stable-image/generate/core",
+                    "https://api.stability.ai/v2beta/stable-image/generate/core",
                     headers={
                         "Authorization": f"Bearer {stability_key}",
                         "Accept": "image/*"
@@ -2212,8 +2190,6 @@ Format: Just the image description, no explanations."""
                     return url
                 else:
                     logger.error(f"🎨 Stability AI failed: {response.status_code} - {response.text[:200]}")
-                    if response.status_code == 410:
-                        mark_stability_retired()
                     return None
         except Exception as e:
             logger.error(f"🎨 Error generating image: {e}")
@@ -2295,55 +2271,66 @@ Format: Just the image description, no explanations."""
                             await asyncio.sleep(wait)
                     return resp
 
-                payload = {
-                    "model": self.zai_image_model,
-                    "prompt": prompt,
-                    "size": "1024x1024",
-                }
-                if want_b64:
-                    payload["response_format"] = "b64_json"
-                response = await _post_with_rate_limit_retry(payload)
+                image_url: Optional[str] = None
+                image_bytes: Optional[bytes] = None
+                async_state = "off"
+                if zai_image_async_enabled() and self.zai_image_model.lower() == "glm-image":
+                    async_state, image_url = await self._zai_async_image_url(client, prompt)
+                    if async_state == "failed":
+                        return None
 
-                # ZAI_IMAGE_B64 graceful degrade #1: if the API rejects the
-                # response_format param outright, re-request in URL format.
-                if want_b64 and response.status_code not in (200, 429):
-                    logger.warning(
-                        f"🎨 Z.ai rejected response_format=b64_json "
-                        f"({response.status_code}: {response.text[:120]}) — "
-                        f"retrying in URL format"
-                    )
-                    want_b64 = False
-                    payload.pop("response_format", None)
+                if async_state == "ok":
+                    pass  # image_url set; download below
+                else:
+                    payload = {
+                        "model": self.zai_image_model,
+                        "prompt": prompt,
+                        "size": "1024x1024",
+                    }
+                    if want_b64:
+                        payload["response_format"] = "b64_json"
                     response = await _post_with_rate_limit_retry(payload)
 
-                if response.status_code == 429:
-                    logger.error(
-                        f"🎨 Z.ai image rate limit persisted after "
-                        f"{len(backoffs)} retries — giving up: {response.text[:200]}"
-                    )
-                    return None
-                if response.status_code != 200:
-                    logger.error(
-                        f"🎨 Z.ai image failed: {response.status_code} - {response.text[:200]}"
-                    )
-                    return None
+                    # ZAI_IMAGE_B64 graceful degrade #1: if the API rejects the
+                    # response_format param outright, re-request in URL format.
+                    if want_b64 and response.status_code not in (200, 429):
+                        logger.warning(
+                            f"🎨 Z.ai rejected response_format=b64_json "
+                            f"({response.status_code}: {response.text[:120]}) — "
+                            f"retrying in URL format"
+                        )
+                        want_b64 = False
+                        payload.pop("response_format", None)
+                        response = await _post_with_rate_limit_retry(payload)
 
-                data = response.json()
-                items = data.get("data") or []
-                first = (items[0] or {}) if items else {}
-                image_url = first.get("url")
-                image_bytes: Optional[bytes] = None
-                if want_b64:
-                    b64_data = first.get("b64_json")
-                    if b64_data:
-                        image_bytes = base64.b64decode(b64_data)
-                        logger.info("🎨 Z.ai returned b64_json — skipping CDN download")
-                    elif image_url:
-                        # Graceful degrade #2: param accepted but field absent.
-                        logger.warning("🎨 Z.ai returned no b64_json — falling back to URL download")
-                if image_bytes is None and not image_url:
-                    logger.error("🎨 Z.ai image response had no data[0].url or b64_json")
-                    return None
+                    if response.status_code == 429:
+                        logger.error(
+                            f"🎨 Z.ai image rate limit persisted after "
+                            f"{len(backoffs)} retries — giving up: {response.text[:200]}"
+                        )
+                        return None
+                    if response.status_code != 200:
+                        logger.error(
+                            f"🎨 Z.ai image failed: {response.status_code} - {response.text[:200]}"
+                        )
+                        return None
+
+                    data = response.json()
+                    items = data.get("data") or []
+                    first = (items[0] or {}) if items else {}
+                    image_url = first.get("url")
+                    image_bytes = None
+                    if want_b64:
+                        b64_data = first.get("b64_json")
+                        if b64_data:
+                            image_bytes = base64.b64decode(b64_data)
+                            logger.info("🎨 Z.ai returned b64_json — skipping CDN download")
+                        elif image_url:
+                            # Graceful degrade #2: param accepted but field absent.
+                            logger.warning("🎨 Z.ai returned no b64_json — falling back to URL download")
+                    if image_bytes is None and not image_url:
+                        logger.error("🎨 Z.ai image response had no data[0].url or b64_json")
+                        return None
 
             if image_bytes is None:
                 # Download on a dedicated client: follow CDN redirects, keep
@@ -2395,10 +2382,77 @@ Format: Just the image description, no explanations."""
             logger.error(f"🎨 Z.ai image error: {e}")
             return None
 
-    def _get_zai_image_lock(self) -> asyncio.Lock:
-        """Lazily create the Z.ai serialization lock inside the event loop."""
+    async def _zai_async_image_url(self, client: "httpx.AsyncClient", prompt: str) -> Tuple[str, Optional[str]]:
+        """Generate with GLM-Image through Z.ai's async API.
+
+        POST {base}/async/images/generations returns a task `id`; poll
+        GET {base}/async-result/{id} until task_status is SUCCESS (URL in
+        image_result[0].url) or FAIL, within ZAI_IMAGE_TIMEOUT_SECONDS.
+        Returns ("ok", url), ("failed", None), or ("unsupported", None) when
+        the async endpoint itself is unavailable, so the caller can use the
+        synchronous endpoint instead. 429s on submit are retried with
+        ZAI_IMAGE_RETRY_BACKOFF_SECONDS like the synchronous path.
+        """
+        headers = {
+            "Authorization": f"Bearer {self.zai_api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {"model": "glm-image", "prompt": prompt, "size": "1024x1024"}
+        backoffs = ZAI_IMAGE_RETRY_BACKOFF_SECONDS
+        resp = None
+        for attempt in range(1 + len(backoffs)):
+            resp = await client.post(f"{self.zai_base_url}/async/images/generations", headers=headers, json=payload)
+            if resp.status_code != 429:
+                break
+            if attempt < len(backoffs):
+                logger.warning(
+                    f"🎨 Z.ai async image rate-limited (429) — retry {attempt + 1}/{len(backoffs)} in {backoffs[attempt]:.0f}s"
+                )
+                await asyncio.sleep(backoffs[attempt])
+        if resp.status_code == 429:
+            logger.error(f"🎨 Z.ai async image rate limit persisted — giving up: {resp.text[:200]}")
+            return "failed", None
+        if resp.status_code in (404, 405):
+            logger.warning(f"🎨 Z.ai async image endpoint unavailable ({resp.status_code}) — using the sync endpoint")
+            return "unsupported", None
+        if resp.status_code != 200:
+            logger.error(f"🎨 Z.ai async image submit failed: {resp.status_code} - {resp.text[:200]}")
+            return "failed", None
+        task_id = (resp.json() or {}).get("id")
+        if not task_id:
+            logger.error(f"🎨 Z.ai async image submit returned no task id: {resp.text[:200]}")
+            return "failed", None
+
+        deadline = time.monotonic() + ZAI_IMAGE_TIMEOUT_SECONDS
+        poll = max(0.0, ZAI_IMAGE_POLL_SECONDS)
+        while time.monotonic() < deadline:
+            await asyncio.sleep(poll)
+            r = await client.get(f"{self.zai_base_url}/async-result/{task_id}", headers=headers)
+            if r.status_code == 429:
+                continue
+            if r.status_code != 200:
+                logger.error(f"🎨 Z.ai async image poll failed: {r.status_code} - {r.text[:200]}")
+                return "failed", None
+            data = r.json() or {}
+            status = str(data.get("task_status") or "").upper()
+            if status == "SUCCESS":
+                results = data.get("image_result") or []
+                url = (results[0] or {}).get("url") if results else None
+                if not url:
+                    logger.error("🎨 Z.ai async image succeeded with no image_result[0].url")
+                    return "failed", None
+                logger.info(f"🎨 Z.ai async image ready (task {task_id})")
+                return "ok", url
+            if status == "FAIL":
+                logger.error(f"🎨 Z.ai async image task {task_id} failed: {str(data)[:200]}")
+                return "failed", None
+        logger.error(f"🎨 Z.ai async image task {task_id} timed out ({ZAI_IMAGE_TIMEOUT_SECONDS:.0f}s cap)")
+        return "failed", None
+
+    def _get_zai_image_lock(self) -> asyncio.Semaphore:
+        """Lazily create the Z.ai concurrency gate inside the event loop."""
         if self._zai_image_lock is None:
-            self._zai_image_lock = asyncio.Lock()
+            self._zai_image_lock = asyncio.Semaphore(zai_image_concurrency())
         return self._zai_image_lock
 
     @staticmethod
@@ -2412,57 +2466,32 @@ Format: Just the image description, no explanations."""
             "spent": 0.0,
             "budget": zai_image_phase_budget_seconds(),
             "exhausted": False,
-            # Deadline routing (image_phase_target_seconds): images waiting
-            # for the Z.ai lock, and the measured seconds per Z.ai image.
+            # Timing logs: images waiting for a Z.ai slot, and the measured
+            # seconds per Z.ai image.
             "queued": 0,
             "calls": 0,
             "avg": zai_image_expected_seconds(),
             "started": time.monotonic(),
-            "rerouted": 0,
         }
-
-    def _zai_turn_too_late(self, zai_phase: Optional[Dict]) -> bool:
-        """True when this image's turn in the Z.ai queue would end after the
-        build's image-phase target: it goes to Stability now instead of
-        waiting (only when Stability is configured to take it)."""
-        target = image_phase_target_seconds()
-        if not zai_phase or target <= 0 or not self._stability_usable():
-            return False
-        elapsed = time.monotonic() - zai_phase.get("started", time.monotonic())
-        finish = elapsed + (zai_phase.get("queued", 0) + 1) * zai_phase.get("avg", zai_image_expected_seconds())
-        if finish > target:
-            zai_phase["rerouted"] = zai_phase.get("rerouted", 0) + 1
-            logger.info(
-                f"⏱️ Z.ai queue: {zai_phase.get('queued', 0)} ahead at ~{zai_phase.get('avg', 0):.0f}s each would end at "
-                f"{finish:.0f}s > target {target:.0f}s — this image goes to Stability now"
-            )
-            return True
-        return False
 
     def _zai_phase_exhausted(self, zai_phase: Optional[Dict]) -> bool:
         """True once this build's Z.ai image budget is spent (logged once)."""
         if not zai_phase:
             return False
-        # The budget exists to hand slow images to Stability. With no usable
-        # Stability there is nowhere to hand them: keep them on Z.ai rather
-        # than dropping the photo.
-        if not self._stability_usable():
-            return False
         if zai_phase.get("exhausted"):
             return True
-        if zai_phase["spent"] >= zai_phase["budget"]:
+        # `spent` sums every image's own time; with N images in flight at
+        # once the build only waits about spent / N.
+        waited = zai_phase["spent"] / zai_image_concurrency()
+        if waited >= zai_phase["budget"]:
             zai_phase["exhausted"] = True
             logger.warning(
                 f"⏰ Z.ai image phase budget exhausted "
-                f"({zai_phase['spent']:.0f}s >= {zai_phase['budget']:.0f}s) — "
-                f"remaining images go straight to Stability"
+                f"({waited:.0f}s >= {zai_phase['budget']:.0f}s) — "
+                f"remaining images use the stock fallback"
             )
             return True
         return False
-
-    def _stability_usable(self) -> bool:
-        """A Stability key is set AND its endpoint has not answered 410."""
-        return bool(self.stability_api_key) and not stability_retired()
 
     async def _pace_zai_image_request(self) -> None:
         """Sleep so consecutive Z.ai requests are at least
@@ -2481,18 +2510,14 @@ Format: Just the image description, no explanations."""
         zai_phase: Optional[Dict] = None,
         doodle: bool = False,
     ) -> Optional[str]:
-        """Provider-selecting wrapper around single-image generation.
+        """Single-image generation: Z.ai GLM-Image only.
 
-        IMAGE_PROVIDER=zai routes through Z.ai first and falls back to the
-        untouched Stability path when STABILITY_API_KEY is set; the default
-        'stability' keeps the existing path exactly as before. Z.ai requests
-        are SERIALIZED (its endpoint 429s on concurrency) with a spacing
-        delay, and honour the per-build phase budget in `zai_phase` — once
-        spent, the image goes straight to Stability. The Stability fallback
-        itself runs OUTSIDE the lock, so fallback images keep their original
-        concurrency. Logs which provider actually served each image. Returns
-        a Cloudinary URL, or None when every configured provider fails
-        (existing no-image behaviour applies downstream).
+        Stability is no longer used (its endpoint answered 410 and silently
+        cost photos). Requests pass a concurrency gate of
+        zai_image_concurrency() slots with a spacing delay; time spent is
+        recorded in `zai_phase` for the build's timing logs. Returns a
+        Cloudinary URL, or None when Z.ai fails (the existing no-image
+        behaviour applies downstream).
         """
         # The FULL, untruncated prompt actually leaving for the provider.
         # Every other prompt log in this file truncates (80 chars at the Z.ai
@@ -2516,59 +2541,41 @@ Format: Just the image description, no explanations."""
             # goes on as positive-phrased exclusions (idempotent).
             zai_prompt = image_subjects.with_negative(zai_prompt)
             url = None
-            _zai_tried = False
-            if not self._zai_phase_exhausted(zai_phase) and not self._zai_turn_too_late(zai_phase):
-                _zai_tried = True
+            if self._zai_phase_exhausted(zai_phase):
+                logger.warning("🎨 Z.ai image phase budget spent — skipping this image (stock fallback applies)")
+                return None
+            if zai_phase is not None:
+                zai_phase["queued"] = zai_phase.get("queued", 0) + 1
+            try:
+                async with self._get_zai_image_lock():
+                    # Re-check after queueing: images ahead of us may have
+                    # spent the budget that protects the build's timeout.
+                    if self._zai_phase_exhausted(zai_phase):
+                        logger.warning("🎨 Z.ai image phase budget spent while queued — skipping this image")
+                        return None
+                    await self._pace_zai_image_request()
+                    self._zai_last_request_at = time.monotonic()
+                    _zai_started = time.monotonic()
+                    try:
+                        url = await self._generate_image_zai(zai_prompt)
+                    finally:
+                        if zai_phase is not None:
+                            _took = time.monotonic() - _zai_started
+                            zai_phase["spent"] += _took
+                            zai_phase["calls"] = zai_phase.get("calls", 0) + 1
+                            # Running mean of this build's Z.ai images.
+                            zai_phase["avg"] = zai_phase.get("avg", _took) + (_took - zai_phase.get("avg", _took)) / zai_phase["calls"]
+            finally:
                 if zai_phase is not None:
-                    zai_phase["queued"] = zai_phase.get("queued", 0) + 1
-                try:
-                    async with self._get_zai_image_lock():
-                        # Re-check after queueing: images ahead of us in the lock
-                        # queue may have spent the remaining budget.
-                        if not self._zai_phase_exhausted(zai_phase):
-                            await self._pace_zai_image_request()
-                            _zai_started = time.monotonic()
-                            try:
-                                url = await self._generate_image_zai(zai_prompt)
-                            finally:
-                                self._zai_last_request_at = time.monotonic()
-                                if zai_phase is not None:
-                                    _took = time.monotonic() - _zai_started
-                                    zai_phase["spent"] += _took
-                                    zai_phase["calls"] = zai_phase.get("calls", 0) + 1
-                                    # Running mean of this build's Z.ai images.
-                                    zai_phase["avg"] = zai_phase.get("avg", _took) + (_took - zai_phase.get("avg", _took)) / zai_phase["calls"]
-                finally:
-                    if zai_phase is not None:
-                        zai_phase["queued"] = max(0, zai_phase.get("queued", 1) - 1)
+                    zai_phase["queued"] = max(0, zai_phase.get("queued", 1) - 1)
             if url:
                 logger.info(f"🖼️ Image served by provider=zai: {url[:60]}...")
-                return url
-            if self._stability_usable():
-                logger.warning("🎨 Z.ai image failed/skipped — falling back to Stability")
-                url = await self._generate_stability_image(prompt, food=food, doodle=doodle)
-                if url:
-                    logger.info(f"🖼️ Image served by provider=stability (fallback): {url[:60]}...")
-                    return url
-                # Rerouted here by the deadline but Stability is gone (410):
-                # Z.ai was never asked — queue for it now instead of losing
-                # the photo to the stock pool.
-                if not _zai_tried and stability_retired() and self.zai_api_key:
-                    logger.warning("🎨 Stability retired — sending the rerouted image back to Z.ai")
-                    return await self._generate_image(prompt, food=food, zai_phase=zai_phase, doodle=doodle)
-                return None
-            return None
-
-        url = await self._generate_stability_image(prompt, food=food, doodle=doodle)
-        if url:
-            logger.info(f"🖼️ Image served by provider=stability: {url[:60]}...")
-        return url
+            return url
+        return None
 
     def _image_generation_available(self) -> bool:
-        """True when the selected provider (or its fallback) has a key set."""
-        if image_provider() == "zai":
-            return bool(self.zai_api_key or self.stability_api_key)
-        return bool(self.stability_api_key)
+        """True when Z.ai (the only image provider) has a key set."""
+        return bool(self.zai_api_key)
 
     def _get_malaysian_prompt(self, item: str) -> str:
         """Convert Malaysian food names to detailed prompts"""
@@ -9597,8 +9604,8 @@ IMPORTANT RULES:
         during the longest step of the pipeline. Its errors are swallowed.
 
         Mutates image_urls in place: the hero slot and any empty gallery1..4
-        slots get AI-generated images via _generate_image (so IMAGE_PROVIDER
-        selection + Stability fallback apply), one image per REAL menu/product
+        slots get AI-generated images via _generate_image (Z.ai GLM-Image),
+        one image per REAL menu/product
         item. Item names come from request.menu_items when the merchant
         supplied them (source of truth), otherwise from extraction against
         the merchant's own description. Extraction that yields nothing leaves
@@ -9984,7 +9991,7 @@ IMPORTANT RULES:
         self._last_image_rejections = []
         # One Z.ai image phase per build, shared by the auto-fill pass and the
         # food-image post-pass, so their combined Z.ai time is bounded by
-        # ZAI_IMAGE_PHASE_BUDGET_SECONDS. No-op when IMAGE_PROVIDER=stability.
+        # ZAI_IMAGE_PHASE_BUDGET_SECONDS.
         _zai_image_phase = self._new_zai_image_phase()
 
         # Two-pass generation writes the hero image prompt from the plan
