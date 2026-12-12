@@ -253,6 +253,51 @@ def photo_tier(items: Sequence[MenuItemSpec]) -> List[MenuItemSpec]:
     ]
 
 
+def _is_set_item(it: MenuItemSpec) -> bool:
+    return is_set_category(it.category) or (
+        not it.category and bool(re.match(r"\s*set\b", it.name, re.IGNORECASE))
+    )
+
+
+def photo_plan(items: Sequence[MenuItemSpec], n: int) -> List[MenuItemSpec]:
+    """Which items get the ``n`` AI photos, in the order to make them.
+
+    1. Every "Set …" item first: at a set-meal shop the sets ARE the product
+       (agp: all 7 sets, seafood sets included).
+    2. Then one item per category per round, categories in menu order, so a
+       café shows a coffee, a non-coffee drink, a dish and a dessert before
+       its second coffee (Kopi Senja, Dec 2026: all 4 photos went to Kopi
+       and the food stayed text-only). Inside a category the best item goes
+       first: signature, then "Set" names, then price above the median,
+       then menu order (``image_priority``'s ranking).
+
+    Only items ``image_priority`` lets carry a photo are planned: drinks
+    under a drinks heading (unless the menu is all drinks), kids' items and
+    add-ons stay text-only."""
+    if n <= 0:
+        return []
+    ranked = image_priority(items)
+    if not ranked:
+        return []
+    plan: List[MenuItemSpec] = [it for it in ranked if _is_set_item(it)][:n]
+    taken = {id(it) for it in plan}
+    groups: Dict[str, List[MenuItemSpec]] = {}
+    for it in items:  # categories in the merchant's menu order
+        groups.setdefault(it.category or "", [])
+    for it in ranked:  # each category's items best-first
+        if id(it) not in taken:
+            groups.setdefault(it.category or "", []).append(it)
+    queues = [g for g in groups.values() if g]
+    while len(plan) < n and queues:
+        for q in list(queues):
+            if len(plan) >= n:
+                break
+            plan.append(q.pop(0))
+            if not q:
+                queues.remove(q)
+    return plan
+
+
 def attach_item_images(
     items: Sequence[MenuItemSpec],
     images: Iterable[Tuple[str, str]],

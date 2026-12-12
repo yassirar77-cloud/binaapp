@@ -9658,20 +9658,34 @@ IMPORTANT RULES:
         # names and images stay paired (same contract as the original
         # no-upload path).
         slot_names: List[str] = []
+        # F&B items that go past the four gallery slots: photos the menu
+        # block reads from menuphoto{n} slots.
+        _menu_only_names: List[str] = []
         # Merchant-supplied items win outright: no extraction call, no
         # fallback, and the generated photography is of the merchant's REAL
         # items instead of whatever the extractor guessed.
         _supplied = self._normalize_supplied_menu_items(
             getattr(request, "menu_items", None)
         )
-        if missing_slots and _supplied:
-            # The free budget covers a handful of items: spend it on the
-            # ones the menu block shows with a photo (signature, first
-            # category, sets, above-median price) — never on drinks, kids'
-            # items or add-ons, which stay text-only cards.
+        if _supplied and is_food:
+            # Spend the whole cap (minus the hero) on the menu: sets first,
+            # then one item per category per round, so a café shows coffee,
+            # tea, a dish and a dessert — not four coffees (_mf.photo_plan).
+            # Drinks under a drinks heading, kids' items and add-ons stay
+            # text-only cards.
+            _budget = max(len(missing_slots), cap - (1 if hero_missing else 0))
+            _plan = [
+                it.name for it in _mf.photo_plan(_mf.normalize_items(_supplied), _budget + len(uploaded_names))
+                if not _covered(it.name)
+            ][:_budget]
+            slot_names = _plan[:len(missing_slots)]
+            _menu_only_names = _plan[len(missing_slots):]
+            logger.info(
+                f"📋 Auto-fill photo plan ({len(_plan)} of {_budget}) across categories — skipping AI "
+                f"extraction: {', '.join(_plan) or '(none)'}"
+            )
+        elif missing_slots and _supplied:
             _ranked = _mf.normalize_items(_supplied)
-            if is_food:
-                _ranked = _mf.image_priority(_ranked) or _ranked
             slot_names = [
                 it.name for it in _ranked if not _covered(it.name)
             ][:len(missing_slots)]
@@ -9758,17 +9772,16 @@ IMPORTANT RULES:
                     self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject),
                 )
             )
-        # F&B: every item of the first / "Set" category gets a photo before
-        # anything else, even past the four gallery slots the page prompt
-        # shows. Extra photos go to menu-only slots (menuphoto{n}) that the
-        # deterministic menu block reads; the cap still bounds the total.
+        # F&B: planned items past the four gallery slots go to menu-only
+        # slots (menuphoto{n}) that the menu block reads; the cap still
+        # bounds the total.
         if is_food and _supplied:
-            _tier_specs = _mf.photo_tier(_mf.normalize_items(_supplied))
-            _tier_is_set.update({it.name: _mf.is_set_category(it.category) for it in _tier_specs})
-            _tier = [it.name for it in _tier_specs]
-            _taken = set(slot_names)
-            _extra = [n for n in _tier if n not in _taken and not _covered(n)]
-            for _n_extra, name in enumerate(_extra, 1):
+            # First-category / "Set" items keep their third photo attempt and
+            # set-meal prompts; the rest of the plan gets the normal two.
+            _tier_is_set.update({
+                it.name: _mf.is_set_category(it.category) for it in _mf.photo_tier(_mf.normalize_items(_supplied))
+            })
+            for _n_extra, name in enumerate(_menu_only_names, 1):
                 work.append(
                     (
                         f"menuphoto{_n_extra}",
@@ -9776,8 +9789,8 @@ IMPORTANT RULES:
                         self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject),
                     )
                 )
-            if _extra:
-                logger.info(f"🍽️ {len(_extra)} more set item(s) queued for menu-only photos: {', '.join(_extra)}")
+            if _menu_only_names:
+                logger.info(f"🍽️ {len(_menu_only_names)} more item(s) queued for menu-only photos: {', '.join(_menu_only_names)}")
 
         # F&B "Set" items: ONE single portion matching the set's contents,
         # from the item name + the merchant's own words (agp's Signature set
