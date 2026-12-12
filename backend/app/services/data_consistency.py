@@ -16,9 +16,9 @@ itself.
   "RM 12,50") and rejects what a formatter cannot honour ("RM25.oo");
   ``format_price`` is the single renderer (``RM6.00``); ``find_bad_prices``
   is the HTML lint for ``RM\\d+\\.[^\\d]``.
-- **Address.** ``normalize_address`` title-cases the lines, fixes the
-  letter-digit/letter-digit typo (``l7/l`` → ``L7/1``), and keeps postcodes
-  and state names as they are.
+- **Address.** ``normalize_address`` title-cases the lines, upper-cases
+  unit/lot codes (``l7/l`` → ``L7/L``, never a letter turned into a digit),
+  and keeps postcodes and state names as they are.
 
 Pure module — no I/O.
 """
@@ -466,9 +466,12 @@ def normalize_address(raw: Optional[str]) -> str:
     if not raw:
         return ""
     text = re.sub(r"\s+", " ", str(raw)).strip().strip(",")
-    # Lot-number typos: a lower-case l where a 1 belongs after the slash.
-    text = _LOT_TYPO_RE.sub(lambda m: f"{m.group(1).upper()}{m.group(2)}/1{m.group(4)}", text)
-    text = _LOT_TYPO_RE_2.sub(lambda m: f"L{m.group(2)}/{('1' if m.group(3).lower() == 'l' else m.group(3).upper())}{m.group(4)}", text)
+    # Unit/lot codes ("l7/l") are upper-cased only. They used to be "typo
+    # fixed" (l -> 1), but "L7/L" is a real Shah Alam address form (Jalan
+    # Kristal L7/L, Seksyen 7): turning it into L7/1 put a wrong address on
+    # the page and a wrong pin on the map. Merchant facts are never changed.
+    text = _LOT_TYPO_RE.sub(lambda m: f"{m.group(1).upper()}{m.group(2)}/{m.group(3).upper()}{m.group(4)}", text)
+    text = _LOT_TYPO_RE_2.sub(lambda m: f"L{m.group(2)}/{m.group(3).upper()}{m.group(4)}", text)
     pieces = [p.strip() for p in text.split(",")]
     out: List[str] = []
     for piece in pieces:

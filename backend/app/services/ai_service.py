@@ -186,6 +186,38 @@ def zai_image_expected_seconds() -> float:
         return 40.0
 
 
+def stability_api_base_url() -> str:
+    """Base URL for the Stability image API. api.stability.ai retired
+    /v2beta/stable-image/generate/core (410 endpoint_sunset, Dec 2026); the
+    same routes now live on Comfy (https://stability.comfy.org, Comfy API
+    key in STABILITY_API_KEY). Read at call time so an env flip needs no
+    redeploy of code."""
+    return (os.getenv("STABILITY_API_BASE_URL") or "https://api.stability.ai").rstrip("/")
+
+
+#: Set once Stability answers 410 Gone for this process: a retired endpoint
+#: never comes back, so later images stop being rerouted to it and wait for
+#: Z.ai instead (Kopi Senja test: 3 of 5 photos lost to the 410).
+_STABILITY_RETIRED = {"value": False, "base": ""}
+
+
+def stability_retired() -> bool:
+    """True when the CURRENT base URL answered 410. Changing
+    STABILITY_API_BASE_URL (e.g. to Comfy) clears it."""
+    return _STABILITY_RETIRED["value"] and _STABILITY_RETIRED["base"] == stability_api_base_url()
+
+
+def mark_stability_retired() -> None:
+    if not stability_retired():
+        logger.error(
+            f"🪦 Stability endpoint at {stability_api_base_url()} is retired (410) — "
+            "images will wait for Z.ai instead. Set STABILITY_API_BASE_URL=https://stability.comfy.org "
+            "and a Comfy key in STABILITY_API_KEY to restore the fast fallback."
+        )
+    _STABILITY_RETIRED["value"] = True
+    _STABILITY_RETIRED["base"] = stability_api_base_url()
+
+
 def zai_image_phase_budget_seconds() -> float:
     """Cap on the CUMULATIVE time a single build may spend inside Z.ai image
     calls (auto-fill + food-image pass combined). Once exceeded, remaining
@@ -2149,7 +2181,7 @@ Format: Just the image description, no explanations."""
 
             async with httpx.AsyncClient(timeout=60) as client:
                 response = await client.post(
-                    "https://api.stability.ai/v2beta/stable-image/generate/core",
+                    f"{stability_api_base_url()}/v2beta/stable-image/generate/core",
                     headers={
                         "Authorization": f"Bearer {stability_key}",
                         "Accept": "image/*"
@@ -2180,6 +2212,8 @@ Format: Just the image description, no explanations."""
                     return url
                 else:
                     logger.error(f"🎨 Stability AI failed: {response.status_code} - {response.text[:200]}")
+                    if response.status_code == 410:
+                        mark_stability_retired()
                     return None
         except Exception as e:
             logger.error(f"🎨 Error generating image: {e}")
@@ -2392,7 +2426,7 @@ Format: Just the image description, no explanations."""
         build's image-phase target: it goes to Stability now instead of
         waiting (only when Stability is configured to take it)."""
         target = image_phase_target_seconds()
-        if not zai_phase or target <= 0 or not self.stability_api_key:
+        if not zai_phase or target <= 0 or not self._stability_usable():
             return False
         elapsed = time.monotonic() - zai_phase.get("started", time.monotonic())
         finish = elapsed + (zai_phase.get("queued", 0) + 1) * zai_phase.get("avg", zai_image_expected_seconds())
@@ -2409,6 +2443,11 @@ Format: Just the image description, no explanations."""
         """True once this build's Z.ai image budget is spent (logged once)."""
         if not zai_phase:
             return False
+        # The budget exists to hand slow images to Stability. With no usable
+        # Stability there is nowhere to hand them: keep them on Z.ai rather
+        # than dropping the photo.
+        if not self._stability_usable():
+            return False
         if zai_phase.get("exhausted"):
             return True
         if zai_phase["spent"] >= zai_phase["budget"]:
@@ -2420,6 +2459,10 @@ Format: Just the image description, no explanations."""
             )
             return True
         return False
+
+    def _stability_usable(self) -> bool:
+        """A Stability key is set AND its endpoint has not answered 410."""
+        return bool(self.stability_api_key) and not stability_retired()
 
     async def _pace_zai_image_request(self) -> None:
         """Sleep so consecutive Z.ai requests are at least
@@ -2473,7 +2516,9 @@ Format: Just the image description, no explanations."""
             # goes on as positive-phrased exclusions (idempotent).
             zai_prompt = image_subjects.with_negative(zai_prompt)
             url = None
+            _zai_tried = False
             if not self._zai_phase_exhausted(zai_phase) and not self._zai_turn_too_late(zai_phase):
+                _zai_tried = True
                 if zai_phase is not None:
                     zai_phase["queued"] = zai_phase.get("queued", 0) + 1
                 try:
@@ -2499,12 +2544,19 @@ Format: Just the image description, no explanations."""
             if url:
                 logger.info(f"🖼️ Image served by provider=zai: {url[:60]}...")
                 return url
-            if self.stability_api_key:
+            if self._stability_usable():
                 logger.warning("🎨 Z.ai image failed/skipped — falling back to Stability")
                 url = await self._generate_stability_image(prompt, food=food, doodle=doodle)
                 if url:
                     logger.info(f"🖼️ Image served by provider=stability (fallback): {url[:60]}...")
-                return url
+                    return url
+                # Rerouted here by the deadline but Stability is gone (410):
+                # Z.ai was never asked — queue for it now instead of losing
+                # the photo to the stock pool.
+                if not _zai_tried and stability_retired() and self.zai_api_key:
+                    logger.warning("🎨 Stability retired — sending the rerouted image back to Z.ai")
+                    return await self._generate_image(prompt, food=food, zai_phase=zai_phase, doodle=doodle)
+                return None
             return None
 
         url = await self._generate_stability_image(prompt, food=food, doodle=doodle)

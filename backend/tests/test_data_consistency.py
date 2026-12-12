@@ -117,9 +117,12 @@ def test_the_currency_pass_stays_out_of_css_and_scripts():
 
 
 def test_address_normalisation_fixes_lot_typo_and_case():
-    assert normalize_address(DOBI_ADDRESS) == "L7/1, Jalan 18/2, Seksyen 7, Shah Alam, Selangor"
+    assert normalize_address(DOBI_ADDRESS) == "L7/L, Jalan 18/2, Seksyen 7, Shah Alam, Selangor"
+    # The merchant's lot code is kept, never "corrected" to a digit.
+    assert "L7/L" in normalize_address("No 41 Jalan Kristal L7/L, Seksyen 7, 40000 Shah Alam, Selangor")
+    assert "L7/1" in normalize_address("No 41 Jalan Kristal L7/1, Seksyen 7, 40000 Shah Alam, Selangor")
     assert normalize_address("no 12, jalan ss2/24, ss2, petaling jaya, 47300 selangor") == "No 12, Jalan SS2/24, SS2, Petaling Jaya, 47300 Selangor"
-    assert address_lines(DOBI_ADDRESS)[0] == "L7/1"
+    assert address_lines(DOBI_ADDRESS)[0] == "L7/L"
     assert normalize_address("") == ""
 
 

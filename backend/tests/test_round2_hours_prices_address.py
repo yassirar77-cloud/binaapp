@@ -55,7 +55,7 @@ def test_start_marks_the_dobi_as_24h_and_normalises_the_address(client, monkeypa
     assert r.status_code == 200, r.text
     call = recorder.call_args
     assert call.kwargs["is_24h"] is True and call.kwargs["opening_hours"] == "Buka 24 jam"
-    assert call.args[7] == "L7/1, Jalan 18/2, Seksyen 18, Shah Alam"
+    assert call.args[7] == "L7/L, Jalan 18/2, Seksyen 18, Shah Alam"  # lot code kept, never l -> 1
     # The story alone ("24 jam") is enough when no structured hours were sent.
     r = client.post("/api/generate/start", json=DOBI_BODY)
     assert recorder.call_args.kwargs["is_24h"] is True
