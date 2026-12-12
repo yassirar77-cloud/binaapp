@@ -175,12 +175,9 @@ class _Keys:
 
 def test_live_run_names_every_missing_key(monkeypatch):
     from golden_run import live_missing
-    monkeypatch.setenv("IMAGE_PROVIDER", "stability")
     missing = live_missing(_Keys())
-    assert len(missing) == 3 and "text models" in missing[0] and "vision reviewer" in missing[1] and "STABILITY_API_KEY" in missing[2]
-    assert live_missing(_Keys(qwen="k", stability="k")) == []
-    # Z.ai images need the Z.ai key, whatever else is set.
-    monkeypatch.setenv("IMAGE_PROVIDER", "zai")
+    assert len(missing) == 3 and "text models" in missing[0] and "vision reviewer" in missing[1] and "ZAI_API_KEY" in missing[2]
+    # Images are Z.ai only: a Stability key no longer counts.
     assert [m for m in live_missing(_Keys(qwen="k", deepseek="k", stability="k")) if "ZAI_API_KEY" in m]
     assert live_missing(_Keys(qwen="k", zai="k")) == []
 

@@ -234,35 +234,13 @@ def test_hero_prompt_keeps_the_example_only_when_it_is_this_business():
 # Image phase: Z.ai queue past the target goes to Stability at once
 # ---------------------------------------------------------------------------
 
-def test_image_waits_for_zai_only_while_it_fits_the_target(monkeypatch):
-    from app.services.ai_service import AIService
-    monkeypatch.setenv("IMAGE_PHASE_TARGET_SECONDS", "100")
-    monkeypatch.setenv("ZAI_IMAGE_EXPECTED_SECONDS", "40")
-    s = AIService()
-    s.stability_api_key = "sk-test"
-    phase = s._new_zai_image_phase()
-    assert not s._zai_turn_too_late(phase)          # 1st: ends ~40s
-    phase["queued"] = 1
-    assert not s._zai_turn_too_late(phase)          # 2nd: ~80s
-    phase["queued"] = 2
-    assert s._zai_turn_too_late(phase) and phase["rerouted"] == 1   # 3rd: ~120s > 100s
-    phase["queued"], phase["avg"] = 0, 30.0
-    phase["started"] = time.monotonic() - 90       # 90s already gone
-    assert s._zai_turn_too_late(phase)
-    s.stability_api_key = ""                        # nowhere else to go: wait for Z.ai
-    assert not s._zai_turn_too_late(phase)
-    monkeypatch.setenv("IMAGE_PHASE_TARGET_SECONDS", "0")
-    s.stability_api_key = "sk-test"
-    assert not s._zai_turn_too_late(phase)          # 0 = old behaviour
-
-
 def test_eight_images_finish_near_the_target(monkeypatch):
-    """Eight images, Z.ai 'taking' 4s each (40s scaled down 10x), Stability
-    0.2s: two go to Z.ai, six to Stability in parallel."""
+    """Eight images, Z.ai 'taking' 0.4s each (40s scaled down 100x), async
+    jobs three at a time: about 3 rounds, all from Z.ai, never Stability
+    (its endpoint is retired)."""
     from app.services import ai_service as svc
-    monkeypatch.setenv("IMAGE_PROVIDER", "zai")
-    monkeypatch.setenv("IMAGE_PHASE_TARGET_SECONDS", "10")
-    monkeypatch.setenv("ZAI_IMAGE_EXPECTED_SECONDS", "4")
+    monkeypatch.setenv("ZAI_IMAGE_ASYNC", "true")
+    monkeypatch.delenv("ZAI_IMAGE_CONCURRENCY", raising=False)
     monkeypatch.setenv("ZAI_IMAGE_REQUEST_DELAY_SECONDS", "0")
     s = svc.AIService()
     s.stability_api_key = "sk-test"
@@ -270,12 +248,11 @@ def test_eight_images_finish_near_the_target(monkeypatch):
     used = []
 
     async def _zai(prompt):
-        await asyncio.sleep(4)
+        await asyncio.sleep(0.4)
         used.append("zai")
         return "https://res.cloudinary.com/x/image/upload/zai.jpg"
 
     async def _stab(prompt, food=True, doodle=False):
-        await asyncio.sleep(0.2)
         used.append("stability")
         return "https://res.cloudinary.com/x/image/upload/stab.jpg"
     monkeypatch.setattr(s, "_generate_image_zai", _zai)
@@ -287,8 +264,8 @@ def test_eight_images_finish_near_the_target(monkeypatch):
         urls = await asyncio.gather(*[s._generate_image(f"dish {i}", food=False, zai_phase=phase) for i in range(8)])
         return time.monotonic() - t0, urls
     took, urls = asyncio.run(_run())
-    assert all(urls) and used.count("zai") == 2 and used.count("stability") == 6
-    assert took < 9.5  # was 8 x 4s = 32s
+    assert all(urls) and used == ["zai"] * 8
+    assert took < 1.6  # 3 rounds of 0.4s; one at a time would be 3.2s
 
 
 # ---------------------------------------------------------------------------
