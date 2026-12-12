@@ -29,3 +29,24 @@ Setup: add repository secret `ZAI_API_KEY`. Optionally add `GLM_AGENT_GH_TOKEN`
 
 Tuning env vars: `GLM_AGENT_MODEL` (default `glm-5.4`), `GLM_AGENT_EFFORT`
 (`low`/`high`/`max`, default `high`), `GLM_AGENT_MAX_STEPS` (default 60).
+
+## Design watcher
+
+`design_watcher.py` is the agent's eye for design. GLM 5.4, briefed as a design
+director, looks at full-page mobile and desktop screenshots of sites BinaApp
+generated, scores each on ten criteria (first impression, hierarchy, typography,
+colour, layout rhythm, imagery, content design, mobile craft, distinctiveness,
+polish) and lists concrete issues. It then steps back and ranks the **systemic**
+problems — what the generator itself should do better — by impact over effort.
+
+- **Automatically:** `.github/workflows/design-watch.yml`, Tuesday and Friday.
+  It builds the five golden fixture sites fresh, reviews them, posts the report
+  as a comment on the issue **"BinaApp design watch"**, and hands the top finding
+  to the improvement agent, which may open a PR.
+- **On demand:** Actions → *Design watch* → *Run workflow*; add public site URLs
+  (e.g. a merchant's `name.binaapp.my`) to review real sites too.
+- **Locally:** `ZAI_API_KEY=... python scripts/glm_agent/design_watcher.py --golden-dir backend/golden-out --url https://... --out agent-output`
+
+Screenshots of reviewed pages are sent to Z.ai, as the existing design critique
+already does. If the model keys for a live build are missing, the fixture sites
+are built offline (no photos) and the reviewer is told so.
