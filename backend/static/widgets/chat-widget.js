@@ -784,11 +784,11 @@
         <div class="binaapp-header">
           <div class="binaapp-avatar">
             <span id="binaapp-avatar-content">${chatIconSvg.replace('bc-icon-chat', '')}</span>
-            <span class="binaapp-status-dot" aria-hidden="true"></span>
           </div>
           <div class="binaapp-header-info">
             <div class="binaapp-header-title" id="binaapp-header-title">Chat dengan Kami</div>
-            <div class="binaapp-header-subtitle">Online &middot; Biasanya balas dalam 5 minit</div>
+            <!-- No "online" or reply-time claim: the widget cannot know either, and the merchant never promised one. -->
+            <div class="binaapp-header-subtitle">Hantar mesej, kami akan balas secepat mungkin</div>
           </div>
           <button class="binaapp-header-close" aria-label="Tutup chat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>

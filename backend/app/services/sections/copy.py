@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.services.sections.spec import SiteSpec
 
@@ -40,6 +40,37 @@ _AMOUNT_RE = re.compile(r"RM\s?\d[\d,]*(?:\.\d{1,2})?", re.IGNORECASE)
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?6?0)?1\d[\s-]?\d{3,4}[\s-]?\d{4}(?!\d)")
 _YEAR_RE = re.compile(r"\b(?:sejak|since|est\.?|established)\s*(?:tahun\s*)?(19|20)\d{2}\b", re.IGNORECASE)
 _RATING_RE = re.compile(r"\b\d(?:[.,]\d)?\s*/\s*5\b|\b\d{2,}\s*%|\b\d[\d,]*\+?\s*(?:pelanggan|customers|reviews|ulasan)", re.IGNORECASE)
+
+
+#: Claims a copywriter likes to add and a merchant then has to answer for.
+#: Each is (label, what the copy says, what the brief must say for it to
+#: stand; None = the same pattern). Kopi Senja (Dec 2026): the brief said
+#: "dibancuh segar setiap hari"; the page said "dengan tangan sendiri" and
+#: offered "Tempah meja", neither of which the merchant wrote.
+_I = re.IGNORECASE
+_CLAIM_GROUPS = (
+    ("handmade", re.compile(
+        r"\btangan\s+sendiri\b|\bbuatan\s+(?:tangan|sendiri)\b|\bhand[\s-]?(?:made|crafted|brewed|pulled|rolled)\b|\bhome[\s-]?made\b", _I), None),
+    ("family recipe", re.compile(
+        r"\bresipi\s+(?:turun[\s-]temurun|keluarga|warisan|rahsia|nenek|arwah|asli)\b|\bturun[\s-]temurun\b"
+        r"|\b(?:family|secret|heirloom)\s+recipe\b|\bfor\s+generations\b", _I),
+        re.compile(r"\bresipi\b|\bturun[\s-]temurun\b|\bwarisan\b|\brecipe\b|\bgenerations?\b", _I)),
+    ("origin story", re.compile(
+        r"\bbermula\s+(?:sebagai|dari|daripada|pada|di)\b|\bditubuhkan\b|\bdiasaskan\b"
+        r"|\bstarted\s+(?:as|in|from|out)\b|\bbegan\s+(?:as|in)\b|\bfounded\b", _I),
+        re.compile(r"\bbermula\b|\bmula\b|\bditubuhkan\b|\bdiasaskan\b|\bsejak\b|\bdibuka\b|\bstarted\b|\bbegan\b|\bfounded\b|\bsince\b|\bopened\b", _I)),
+    ("table booking", re.compile(
+        r"\btempah(?:an)?\s+meja\b|\bbook(?:ing)?\s+a\s+table\b|\btable\s+(?:booking|reservation)s?\b|\breserv(?:e|ation)s?\b|\breservasi\b", _I), None),
+    ("delivery", re.compile(
+        r"\bpenghantaran\b|\bdelivery\b|\bhantar\s+(?:ke|terus|sampai)\b|\bCOD\b", _I),
+        re.compile(r"\bpenghantaran\b|\bdelivery\b|\bhantar\b|\bCOD\b|\bpos\b|\brider\b", _I)),
+    ("halal claim", re.compile(r"\bhalal\b|\bJAKIM\b", _I), None),
+    ("award or fame", re.compile(
+        r"\banugerah\b|\baward(?:s|[\s-]winning)?\b|\bpemenang\b|\bjuara\b|\bviral\b|\bterkenal\b|\bfamous\b", _I), None),
+    ("ingredient claim", re.compile(
+        r"\borgani[kc]\b|\btanpa\s+(?:pengawet|MSG|pewarna)\b|\bno\s+(?:preservatives?|MSG)\b|\bdiimport\b|\bimported\b", _I), None),
+    ("cooking method", re.compile(r"\barang\b|\bcharcoal\b|\bkayu\s+api\b|\bwood[\s-]?fired\b", _I), None),
+)
 
 
 @dataclass
@@ -176,6 +207,37 @@ def suspicious(text: str, spec: SiteSpec) -> Optional[str]:
     return None
 
 
+def unsupported_claim(text: str, spec: SiteSpec) -> Optional[str]:
+    """The first claim in ``text`` (see ``_CLAIM_GROUPS``) that the merchant's
+    brief, item names and item descriptions do not back up, else None."""
+    if not text:
+        return None
+    source = "\n".join(
+        [spec.description or ""] + [f"{it.name} {getattr(it, 'description', '') or ''}" for it in spec.items]
+    )
+    for label, claim_re, ground_re in _CLAIM_GROUPS:
+        if not claim_re.search(text):
+            continue
+        if label == "delivery" and getattr(spec, "delivery_available", False):
+            continue
+        if not (ground_re or claim_re).search(source):
+            return label
+    return None
+
+
+def drop_unsupported_sentences(text: str, spec: SiteSpec) -> Tuple[str, List[str]]:
+    """``text`` without the sentences that make an unsupported claim, and
+    the labels of what was dropped. The rest of the paragraph is kept."""
+    kept, dropped = [], []
+    for sentence in _sentences(text):
+        why = unsupported_claim(sentence, spec)
+        if why:
+            dropped.append(why)
+        else:
+            kept.append(sentence)
+    return " ".join(kept), dropped
+
+
 # ---------------------------------------------------------------------------
 # Fallback copy (no model)
 # ---------------------------------------------------------------------------
@@ -245,7 +307,8 @@ COPY_SYSTEM_PROMPT = (
     "You are a senior copywriter for Malaysian small-business websites. Write short, warm, specific copy "
     "in the requested language: every line should be something only THIS business could say. "
     "Use ONLY facts in the brief: never invent prices, phone numbers, years, "
-    "ratings, awards or claims. No emojis, no hashtags, no HTML. Respond with ONLY a JSON object."
+    "ratings, awards or claims. The merchant answers to customers for every word: if the brief does not say "
+    "it, the page must not say it. No emojis, no hashtags, no HTML. Respond with ONLY a JSON object."
 )
 
 #: What separates written copy from filled-in copy. Part of the prompt.
@@ -258,7 +321,12 @@ COPY_CRAFT_RULES = (
     "\"berkualiti tinggi\", \"pilihan utama\", unless the brief itself says so.\n"
     "- Each field says something the others do not. Never reuse a sentence in two fields.\n"
     "- Prices, charges, opening hours and the item list are shown elsewhere on the page: do not list them again "
-    "in the about paragraphs. The about text is the story: who makes it, how, and why it is worth the trip.\n"
+    "in the about paragraphs. The about text is the story the BRIEF tells: restate and connect its own details.\n"
+    "- Do not add anything the brief does not state: how things are made (handmade, 'dengan tangan sendiri', "
+    "homemade, charcoal, family or secret recipe), how the business began, ingredients (organic, imported, no "
+    "preservatives), halal status, awards or fame, or services (table bookings, delivery, catering, dine-in). "
+    "A thin brief gets shorter copy, not invented colour: one honest about paragraph beats two padded ones.\n"
+    "- Invite only the actions the brief supports (usually: order or ask on WhatsApp).\n"
     "- Plain sentences. At most one exclamation mark in the whole reply. Sentence case, not Title Case."
 )
 
@@ -272,7 +340,7 @@ def build_copy_prompt(spec: SiteSpec) -> str:
         "subheadline": f"≤{LIMITS['subheadline']} chars, one sentence under the headline that adds what the headline left out (what you can get, how to order)",
         "menu_lead": f"≤{LIMITS['menu_lead']} chars, one line under the menu/products heading (empty string if no items)",
         "about_title": f"≤{LIMITS['about_title']} chars, a heading for the story, not just 'About us'",
-        "about_paragraphs": f"2 paragraphs (3 only if the brief has the material), each ≤{LIMITS['about_paragraph']} chars, in the merchant's voice",
+        "about_paragraphs": f"1 or 2 paragraphs (3 only if the brief has the material), each ≤{LIMITS['about_paragraph']} chars, in the merchant's voice",
         "tagline": f"≤{LIMITS['tagline']} chars, the footer line: the business in one breath",
         "contact_lead": f"≤{LIMITS['contact_lead']} chars, one line above the contact buttons that invites the next step",
     }
@@ -321,7 +389,7 @@ def parse_copy(raw: Optional[str], spec: SiteSpec) -> Copy:
                 value = ""
         else:
             value = clean_text(data.get(key, ""), LIMITS[limit_key])
-        why = suspicious(value, spec)
+        why = suspicious(value, spec) or unsupported_claim(value, spec)
         if why:
             out.rejected.append(f"{key}: {why}")
             value = ""
@@ -350,6 +418,9 @@ def parse_copy(raw: Optional[str], spec: SiteSpec) -> Copy:
         if why:
             out.rejected.append(f"about_paragraphs: {why}")
             continue
+        # A claim the brief does not make costs the sentence, not the story.
+        value, dropped = drop_unsupported_sentences(value, spec)
+        out.rejected.extend(f"about_paragraphs: {d} (sentence dropped)" for d in dropped)
         if value:
             paras.append(value)
     if not paras:
