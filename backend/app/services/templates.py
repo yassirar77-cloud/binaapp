@@ -123,6 +123,21 @@ def _shade_hex(color: str, amount: int) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def submit_button_colours(primary: str) -> "tuple[str, str]":
+    """A filled button in the brand colour and a text colour on it that
+    meets WCAG AA (4.5:1): white when white passes, else near-black, else
+    white."""
+    from app.services.theme_patcher import contrast_ratio
+    norm = _normalize_hex(primary)
+    bg = primary.strip() if norm else WIDGET_FALLBACK_PRIMARY
+    norm = norm or WIDGET_FALLBACK_PRIMARY
+    if contrast_ratio("#ffffff", norm) >= 4.5:
+        return bg, "#ffffff"
+    if contrast_ratio("#111111", norm) >= 4.5:
+        return bg, "#111111"
+    return bg, "#ffffff"
+
+
 def _hex_with_alpha(color: str, alpha: int) -> str:
     """#rrggbb + 0-255 alpha → 8-digit #rrggbbaa."""
     c = _normalize_hex(color) or WIDGET_FALLBACK_PRIMARY
@@ -387,7 +402,10 @@ FLOAT_GUARD_SNIPPET = (
     "function isFloat(el){return !!(el&&el.closest&&el.closest(FLOATS+',#binaapp-chat-window,.binaapp-order-button'))}"
     "function isPrice(el){return el.children.length===0&&/RM\\s?\\d/.test(el.textContent||'')}"
     "function hits(a,b){return Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1}"
-    "function covers(f){var r=f.getBoundingClientRect();if(!r.width||!r.height)return false;"
+    # Measure the float at its full size: one that is stepping aside is
+    # scaled down, and judging the smaller box would bring it back on top.
+    "function covers(f){var g=f.getBoundingClientRect(),w=f.offsetWidth,h=f.offsetHeight;if(!w||!h)return false;"
+    "var cx=(g.left+g.right)/2,cy=(g.top+g.bottom)/2,r={left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2};"
     "var pad={left:r.left-4,right:r.right+4,top:r.top-4,bottom:r.bottom+4};"
     "var ps=document.querySelectorAll(PROTECT);for(var n=0;n<ps.length;n++){var p=ps[n];if(isFloat(p))continue;"
     "var b=p.getBoundingClientRect();if(b.bottom<pad.top||b.top>pad.bottom||!b.width||!b.height)continue;"
@@ -1032,6 +1050,11 @@ updateCartUI();
         near-black one without knowing which it is on.
         """
         t = self.contact_form_strings(language)
+        # One solid brand colour, with the text colour that reads on it. The
+        # old primary→accent gradient ended on the accent, which on many
+        # themes is near-white, under white text (1.1:1 at the button's end).
+        # The accent stays as the button's bottom edge, never under text.
+        button_bg, button_fg = submit_button_colours(primary)
         field = (
             "width:100%;padding:12px;border:1px solid rgba(127,127,127,0.4);"
             "border-radius:8px;font-size:1rem;background:rgba(127,127,127,0.08);"
@@ -1068,8 +1091,8 @@ updateCartUI();
                   style="{field}resize:vertical;"></textarea>
       </div>
       <button type="submit"
-              style="width:100%;padding:15px;background:linear-gradient(135deg,{primary},{accent});
-              color:white;border:none;border-radius:8px;font-size:1.1rem;font-weight:bold;cursor:pointer;">
+              style="width:100%;padding:15px;background:{button_bg};
+              color:{button_fg};border:none;box-shadow:inset 0 -3px 0 {accent};border-radius:8px;font-size:1.1rem;font-weight:bold;cursor:pointer;">
         {t['submit']}
       </button>
     </form>

@@ -136,6 +136,24 @@ def category_anchor(index: int) -> str:
     return f"menu-cat-{index}"
 
 
+_REPAIR_WORDS = re.compile(
+    r"\b(repairs?|baiki|membaiki|pembaikan|servis|tukar skrin|screen replacement|battery replacement)\b", re.I)
+
+
+def cta_vertical(spec: SiteSpec) -> str:
+    """The trade the WhatsApp wording is written for. The merchant's own
+    business type, except a general shop whose price list is mostly repair
+    work: its customer comes for a quote, not to buy. Only the wording
+    follows this; the theme keeps the type the merchant chose."""
+    if spec.vertical != "general":
+        return spec.vertical
+    names = [it.name for it in spec.items]
+    repairs = sum(1 for n in names if _REPAIR_WORDS.search(n))
+    if repairs >= 2 or (not names and _REPAIR_WORDS.search(spec.description or "")):
+        return "services"
+    return spec.vertical
+
+
 def wa_cta_label(spec: SiteSpec) -> str:
     """What the WhatsApp button says, for what this kind of business's
     customer comes to do: order food, book an appointment, ask for a
@@ -143,7 +161,7 @@ def wa_cta_label(spec: SiteSpec) -> str:
     s = strings(spec)
     if spec.is_food:
         return s["cta_order_whatsapp"]
-    return s.get(f"cta_wa_{spec.vertical}") or s["cta_chat_whatsapp"]
+    return s.get(f"cta_wa_{cta_vertical(spec)}") or s["cta_chat_whatsapp"]
 
 
 def item_cta_label(spec: SiteSpec) -> str:
@@ -151,7 +169,7 @@ def item_cta_label(spec: SiteSpec) -> str:
     s = strings(spec)
     if spec.is_food:
         return s["cta_order_item"]
-    return s.get(f"cta_item_{spec.vertical}") or s["cta_item_general"]
+    return s.get(f"cta_item_{cta_vertical(spec)}") or s["cta_item_general"]
 
 
 def primary_cta(spec: SiteSpec, *, on_dark: bool = False, in_nav: bool = False) -> str:
@@ -421,7 +439,8 @@ def render_menu_section(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str
     closing = ""
     if spec.wa_digits:
         s = strings(spec)
-        hint_key = "food" if spec.is_food else (spec.vertical if spec.vertical in ("salon", "services") else "general")
+        kind = cta_vertical(spec)
+        hint_key = "food" if spec.is_food else (kind if kind in ("salon", "services") else "general")
         closing = f'<div class="bs-menu-cta" data-binaapp-not-item><p>{esc(s["hint_tap_" + hint_key])}</p>{primary_cta(spec)}</div>'
     return (
         f'<section class="{_section_cls("", alt)}" id="menu"><div class="bs-wrap">{_head(words["heading"], copy.menu_lead)}'

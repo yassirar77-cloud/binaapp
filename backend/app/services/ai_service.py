@@ -8561,9 +8561,9 @@ IMPORTANT RULES:
         html = compose_page(spec, theme, copy, description=request.description)
         self._last_menu_fidelity = None
         if spec.items:
-            from app.services.sections.render import item_cta_label
+            from app.services.sections.render import cta_vertical, item_cta_label
             from app.services.whatsapp_prefill import item_prefill
-            prefill = item_prefill(language, spec.vertical)
+            prefill = item_prefill(language, "food" if spec.is_food else cta_vertical(spec))
             block = _mf.render_menu_block(
                 spec.items, language=language, wa_digits=spec.wa_digits, show_prices=spec.show_prices,
                 order_prefill=prefill, order_label=item_cta_label(spec),

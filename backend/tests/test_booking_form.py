@@ -159,3 +159,11 @@ class TestTheFeatureContract:
             assert key in FEATURE_MARKERS
             label, needles = FEATURE_MARKERS[key]
             assert label and needles
+
+
+def test_submit_button_text_meets_aa_on_its_own_colour():
+    from app.services.templates import submit_button_colours
+    from app.services.theme_patcher import contrast_ratio
+    for brand in ("#ED5062", "#F7F7F7", "#D46A2A", "#1E5B3A", "#F5C518", "#111111"):
+        bg, fg = submit_button_colours(brand)
+        assert bg.lower() == brand.lower() and contrast_ratio(fg, bg) >= 4.5, brand

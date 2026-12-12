@@ -693,7 +693,7 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 @media (min-width:880px){#menu .binaapp-menu-block .bmf-grid.bmf-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #menu .binaapp-menu-block .bmf-list .bmf-card,#menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;overflow:visible}
 #menu .binaapp-menu-block .bmf-list .bmf-card{position:relative}
-#menu .binaapp-menu-block .bmf-list .bmf-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 .9rem;min-height:3.5rem;padding:.7rem 0}
+#menu .binaapp-menu-block .bmf-list .bmf-body{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;align-content:center;gap:0 .9rem;min-height:3.5rem;padding:.7rem 0}
 #menu .binaapp-menu-block .bmf-list .bmf-badge{position:static;grid-column:1;justify-self:start;margin:0 0 .15rem;box-shadow:none}
 /* Item names are read, not displayed: the body face at a firm weight. The
    display face stays on the headings. The name carries the row; the price
@@ -701,7 +701,9 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
    button on every row leaves no button that reads as the main one. */
 #menu .binaapp-menu-block .bmf-list .bmf-name{grid-column:1;font-family:var(--font-body);font-size:1.03rem;font-weight:600;letter-spacing:0;line-height:1.35;text-wrap:balance}
 #menu .binaapp-menu-block .bmf-list .bmf-desc{grid-column:1;margin-top:.15rem;font-size:.9rem;line-height:1.5}
-#menu .binaapp-menu-block .bmf-list .bmf-foot{grid-column:2;grid-row:1 / span 3;align-self:center;align-items:center;margin:0;padding:0;gap:.35rem}
+#menu .binaapp-menu-block .bmf-list .bmf-foot{grid-column:2;grid-row:1 / span 3;align-self:start;align-items:center;margin:-.68rem 0 0;padding:0;gap:.35rem}
+/* the 2.75rem tap box is centred on the name's first line, so price and name share a line */
+#menu .binaapp-menu-block .bmf-list .bmf-body:has(> .bmf-badge) .bmf-foot{align-self:center;margin:0}
 #menu .binaapp-menu-block .bmf-list .bmf-price{font-size:1.05rem}
 #menu .binaapp-menu-block .bmf-list .bmf-order{justify-content:flex-end;min-width:2.75rem;min-height:2.75rem;padding:0;border:0;border-radius:0;background:transparent;color:var(--primary-color);font-size:.85rem;gap:.4rem;box-shadow:none}
 /* the whole row is the tap target (at least 56px tall) */

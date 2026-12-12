@@ -350,3 +350,20 @@ def test_composed_page_has_no_mobile_overflow(panglima):
         pytest.skip(bundle.error)
     assert not bundle.mobile_overflow, bundle.mobile_scroll_width
     assert bundle.hero_font_px >= 28
+
+
+def test_a_general_shop_that_lists_repairs_asks_for_a_quote(panglima):
+    items = [{"name": "Screen Replacement (Android)", "price": "120"}, {"name": "Battery Replacement", "price": "90"},
+             {"name": "Phone Case", "price": "25"}]
+    req = _request(panglima, business_type="general", description="Kedai telefon dan baiki telefon di Seremban.", menu_items=items)
+    spec = build_spec(req)
+    assert spec.vertical == "general"  # the merchant's type is kept for the theme
+    text = _visible(compose_page(spec, theme_from_plan(None), fallback_copy(spec)))
+    assert "Dapatkan Sebut Harga" in text
+
+
+def test_a_general_shop_that_sells_goods_keeps_the_plain_whatsapp_button(panglima):
+    items = [{"name": "Phone Case", "price": "25"}, {"name": "Tempered Glass", "price": "15"}]
+    req = _request(panglima, business_type="general", description="Kedai aksesori telefon di Seremban.", menu_items=items)
+    spec = build_spec(req)
+    assert "Dapatkan Sebut Harga" not in _visible(compose_page(spec, theme_from_plan(None), fallback_copy(spec)))
