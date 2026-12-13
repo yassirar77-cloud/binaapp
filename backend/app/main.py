@@ -5571,6 +5571,8 @@ async def create_chat_conversation(request: Request):
     preventing the "customer_id column not found" error.
     """
     logger.info("💬 [Chat] Creating new conversation...")
+    from app.api.v1.endpoints.chat import _pace_conversation_start
+    _pace_conversation_start(request)
 
     if not supabase:
         logger.error("❌ [Chat] Supabase not connected")
@@ -5663,10 +5665,12 @@ async def create_chat_conversation(request: Request):
                 supabase.table("chat_messages").insert(message_data).execute()
                 logger.info("✅ [Chat] Initial message added")
 
+            from app.core import scoped_access
             return {
                 "success": True,
                 "conversation_id": conversation_id,
                 "customer_id": customer_id,
+                "conversation_token": scoped_access.issue_conversation_pass(conversation_id),
                 "message": "Conversation created successfully",
                 "message_ms": "Perbualan berjaya dibuat"
             }
@@ -5695,13 +5699,31 @@ async def create_chat_conversation(request: Request):
         )
 
 
+async def _chat_caller(request: Request):
+    """Login (if any) and conversation passes (if any) behind a chat request."""
+    from app.services import chat_roles
+    authorization = (request.headers.get("authorization") or "").split(None, 1)
+    bearer = len(authorization) == 2 and authorization[0].lower() == "bearer"
+    caller = await chat_roles.user_from_token(authorization[1]) if bearer else None
+    return caller, chat_roles.passes_of(request)
+
+
 @app.get("/api/chat/conversations/{conversation_id}")
-async def get_conversation(conversation_id: str):
+async def get_conversation(conversation_id: str, request: Request):
     """Get conversation with messages"""
     if not supabase:
         return JSONResponse(
             status_code=500,
             content={"success": False, "error": "Database not connected"}
+        )
+
+    from app.services import chat_roles
+    caller, passes = await _chat_caller(request)
+    conversation = chat_roles.find_conversation(supabase, conversation_id)
+    if conversation is None or not chat_roles.may_read(supabase, caller, conversation, passes):
+        return JSONResponse(
+            status_code=404,
+            content={"success": False, "error": "Conversation not found"}
         )
 
     try:
@@ -5762,13 +5784,14 @@ async def send_message(conversation_id: str, request: Request):
 
         # The role in the body is only a request (see chat_roles).
         from app.services import chat_roles
-        authorization = (request.headers.get("authorization") or "").split(None, 1)
-        caller = await chat_roles.user_from_token(authorization[1]) if len(authorization) == 2 and authorization[0].lower() == "bearer" else None
+        caller, passes = await _chat_caller(request)
         conversation = chat_roles.find_conversation(supabase, conversation_id)
-        if conversation is None:
-            return JSONResponse(status_code=404, content={"success": False, "error": "Conversation not found"})
         sender_type = chat_roles.claimed_role(sender_type)
-        if not sender_type or not chat_roles.may_act_as(supabase, caller, conversation, sender_type):
+        if conversation is None or (
+            sender_type == chat_roles.CUSTOMER and not chat_roles.customer_admitted(conversation_id, passes)
+        ):
+            return JSONResponse(status_code=404, content={"success": False, "error": "Conversation not found"})
+        if not sender_type or not chat_roles.may_act_as(supabase, caller, conversation, sender_type, passes):
             return JSONResponse(status_code=403, content={"success": False, "error": "Not allowed"})
         message_text = message_text[:chat_roles.MAX_MESSAGE_CHARS]
 

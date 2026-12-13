@@ -1,7 +1,8 @@
 """Who may act as whom in a chat conversation.
 
-Customers chat from published pages without an account, so a caller is
-treated as the customer unless it proves otherwise:
+Customers chat from published pages without an account. The browser that
+starts a conversation is handed a pass for it (see ``scoped_access``) and
+shows that pass afterwards. Everyone else proves a login:
 
   * acting as the restaurant needs the login of the account that owns the
     conversation's website;
@@ -9,16 +10,22 @@ treated as the customer unless it proves otherwise:
   * nobody may post as the system.
 
 The role a caller claims in a request body is therefore only a request.
+
+``CHAT_PASS_REQUIRED`` decides whether the customer side must show its
+pass. It is off while browsers that opened a chat before passes existed
+are still about, and switched on afterwards.
 """
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any, Dict, Optional
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.core import scoped_access
 from app.core.security import decode_access_token, get_optional_current_user
 
 CUSTOMER = "customer"
@@ -31,6 +38,25 @@ NOT_FOUND = "Perbualan tidak dijumpai"
 NOT_ALLOWED = "Tidak dibenarkan"
 
 _bearer = HTTPBearer()
+
+
+def pass_required() -> bool:
+    return os.getenv("CHAT_PASS_REQUIRED", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def passes_of(request: Any) -> list:
+    """Conversation passes a request carries, if any."""
+    try:
+        return scoped_access.passes_from_authorization(request.headers.get("authorization"))
+    except AttributeError:
+        return []
+
+
+def customer_admitted(conversation_id: Any, passes: Any = ()) -> bool:
+    """Whether the caller may use this conversation as its customer."""
+    if scoped_access.holds_conversation_pass(passes, conversation_id):
+        return True
+    return not pass_required()
 
 
 def claimed_role(value: Any) -> str:
@@ -83,9 +109,11 @@ def rider_serves(user: Optional[Dict[str, Any]], website_id: Any) -> bool:
     return is_rider_login(user) and bool(website_id) and str(user.get("website_id")) == str(website_id)
 
 
-def may_act_as(supabase, user: Optional[Dict[str, Any]], conversation: Dict[str, Any], role: str) -> bool:
+def may_act_as(
+    supabase, user: Optional[Dict[str, Any]], conversation: Dict[str, Any], role: str, passes: Any = ()
+) -> bool:
     if role == CUSTOMER:
-        return True
+        return customer_admitted(conversation.get("id"), passes)
     if role == OWNER:
         return owns_website(supabase, user, conversation.get("website_id"))
     if role == RIDER:
@@ -93,16 +121,39 @@ def may_act_as(supabase, user: Optional[Dict[str, Any]], conversation: Dict[str,
     return False
 
 
-def require_role(supabase, user: Optional[Dict[str, Any]], conversation_id: Any, claimed: Any) -> str:
+def require_role(
+    supabase, user: Optional[Dict[str, Any]], conversation_id: Any, claimed: Any, passes: Any = ()
+) -> str:
     """The role the caller may use in this conversation. 404 for a
-    conversation that does not exist, 403 for a role it cannot prove."""
+    conversation that does not exist (or that the customer side cannot
+    show a pass for), 403 for a role it cannot prove."""
     conversation = find_conversation(supabase, conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     role = claimed_role(claimed)
-    if not role or not may_act_as(supabase, user, conversation, role):
+    if role == CUSTOMER and not customer_admitted(conversation.get("id"), passes):
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    if not role or not may_act_as(supabase, user, conversation, role, passes):
         raise HTTPException(status_code=403, detail=NOT_ALLOWED)
     return role
+
+
+def may_read(supabase, user: Optional[Dict[str, Any]], conversation: Dict[str, Any], passes: Any = ()) -> bool:
+    """The customer side, the restaurant that owns the website and its
+    riders may read a conversation."""
+    if customer_admitted(conversation.get("id"), passes):
+        return True
+    website_id = conversation.get("website_id")
+    return rider_serves(user, website_id) or owns_website(supabase, user, website_id)
+
+
+def require_reader(supabase, user: Optional[Dict[str, Any]], conversation_id: Any, passes: Any = ()) -> Dict[str, Any]:
+    """The conversation, for someone allowed to read it. Everyone else
+    gets the same answer as for a conversation that does not exist."""
+    conversation = find_conversation(supabase, conversation_id)
+    if conversation is None or not may_read(supabase, user, conversation, passes):
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return conversation
 
 
 def require_owner(supabase, user: Optional[Dict[str, Any]], conversation_id: Any) -> Dict[str, Any]:
