@@ -3,7 +3,8 @@ BinaApp Chat System - Real-time messaging for delivery orders
 Supports WebSocket for instant messaging between customers, owners, and riders
 """
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends, Request
+from fastapi.concurrency import run_in_threadpool
 from typing import Dict, List, Optional
 from pydantic import BaseModel
 from datetime import datetime
@@ -14,6 +15,8 @@ import logging
 import cloudinary
 import cloudinary.uploader
 
+from app.core import upload_safety
+from app.core.rate_limit import Limit, client_address, enforce
 from app.core.security import get_current_user
 
 router = APIRouter()
@@ -771,8 +774,62 @@ async def send_message(request: SendMessageRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ---------------------------------------------------------------------------
+# Chat uploads
+#
+# Customers send photos and payment screenshots from published pages
+# without an account, so these routes cannot ask for a login. What they
+# can do is refuse anything that is not really an image: the body is read
+# under a size limit, the bytes must be a JPEG, PNG or WebP that decodes,
+# the stored name and type are chosen here (never the client's), uploads
+# are paced per address, and a file is only stored for a conversation
+# that exists.
+# ---------------------------------------------------------------------------
+
+chat_upload_limit = Limit("chat-upload", cap=15, window_seconds=600)
+chat_upload_daily_limit = Limit("chat-upload-day", cap=80, window_seconds=86400)
+UPLOAD_FAILED = "Gambar tidak dapat dimuat naik. Sila cuba lagi."
+
+
+def _pace_chat_upload(request: Request) -> None:
+    key = f"ip:{client_address(request)}"
+    enforce((chat_upload_limit, key), (chat_upload_daily_limit, key))
+
+
+async def _checked_chat_image(file: UploadFile) -> "tuple[bytes, upload_safety.ImageInfo]":
+    try:
+        data = await upload_safety.read_limited(file)
+        return data, upload_safety.inspect_image(data)
+    except upload_safety.UploadRejected as refused:
+        raise HTTPException(status_code=refused.status_code, detail=refused.message)
+
+
+def _require_conversation(conversation_id: str) -> None:
+    """404 unless the conversation exists (nothing is stored for a made-up id)."""
+    try:
+        uuid.UUID(str(conversation_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=404, detail="Perbualan tidak dijumpai")
+    found = get_supabase().table("chat_conversations").select("id").eq("id", conversation_id).limit(1).execute()
+    if not found.data:
+        raise HTTPException(status_code=404, detail="Perbualan tidak dijumpai")
+
+
+async def _store_on_cloudinary(data: bytes, folder: str) -> str:
+    result = await run_in_threadpool(
+        cloudinary.uploader.upload,
+        data,
+        folder=folder,
+        public_id=upload_safety.random_name(),
+        resource_type="image",
+        overwrite=False,
+    )
+    return result.get("secure_url")
+
+
 @router.post("/messages/upload-image")
 async def upload_chat_image(
+    request: Request,
     conversation_id: str = Form(...),
     sender_type: str = Form(...),
     sender_id: str = Form(...),
@@ -784,15 +841,10 @@ async def upload_chat_image(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        # Upload to Cloudinary
-        contents = await file.read()
-        result = cloudinary.uploader.upload(
-            contents,
-            folder="binaapp/chat",
-            resource_type="auto"
-        )
-
-        image_url = result.get("secure_url")
+        _pace_chat_upload(request)
+        _require_conversation(conversation_id)
+        contents, _info = await _checked_chat_image(file)
+        image_url = await _store_on_cloudinary(contents, "binaapp/chat")
 
         # Send as message
         message_request = SendMessageRequest(
@@ -811,35 +863,36 @@ async def upload_chat_image(
         raise
     except Exception as e:
         logger.error(f"[Chat] Failed to upload image: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=UPLOAD_FAILED)
 
 
 @router.post("/chat/messages/upload-image")
 async def upload_chat_image_supabase(
+    request: Request,
     file: UploadFile = File(...)
 ):
     """Upload image for chat message to Supabase storage"""
     try:
-        print(f"[Chat] Uploading image: {file.filename}")
+        _pace_chat_upload(request)
 
-        # Validate file type
-        if not file.content_type or not file.content_type.startswith('image/'):
+        # The bytes decide what the file is (max 5MB here, as before).
+        try:
+            content = await upload_safety.read_limited(file, limit=5 * 1024 * 1024)
+        except upload_safety.UploadRejected:
+            raise HTTPException(
+                status_code=400,
+                detail="File too large. Max 5MB"
+            )
+        try:
+            info = upload_safety.inspect_image(content)
+        except upload_safety.UploadRejected:
             raise HTTPException(
                 status_code=400,
                 detail="Only image files allowed"
             )
 
-        # Read and validate size (max 5MB)
-        content = await file.read()
-        if len(content) > 5 * 1024 * 1024:
-            raise HTTPException(
-                status_code=400,
-                detail="File too large. Max 5MB"
-            )
-
-        # Generate unique filename
-        file_ext = file.filename.split('.')[-1] if '.' in file.filename else 'jpg'
-        unique_filename = f"chat_{uuid.uuid4()}.{file_ext}"
+        # Name, extension and content type are chosen here, not by the client.
+        unique_filename = f"chat_{uuid.uuid4()}.{info.extension}"
 
         # Get Supabase client
         supabase = get_supabase()
@@ -849,15 +902,13 @@ async def upload_chat_image_supabase(
             path=unique_filename,
             file=content,
             file_options={
-                'content-type': file.content_type,
+                'content-type': info.mime,
                 'cache-control': '3600'
             }
         )
 
         # Get public URL
         public_url = supabase.storage.from_('chat-images').get_public_url(unique_filename)
-
-        print(f"[Chat] Image uploaded: {public_url}")
 
         return {
             "success": True,
@@ -871,11 +922,12 @@ async def upload_chat_image_supabase(
         print(f"[Chat] Upload error: {e}")
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=UPLOAD_FAILED)
 
 
 @router.post("/messages/upload-payment")
 async def upload_payment_proof(
+    request: Request,
     conversation_id: str = Form(...),
     sender_id: str = Form(...),
     sender_name: str = Form(...),
@@ -888,15 +940,10 @@ async def upload_payment_proof(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        # Upload to Cloudinary
-        contents = await file.read()
-        result = cloudinary.uploader.upload(
-            contents,
-            folder="binaapp/payments",
-            resource_type="auto"
-        )
-
-        image_url = result.get("secure_url")
+        _pace_chat_upload(request)
+        _require_conversation(conversation_id)
+        contents, _info = await _checked_chat_image(file)
+        image_url = await _store_on_cloudinary(contents, "binaapp/payments")
 
         # Send as payment message
         message_request = SendMessageRequest(
@@ -920,7 +967,7 @@ async def upload_payment_proof(
         raise
     except Exception as e:
         logger.error(f"[Chat] Failed to upload payment proof: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=UPLOAD_FAILED)
 
 
 @router.post("/messages/mark-read")

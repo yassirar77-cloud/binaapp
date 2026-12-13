@@ -127,17 +127,22 @@ def crop_uploaded_images(uploaded: Sequence, *, item_role: str = "menu") -> List
 # ---------------------------------------------------------------------------
 
 async def _fetch(url: str) -> Optional[bytes]:
-    try:
-        import httpx
+    """Download an image the caller named. The URL is not trusted: only
+    public http(s) addresses are fetched, redirects are re-checked and the
+    body is capped (see core/outbound_safety.py)."""
+    from app.core.outbound_safety import UnsafeUrl, safe_get
 
-        async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_SECONDS, follow_redirects=True) as client:
-            r = await client.get(url)
-        if r.status_code != 200:
-            return None
-        data = r.content
-        return data if len(data) <= MAX_FETCH_BYTES else None
+    try:
+        status, _headers, data = await safe_get(
+            url, max_bytes=MAX_FETCH_BYTES, read_timeout=FETCH_TIMEOUT_SECONDS,
+            total_timeout=FETCH_TIMEOUT_SECONDS * 2,
+        )
+        return data if status == 200 else None
+    except UnsafeUrl as err:
+        logger.info(f"🖼️ Image fetch refused: {err}")
+        return None
     except Exception as err:
-        logger.info(f"🖼️ Image fetch failed ({url[:80]}): {err}")
+        logger.info(f"🖼️ Image fetch failed: {type(err).__name__}")
         return None
 
 

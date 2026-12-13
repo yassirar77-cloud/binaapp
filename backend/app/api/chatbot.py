@@ -3,11 +3,14 @@ Customer Support Chatbot using DeepSeek AI
 Provides instant customer support for BinaApp users
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
-from typing import List
+from typing import Any, Dict, List, Optional
 import httpx
 import os
+
+from app.core.rate_limit import Limit, caller_key
+from app.core.security import get_optional_current_user
 
 router = APIRouter()
 
@@ -115,8 +118,31 @@ class ChatResponse(BaseModel):
     success: bool
 
 
+# The widget is on the public site, so visitors without an account must be
+# able to use it. Every message costs a model call, so it is paced per
+# account or per address, capped per day across all callers, and the input
+# is bounded: a long message is cut, and only the visitor's and the
+# assistant's own turns are replayed (a "system" turn from the browser
+# would let a caller rewrite the assistant's instructions).
+MAX_MESSAGE_CHARS = 2000
+MAX_HISTORY_TURNS = 6
+ALLOWED_HISTORY_ROLES = {"user", "assistant"}
+
+support_minute_limit = Limit("support-chat-minute", cap=8, window_seconds=60)
+support_hour_limit = Limit("support-chat-hour", cap=60, window_seconds=3600)
+support_global_limit = Limit(
+    "support-chat-all", cap=int(os.getenv("SUPPORT_CHAT_DAILY_CAP", "3000") or 0), window_seconds=86400
+)
+
+BUSY_REPLY = "Maaf, terlalu banyak mesej. Sila cuba sebentar lagi atau hubungi WhatsApp support. 🙏"
+
+
 @router.post("/api/chat/support", response_model=ChatResponse)
-async def customer_support_chat(request: ChatRequest):
+async def customer_support_chat(
+    request: ChatRequest,
+    http_request: Request,
+    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user),
+):
     """
     Customer support chatbot endpoint using DeepSeek AI
 
@@ -127,8 +153,17 @@ async def customer_support_chat(request: ChatRequest):
         ChatResponse with AI-generated reply
     """
 
-    # Debug: Show API key configuration status (boolean only, never the value)
-    print(f"🔑 API Key configured: {bool(DEEPSEEK_API_KEY)}")
+    message = (request.message or "").strip()[:MAX_MESSAGE_CHARS]
+    if not message:
+        return ChatResponse(reply="Sila taip soalan anda. 🙂", success=False)
+
+    key = caller_key(http_request, current_user)
+    if (
+        support_minute_limit.take(key)
+        or support_hour_limit.take(key)
+        or support_global_limit.take("all")
+    ):
+        return ChatResponse(reply=BUSY_REPLY, success=False)
 
     if not DEEPSEEK_API_KEY:
         print("❌ ERROR: No DEEPSEEK_API_KEY found in environment")
@@ -142,13 +177,13 @@ async def customer_support_chat(request: ChatRequest):
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
         # Add conversation history (last 6 messages for context)
-        for msg in request.history[-6:]:
-            messages.append({"role": msg.role, "content": msg.content})
+        for msg in request.history[-MAX_HISTORY_TURNS:]:
+            if msg.role not in ALLOWED_HISTORY_ROLES:
+                continue
+            messages.append({"role": msg.role, "content": (msg.content or "")[:MAX_MESSAGE_CHARS]})
 
         # Add current user message
-        messages.append({"role": "user", "content": request.message})
-
-        print(f"📨 Chat request: {request.message[:50]}...")
+        messages.append({"role": "user", "content": message})
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
@@ -170,10 +205,9 @@ async def customer_support_chat(request: ChatRequest):
             if response.status_code == 200:
                 data = response.json()
                 reply = data["choices"][0]["message"]["content"]
-                print(f"✅ Reply: {reply[:50]}...")
                 return ChatResponse(reply=reply.strip(), success=True)
             else:
-                print(f"❌ DeepSeek error: {response.status_code} - {response.text[:200]}")
+                print(f"❌ DeepSeek error: {response.status_code}")
                 return ChatResponse(
                     reply="Maaf, sistem sibuk. Cuba lagi sebentar. 🙏",
                     success=False

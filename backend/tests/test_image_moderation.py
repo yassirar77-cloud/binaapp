@@ -105,16 +105,33 @@ async def test_no_key_still_skips_moderation(monkeypatch):
 
 
 def _app():
+    from app.core.security import get_current_user
+
     app = FastAPI()
     app.include_router(ep.router, prefix="/api/v1")
+    # /check-url answers signed-in accounts only.
+    app.dependency_overrides[get_current_user] = lambda: {"sub": "merchant-1"}
+    ep.check_limit.reset()
+    ep.check_daily_limit.reset()
     return TestClient(app)
+
+
+def _jpeg() -> bytes:
+    # The endpoint looks at the bytes now, so the tests send a real image.
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (10, 120, 10)).save(buf, format="JPEG")
+    return buf.getvalue()
 
 
 def test_check_image_endpoint_returns_503_when_moderation_is_down():
     client, _ = fake_client(FakeResponse(404))
     with patch.object(svc.httpx, "AsyncClient", client):
         response = _app().post(
-            "/api/v1/moderation/check-image", files={"file": ("a.jpg", b"img", "image/jpeg")}
+            "/api/v1/moderation/check-image", files={"file": ("a.jpg", _jpeg(), "image/jpeg")}
         )
     assert response.status_code == 503
     assert response.json()["detail"] == svc.UNAVAILABLE_MESSAGE
@@ -123,7 +140,7 @@ def test_check_image_endpoint_returns_503_when_moderation_is_down():
 def test_check_url_endpoint_returns_503_when_moderation_is_down():
     client, _ = fake_client(FakeResponse(500))
     with patch.object(svc.httpx, "AsyncClient", client):
-        response = _app().post("/api/v1/moderation/check-url", params={"image_url": "https://x/a.jpg"})
+        response = _app().post("/api/v1/moderation/check-url", params={"image_url": "https://res.cloudinary.com/x/a.jpg"})
     assert response.status_code == 503
 
 
@@ -131,6 +148,6 @@ def test_check_image_endpoint_still_allows_a_safe_image():
     client, _ = fake_client(FakeResponse(200, verdict_body(SAFE)))
     with patch.object(svc.httpx, "AsyncClient", client):
         response = _app().post(
-            "/api/v1/moderation/check-image", files={"file": ("a.jpg", b"img", "image/jpeg")}
+            "/api/v1/moderation/check-image", files={"file": ("a.jpg", _jpeg(), "image/jpeg")}
         )
     assert response.status_code == 200 and response.json()["allowed"] is True
