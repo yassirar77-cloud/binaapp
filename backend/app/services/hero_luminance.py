@@ -20,7 +20,6 @@ from __future__ import annotations
 import io
 from typing import Optional
 
-import httpx
 from loguru import logger
 
 DARK_LUM, DARK_OPACITY = 0.20, 0.35
@@ -54,17 +53,23 @@ def luminance_of_image_bytes(data: bytes) -> Optional[float]:
         return None
 
 
+POSTER_MAX_BYTES = 15 * 1024 * 1024
+
+
 async def poster_luminance(url: Optional[str], timeout: float = 8.0) -> Optional[float]:
     """Download the poster and measure it. Any failure → None (fallback)."""
     if not url:
         return None
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            resp = await client.get(url)
-        if resp.status_code != 200:
-            logger.warning(f"🎬 luminance: poster fetch {resp.status_code}")
+        from app.core.outbound_safety import safe_get
+
+        status_code, _headers, content = await safe_get(
+            url, max_bytes=POSTER_MAX_BYTES, read_timeout=timeout, total_timeout=timeout * 2,
+        )
+        if status_code != 200:
+            logger.warning(f"🎬 luminance: poster fetch {status_code}")
             return None
-        return luminance_of_image_bytes(resp.content)
+        return luminance_of_image_bytes(content)
     except Exception as exc:
         logger.warning(f"🎬 luminance: poster fetch failed ({exc})")
         return None

@@ -7,6 +7,7 @@
 
 import { getApiAuthToken } from './supabase'
 import { checkImageSafety } from '@/utils/imageModeration'
+import { conversationPassHeaders } from './conversationPass'
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -179,13 +180,17 @@ export async function getConversations(
  * This endpoint may not require auth for public chat access
  */
 export async function getConversation(
-  conversationId: string
+  conversationId: string,
+  accessPass?: string
 ): Promise<ConversationDetailResponse> {
   console.log('[ChatAPI] Getting conversation:', conversationId)
+  // A customer has no login; it shows the pass issued for its conversation.
   return chatFetch<ConversationDetailResponse>(
-    `/api/v1/chat/conversations/${conversationId}`
+    `/api/v1/chat/conversations/${conversationId}`,
+    accessPass ? { headers: conversationPassHeaders(accessPass) } : undefined
   )
 }
+
 
 /**
  * Get conversations for a specific website

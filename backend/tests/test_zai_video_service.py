@@ -705,10 +705,11 @@ class TestKeyHygiene:
         assert calls["post"][0]["headers"]["Authorization"] == "Bearer qwen-key"
 
     def test_fingerprint_never_reveals_the_key(self):
-        key = "sk-729b6079968a4aaaaaaaaaaaaaaaaaaa1234"
+        # An obviously made-up value: never paste a real key into a test.
+        key = "sk-EXAMPLE-not-a-real-key-000000000000"
         fp = svc._key_fingerprint(key)
-        assert fp.startswith("sk-729") and fp.endswith(f"({len(key)} chars)")
-        assert "968a4aaa" not in fp and key not in fp
+        assert fp.startswith("sk-EXA") and fp.endswith(f"({len(key)} chars)")
+        assert "not-a-real-key" not in fp and key not in fp
         assert svc._key_fingerprint(None) == "none"
 
     async def test_401_logs_which_key_was_used(self, dashscope_env, caplog):

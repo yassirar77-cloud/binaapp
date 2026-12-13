@@ -7,6 +7,7 @@
  */
 
 import type { CustomerLookupResponse } from './types'
+import { customerProofHeaders } from './customerProof'
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
@@ -41,7 +42,7 @@ export async function lookupCustomer(
 
   const res = await fetch(url.toString(), {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...customerProofHeaders(websiteId, phone) },
     signal,
   })
 
@@ -90,7 +91,7 @@ export async function fetchActiveOrders(
 
   const res = await fetch(url.toString(), {
     method: 'GET',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...customerProofHeaders(websiteId, phone) },
     signal,
   })
 

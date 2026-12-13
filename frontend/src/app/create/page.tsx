@@ -56,6 +56,14 @@ import { burstFrom } from '@/lib/confetti'
 import { SITE_DOMAINS, DEFAULT_SITE_DOMAIN, HAS_DOMAIN_CHOICE, siteHost, siteUrl, type SiteDomain } from '@/lib/siteDomains'
 import './create.css'
 
+// The image checks run a vision model, so the backend asks who is calling.
+async function jsonHeadersWithAuth(): Promise<Record<string, string>> {
+  const token = (await getApiAuthToken()) || getStoredToken()
+  return token
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' }
+}
+
 // Form sections in on-screen order — essentials first, optional ones last.
 const CREATE_STEPS = [
   { id: 'cerita', label: 'Cerita kedai' },
@@ -665,7 +673,7 @@ export default function CreatePage() {
       try {
         const res = await fetch(`${DIRECT_BACKEND_URL}/api/image/role`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await jsonHeadersWithAuth(),
           body: JSON.stringify({ image_url: url }),
         })
         const data = await res.json()
@@ -755,7 +763,7 @@ export default function CreatePage() {
     try {
       const res = await fetch(`${DIRECT_BACKEND_URL}/api/menu/read-image`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await jsonHeadersWithAuth(),
         body: JSON.stringify({ image_url: url }),
       })
       const data = await res.json()

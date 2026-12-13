@@ -1,5 +1,5 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4, A5, letter
 from reportlab.lib.colors import Color, HexColor
@@ -8,15 +8,23 @@ import io
 import httpx
 import uuid
 from app.core.config import settings
+from app.core.rate_limit import Limit, client_address, enforce
 
 router = APIRouter()
 
+# The menu designer is a public tool: each call renders a PDF and stores
+# it. It is paced per address and its input is bounded, so it cannot be
+# used to fill the storage bucket.
+menu_pdf_limit = Limit("menu-pdf", cap=10, window_seconds=600)
+menu_pdf_daily_limit = Limit("menu-pdf-day", cap=40, window_seconds=86400)
+MAX_MENU_ITEMS = 200
+
 class MenuItem(BaseModel):
-    name: str
-    price: str
-    description: str = ""
-    category: str = ""
-    photo_url: str = ""
+    name: str = Field(max_length=200)
+    price: str = Field(max_length=40)
+    description: str = Field(default="", max_length=600)
+    category: str = Field(default="", max_length=120)
+    photo_url: str = Field(default="", max_length=1000)
 
 class MenuTheme(BaseModel):
     id: str = "modern"
@@ -195,7 +203,11 @@ def render_menu_pdf(request: MenuRequest) -> bytes:
 
 
 @router.post("/generate-menu")
-async def generate_menu(request: MenuRequest):
+async def generate_menu(request: MenuRequest, http_request: Request):
+    address = client_address(http_request)
+    enforce((menu_pdf_limit, f"ip:{address}"), (menu_pdf_daily_limit, f"ip:{address}"))
+    if len(request.items) > MAX_MENU_ITEMS or len(request.business_name) > 200 or len(request.subtitle) > 300:
+        raise HTTPException(status_code=400, detail="Menu terlalu besar")
     try:
         pdf_data = render_menu_pdf(request)
 
@@ -225,16 +237,11 @@ async def generate_menu(request: MenuRequest):
                 "pdf_url": pdf_url
             }
         else:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Upload failed: {response.text}"
-            )
+            print(f"Menu upload failed: {response.status_code}")
+            raise HTTPException(status_code=500, detail="Menu tidak dapat disimpan. Sila cuba lagi.")
 
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Menu generation error: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=str(e)
-        )
+        print(f"Menu generation error: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=500, detail="Menu tidak dapat dijana. Sila cuba lagi.")
