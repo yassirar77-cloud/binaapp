@@ -2577,10 +2577,42 @@ Format: Just the image description, no explanations."""
         """True when Z.ai (the only image provider) has a key set."""
         return bool(self.zai_api_key)
 
+    #: What the rest of an item's name says the dish is made with, in the
+    #: words an image model draws. Longest first. A word that is not here
+    #: is left out of the prompt (an unknown word gets lettered into the
+    #: picture more often than it gets drawn).
+    _DISH_MAIN_WORDS = (
+        ("ayam goreng", "fried chicken"), ("ayam bakar", "grilled chicken"), ("ayam madu", "honey-glazed chicken"),
+        ("ayam masak merah", "chicken in red chilli sauce"), ("kari ayam", "chicken curry"),
+        ("kambing", "mutton"), ("daging", "beef"), ("ayam", "chicken"), ("ikan", "fish"),
+        ("udang", "prawns"), ("sotong", "squid"), ("telur", "egg"),
+    )
+
+    def _dish_prompt_for(self, base: str, item_lower: str, key: str) -> str:
+        """A curated dish prompt, made to show what THIS item is made with.
+
+        "Nasi Kandar Kambing" matched "nasi kandar" and was drawn with
+        chicken, because the curated prompt names one. The part of the name
+        the key does not cover is read for a main ingredient: it fills the
+        prompt's ``{main|default}`` slot, or is added to a prompt without
+        one. A name that says nothing more keeps the default."""
+        rest = re.sub(rf"\b{re.escape(key)}\b", " ", item_lower, count=1)
+        mains: List[str] = []
+        for word, english in self._DISH_MAIN_WORDS:
+            if self._has_word(rest, word):
+                mains.append(english)
+                rest = re.sub(rf"\b{re.escape(word)}\b", " ", rest)
+        slot = re.search(r"\{main\|([^}]*)\}", base)
+        if slot:
+            return base.replace(slot.group(0), " and ".join(mains) if mains else slot.group(1))
+        if mains:
+            return f"{base}, made with {' and '.join(mains)}, clearly visible"
+        return base
+
     def _get_malaysian_prompt(self, item: str) -> str:
         """Convert Malaysian food names to detailed prompts"""
         prompts = {
-            "nasi kandar": "Malaysian nasi kandar with rice, curry chicken, vegetables, banana leaf, food photography, high quality, realistic",
+            "nasi kandar": "Malaysian nasi kandar, a plate of white rice flooded with mixed curry gravies, with {main|curry chicken}, okra and cabbage, food photography, high quality, realistic",
             "nasi lemak": "Malaysian nasi lemak coconut rice, sambal, egg, anchovies, peanuts, banana leaf, food photography, high quality",
             "nasi goreng": "Malaysian nasi goreng fried rice, egg, vegetables, sambal, food photography, high quality",
             "nasi ayam": "Malaysian chicken rice hainanese nasi ayam, roasted chicken, rice, cucumber, food photography",
@@ -2588,6 +2620,8 @@ Format: Just the image description, no explanations."""
             "nasi kerabu": "Malaysian nasi kerabu blue rice, herbs, vegetables, fish, food photography, traditional",
 
             "mee goreng": "Malaysian mee goreng yellow noodles, egg, vegetables, spicy, food photography, high quality",
+            "mee goreng mamak": "Malaysian mamak mee goreng, stir-fried yellow noodles in a reddish-brown sauce with fried tofu, potato, egg and a lime wedge, on a plate, food photography, high quality",
+            "maggi goreng": "Malaysian mamak maggi goreng, stir-fried curly instant noodles with egg, vegetables and chilli, on a plate, food photography, high quality",
             "char kway teow": "Malaysian char kway teow flat noodles, prawns, cockles, wok fried, food photography",
             "laksa": "Malaysian laksa spicy noodle soup, coconut milk, shrimp, food photography, traditional",
             "hokkien mee": "Malaysian hokkien mee dark noodles, prawns, pork, food photography, high quality",
@@ -2600,8 +2634,21 @@ Format: Just the image description, no explanations."""
             "ikan bakar": "Malaysian ikan bakar grilled fish, sambal, banana leaf, food photography, traditional",
             "ikan": "Malaysian grilled fish, sambal sauce, food photography, high quality",
 
-            "roti canai": "Malaysian roti canai flatbread crispy, served with curry, food photography, close up",
-            "roti": "Malaysian roti flatbread, curry, food photography",
+            # The variant IS the dish: "kosong" is plain (no meat anywhere
+            # in the frame), "tisu" is the tall paper-thin cone, "telur" is
+            # the egg-filled square. One "roti" prompt drew the same
+            # flatbread beside a meat curry for all of them.
+            "roti canai kosong": "Malaysian plain roti canai, one golden flaky flatbread on a plate, a small bowl of yellow dhal on the side, no meat, food photography",
+            "roti kosong": "Malaysian plain roti canai, one golden flaky flatbread on a plate, a small bowl of yellow dhal on the side, no meat, food photography",
+            "roti telur": "Malaysian roti telur, a square folded flatbread filled with egg, golden and flaky, a small bowl of yellow dhal on the side, no meat, food photography",
+            "roti tisu": "Malaysian roti tisu, a very tall paper-thin crispy flatbread rolled into an upright cone standing on a plate, golden and glossy with sugar, food photography",
+            "roti planta": "Malaysian roti planta, a flaky flatbread glazed with melted margarine and sugar, on a plate, food photography",
+            "roti bom": "Malaysian roti bom, a small thick round coiled flatbread, golden and sweet, on a plate, food photography",
+            "roti sardin": "Malaysian roti sardin, a square folded flatbread filled with sardine and onion, a small bowl of yellow dhal on the side, food photography",
+            "roti bawang": "Malaysian roti bawang, a square folded flatbread filled with sliced onion, a small bowl of yellow dhal on the side, food photography",
+            "roti pisang": "Malaysian roti pisang, a square folded flatbread filled with sliced banana, golden and sweet, on a plate, food photography",
+            "roti canai": "Malaysian roti canai, golden flaky flatbread on a plate, a small bowl of yellow dhal on the side, food photography",
+            "roti": "Malaysian roti flatbread on a plate, a small bowl of yellow dhal on the side, food photography",
             "murtabak": "Malaysian murtabak stuffed pancake, egg, meat, curry, food photography",
 
             "satay": "Malaysian satay skewered meat, peanut sauce, cucumber, food photography, traditional, close up",
@@ -2644,7 +2691,7 @@ Format: Just the image description, no explanations."""
 
         # Direct exact match
         if item_lower in prompts:
-            return self._with_no_text_suffix(prompts[item_lower])
+            return self._with_no_text_suffix(self._dish_prompt_for(prompts[item_lower], item_lower, item_lower))
 
         # Fuzzy matching - check if item contains any key as a whole word
         # ('kopi' must not match "fotokopi", 'ikan' not "kecantikan").
@@ -2652,7 +2699,7 @@ Format: Just the image description, no explanations."""
         # not a shorter overlapping key.
         for key in sorted(prompts, key=len, reverse=True):
             if self._has_word(item_lower, key):
-                return self._with_no_text_suffix(prompts[key])
+                return self._with_no_text_suffix(self._dish_prompt_for(prompts[key], item_lower, key))
 
         # Dessert/bakery-aware generic fallback: an unlisted cake/dessert name
         # ("Kek Red Velvet", "Set Kek Istimewa") must not be forced into the

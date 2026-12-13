@@ -22,7 +22,10 @@ replace mode resolves the request server-side:
   row (the menu from its persisted ``menu_items``);
 - a hero video background on the live page is carried onto the draft
   (agp: the swap dropped the clip the merchant had put on the old page —
-  the video lives in the page HTML, and a generated draft has none);
+  the video lives in the page HTML, and a generated draft has none), but
+  only when the draft is the SAME business as the live page: a clip made
+  for one shop does not belong on the page of a different one, and neither
+  does that shop's address;
 - the publish then runs as a republish of the live row (same id, same
   subdomain, no promotion, no quota charge).
 
@@ -99,7 +102,19 @@ def resolve_replace_request(
     # at the live site so the publish is a republish, not a draft promotion.
     html = html.replace(draft_id, target_id)
 
-    html = carry_hero_video(str(target.get("html_content") or ""), html)
+    name = str(draft.get("business_name") or draft.get("name") or target.get("business_name") or "").strip()
+    # The same business with a new page keeps its clip. A different business
+    # taking the subdomain starts clean: the old shop's clip, address and
+    # other details are not carried, and the publish clears them on the row.
+    from app.services.publish_guard import occupant_name, replaces_other_site
+    other_site = replaces_other_site(target, name)
+    if other_site:
+        logger.info(
+            f"🔁 Draft {draft_id[:8]} is a different business from the live page "
+            f"({occupant_name(target)!r}): its hero video and details are not carried"
+        )
+    else:
+        html = carry_hero_video(str(target.get("html_content") or ""), html)
 
     menu_items = []
     try:
@@ -108,7 +123,6 @@ def resolve_replace_request(
     except Exception as err:  # the page still has its menu; only the rows are missing
         logger.warning(f"🔁 Draft {draft_id[:8]} menu rows not loaded: {err}")
 
-    name = str(draft.get("business_name") or draft.get("name") or target.get("business_name") or "").strip()
     fields: Dict[str, Any] = {
         "html_content": html,
         "subdomain": subdomain,
@@ -121,9 +135,13 @@ def resolve_replace_request(
         "menu_items": menu_items,
         # The merchant picked this subdomain and confirmed the swap.
         "replace_existing": True,
+        # Read by the publish: clear what described the previous business.
+        "replaces_other_site": other_site,
     }
     if draft.get("location_address"):
         fields["address"] = draft["location_address"]
+    elif other_site:
+        fields["address"] = ""
     logger.info(
         f"🔁 Draft {draft_id[:8]} will replace the live page on {subdomain} (row {target_id[:8]}); "
         f"{len(menu_items)} menu item(s) carried over"
