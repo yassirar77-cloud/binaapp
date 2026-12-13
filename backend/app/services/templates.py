@@ -2853,6 +2853,15 @@ __BINAAPP_WIDGET_THEME_VARS__
                 currentOrderNumber = orderData.order_number;
                 console.log('[BinaApp] ✅ Order created:', currentOrderNumber);
 
+                // The server prices the order from the shop's own menu. Show
+                // the amounts it stored, not the ones worked out on this page.
+                const finalSubtotal = typeof orderData.subtotal === 'number' ? orderData.subtotal : subtotal;
+                const finalTotal = typeof orderData.total_amount === 'number' ? orderData.total_amount : total;
+                if (typeof orderData.delivery_fee === 'number') deliveryFeeAmount = orderData.delivery_fee;
+                if (orderData.price_adjusted) {{
+                    alert('Jumlah pesanan dikemas kini mengikut harga semasa kedai: RM' + finalTotal.toFixed(2));
+                }}
+
                 // CRITICAL: Save customer identity from order response
                 if (orderData.customer_id) {{
                     saveCustomerIdentity(
@@ -2872,10 +2881,10 @@ __BINAAPP_WIDGET_THEME_VARS__
                 hideCheckoutForm();
 
                 // Send WhatsApp notification to merchant
-                sendWhatsAppNotification(customerName, customerPhone, customerAddress, customerNotes, subtotal, total);
+                sendWhatsAppNotification(customerName, customerPhone, customerAddress, customerNotes, finalSubtotal, finalTotal);
 
                 // Show tracking view with chat
-                showTrackingView(orderData, subtotal, total);
+                showTrackingView(orderData, finalSubtotal, finalTotal);
 
                 // Initialize BinaApp Chat if conversation exists
                 if (currentConversationId && customerId) {{

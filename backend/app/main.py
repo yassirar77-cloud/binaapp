@@ -5400,28 +5400,87 @@ async def create_delivery_order(request: Request):
         else:
             items = items_raw if items_raw else []
 
+        # ------------------------------------------------------------------
+        # PRICING IS DECIDED HERE, NOT IN THE BROWSER.
+        # The page sends item prices, subtotal, delivery fee and total. None
+        # of them is stored: every line is matched to a menu item of THIS
+        # website and takes that row's price, the fee comes from the
+        # website's own zones/settings, and the totals are computed below.
+        # ------------------------------------------------------------------
+        from app.services import order_pricing
+
+        def _refuse(status_code: int, error: str, error_ms: str, code: str):
+            return JSONResponse(
+                status_code=status_code,
+                content={"success": False, "error": error, "error_ms": error_ms, "code": code},
+            )
+
+        website_id = safe_string(body.get("website_id"))
+        if not order_pricing.is_uuid(website_id):
+            return _refuse(400, "A valid website_id is required",
+                           "ID laman web tidak sah", "INVALID_WEBSITE_ID")
+        website_row = supabase.table("websites").select("id").eq("id", website_id).limit(1).execute()
+        if not website_row.data:
+            return _refuse(404, "Website not found", "Laman web tidak dijumpai", "WEBSITE_NOT_FOUND")
+        website_id = str(website_row.data[0]["id"])
+
+        menu_rows = supabase.table("menu_items").select(
+            "id, website_id, name, price"
+        ).eq("website_id", website_id).execute().data or []
+        zone_rows = supabase.table("delivery_zones").select("*").eq(
+            "website_id", website_id
+        ).eq("active", True).execute().data or []
+        settings_rows = supabase.table("delivery_settings").select("*").eq(
+            "website_id", website_id
+        ).limit(1).execute().data or []
+
+        try:
+            priced = order_pricing.price_order(
+                website_id=website_id,
+                client_items=items,
+                menu_rows=menu_rows,
+                zones=zone_rows,
+                settings=settings_rows[0] if settings_rows else None,
+                zone_id=body.get("delivery_zone_id"),
+                area=body.get("delivery_area"),
+            )
+        except order_pricing.PricingError as pricing_error:
+            logger.warning(
+                f"⚠️ [Delivery] Order refused for website {website_id}: {pricing_error.code}"
+            )
+            return _refuse(pricing_error.status_code, pricing_error.message,
+                           pricing_error.message_ms, pricing_error.code)
+
+        price_adjusted = (
+            order_pricing.differs(body.get("total_amount"), priced.total)
+            or order_pricing.differs(body.get("subtotal"), priced.subtotal)
+            or order_pricing.differs(body.get("delivery_fee"), priced.delivery_fee)
+        )
+        if price_adjusted:
+            # Amounts only — no customer details in this line.
+            logger.warning(
+                f"⚠️ [Delivery] Browser totals ignored for website {website_id}: "
+                f"sent total={safe_float(body.get('total_amount')):.2f}, "
+                f"server total={priced.total:.2f}"
+            )
+
         # Generate order number
         order_number = f"ORD-{uuid.uuid4().hex[:8].upper()}"
-
-        # Generate customer_id if not provided
-        customer_id = safe_string(body.get("customer_id"))
-        if not customer_id:
-            customer_id = generate_customer_id(customer_phone)
 
         # Build order data - only include columns that exist in schema
         # Note: customer_id removed due to PGRST204 schema cache issue
         order_data = {
             "order_number": order_number,
-            "website_id": safe_string(body.get("website_id")),
+            "website_id": website_id,
             "customer_name": customer_name,
             "customer_phone": customer_phone,
             "delivery_address": delivery_address,
             "delivery_area": safe_string(body.get("delivery_area")),
-            "items": items if isinstance(items, list) else [],  # JSONB column - pass list directly, not json.dumps
+            "items": priced.lines,  # JSONB column - server-priced lines
             "notes": safe_string(body.get("notes")),
-            "subtotal": safe_float(body.get("subtotal")),
-            "delivery_fee": safe_float(body.get("delivery_fee")),
-            "total_amount": safe_float(body.get("total_amount")),
+            "subtotal": float(priced.subtotal),
+            "delivery_fee": float(priced.delivery_fee),
+            "total_amount": float(priced.total),
             "payment_method": safe_string(body.get("payment_method"), "cash"),
             "status": "pending"
         }
@@ -5454,7 +5513,12 @@ async def create_delivery_order(request: Request):
                 "order_number": order_number,
                 "order_id": result.data[0].get("id") if result.data else None,
                 "message": "Order created successfully",
-                "message_ms": "Pesanan berjaya dibuat"
+                "message_ms": "Pesanan berjaya dibuat",
+                # The amounts that were stored, so the page can show them.
+                "subtotal": float(priced.subtotal),
+                "delivery_fee": float(priced.delivery_fee),
+                "total_amount": float(priced.total),
+                "price_adjusted": price_adjusted,
             }
         else:
             logger.error("❌ [Delivery] No data returned from insert")
@@ -5471,12 +5535,13 @@ async def create_delivery_order(request: Request):
         logger.error(f"❌ [Delivery] Error creating order: {e}")
         import traceback
         logger.error(traceback.format_exc())
+        # The exception text stays in the log; it can name tables and columns.
         return JSONResponse(
             status_code=500,
             content={
                 "success": False,
-                "error": f"Server error: {str(e)}",
-                "error_ms": f"Ralat pelayan: {str(e)}"
+                "error": "Server error. Please try again.",
+                "error_ms": "Ralat pelayan. Sila cuba lagi."
             }
         )
 
