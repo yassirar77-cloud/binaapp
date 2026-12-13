@@ -9,6 +9,10 @@ What must hold:
   3. A line cannot reduce the bill (negative, zero or fractional quantity).
   4. Honest orders keep working, on both order routes, with the response
      shape the published pages already read.
+  5. A delivery fee is never made up: when the restaurant's records do not
+     settle it, the order is refused with a reason the customer can act on.
+  6. An order whose total is not the one the customer was shown is not
+     placed until the customer has seen the server's total.
 """
 
 from decimal import Decimal
@@ -149,34 +153,84 @@ class TestDeliveryFee:
         {"id": "z-other", "website_id": OTHER_WEBSITE_ID, "name": "Percuma", "fee_cents": 0, "active": True},
     ]
 
-    def test_the_picked_area_selects_one_of_the_shops_own_zones(self):
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, zone_id="z-near") == Decimal("3.00")
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, area=" klang ") == Decimal("8.00")
+    def _refused(self, code, *args, **kwargs):
+        with pytest.raises(op.PricingError) as refusal:
+            op.resolve_delivery_fee(*args, **kwargs)
+        assert refusal.value.code == code and refusal.value.status_code == 409
+        assert refusal.value.message and "TIDAK" in refusal.value.message_ms
+        return refusal.value
 
-    def test_an_unknown_area_pays_the_highest_fee(self):
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, zone_id="default",
-                                       area="Kawasan Delivery") == Decimal("8.00")
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID) == Decimal("8.00")
+    def test_the_picked_area_selects_one_of_the_shops_own_zones(self):
+        near = op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, zone_id="z-near")
+        far = op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, area=" klang ")
+        assert (near.fee, near.source) == (Decimal("3.00"), "zone")
+        assert (far.fee, far.source) == (Decimal("8.00"), "zone")
+
+    def test_an_unknown_area_is_refused_when_the_zones_charge_differently(self):
+        self._refused("DELIVERY_AREA_NOT_RECOGNISED", self.ZONES, None, WEBSITE_ID,
+                      zone_id="default", area="Kawasan Delivery")
+        self._refused("DELIVERY_AREA_NOT_RECOGNISED", self.ZONES, None, WEBSITE_ID)
+        # The saved default is not used to paper over zones that disagree.
+        self._refused("DELIVERY_AREA_NOT_RECOGNISED", self.ZONES, {"default_delivery_fee": "1.00"}, WEBSITE_ID)
+
+    def test_an_unknown_area_takes_the_fee_every_zone_charges(self):
+        zones = [dict(z, fee_cents=400) for z in self.ZONES[:2]] + self.ZONES[2:]
+        decision = op.resolve_delivery_fee(zones, None, WEBSITE_ID, zone_id="1", area="Kawasan Delivery")
+        assert (decision.fee, decision.source) == (Decimal("4.00"), "zones_same_fee")
 
     def test_another_shops_free_zone_cannot_be_picked(self):
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, zone_id="z-other",
-                                       area="Percuma") == Decimal("8.00")
+        self._refused("DELIVERY_AREA_NOT_RECOGNISED", self.ZONES, None, WEBSITE_ID,
+                      zone_id="z-other", area="Percuma")
 
     def test_an_inactive_zone_cannot_be_picked(self):
-        assert op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, zone_id="z-off") == Decimal("8.00")
+        self._refused("DELIVERY_AREA_NOT_RECOGNISED", self.ZONES, None, WEBSITE_ID, zone_id="z-off")
 
-    def test_no_zones_means_the_shops_default_fee(self):
-        assert op.resolve_delivery_fee([], {"default_delivery_fee": "7.50"}, WEBSITE_ID) == Decimal("7.50")
-        assert op.resolve_delivery_fee([], {"default_delivery_fee": 0}, WEBSITE_ID) == Decimal("0.00")
+    def test_no_zones_means_the_shops_saved_fee(self):
+        saved = op.resolve_delivery_fee([], {"default_delivery_fee": "7.50"}, WEBSITE_ID)
+        assert (saved.fee, saved.source) == (Decimal("7.50"), "settings")
+        # Free delivery is a fee the restaurant saved, not a missing one.
+        free = op.resolve_delivery_fee([], {"default_delivery_fee": 0}, WEBSITE_ID)
+        assert (free.fee, free.source) == (Decimal("0.00"), "settings")
 
-    def test_no_records_at_all_means_the_server_default(self):
-        assert op.resolve_delivery_fee(None, None, WEBSITE_ID) == op.DEFAULT_DELIVERY_FEE
-        assert op.resolve_delivery_fee([], {"default_delivery_fee": None}, WEBSITE_ID) == op.DEFAULT_DELIVERY_FEE
+    def test_no_records_at_all_is_refused_not_priced(self):
+        self._refused("DELIVERY_FEE_NOT_SET", None, None, WEBSITE_ID)
+        self._refused("DELIVERY_FEE_NOT_SET", [], {"default_delivery_fee": None}, WEBSITE_ID)
+        self._refused("DELIVERY_FEE_NOT_SET", [], {"default_delivery_fee": "free"}, WEBSITE_ID)
+        self._refused("DELIVERY_FEE_NOT_SET", [], {"default_delivery_fee": -5}, WEBSITE_ID)
+        assert not hasattr(op, "DEFAULT_DELIVERY_FEE")
+
+    def test_another_shops_settings_are_not_used(self):
+        self._refused("DELIVERY_FEE_NOT_SET", [],
+                      {"website_id": OTHER_WEBSITE_ID, "default_delivery_fee": 0}, WEBSITE_ID)
 
     def test_a_broken_zone_row_is_skipped(self):
         zones = [{"id": "bad", "website_id": WEBSITE_ID, "name": "X", "fee_cents": -100, "active": True},
                  {"id": "bad2", "website_id": WEBSITE_ID, "name": "Y", "fee_cents": None, "active": True}]
-        assert op.resolve_delivery_fee(zones, None, WEBSITE_ID, zone_id="bad") == op.DEFAULT_DELIVERY_FEE
+        self._refused("DELIVERY_FEE_NOT_SET", zones, None, WEBSITE_ID, zone_id="bad")
+
+    def test_collection_by_the_customer_is_the_only_fee_free_case_without_a_record(self):
+        decision = op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, fulfillment=op.PICKUP)
+        assert (decision.fee, decision.source) == (Decimal("0.00"), "pickup")
+        assert op.resolve_delivery_fee(None, None, WEBSITE_ID, fulfillment=op.PICKUP).fee == Decimal("0.00")
+
+
+class TestAgreedTotal:
+    @pytest.mark.parametrize("body,agreed", [
+        ({"total_amount": 35}, True),
+        ({"total_amount": "35.00"}, True),
+        ({"total_amount": 34.99}, False),
+        ({"total_amount": 0}, False),
+        ({"total_amount": None}, False),
+        ({"total_amount": "NaN"}, False),
+        ({}, False),
+        ("35", False),
+        # A page that has shown the customer the new total says so.
+        ({"total_amount": 33, "confirmed_total": 35}, True),
+        ({"total_amount": 35, "confirmed_total": 33}, False),
+        ({"total_amount": 33, "confirmed_total": "yes"}, False),
+    ])
+    def test_only_a_figure_equal_to_the_servers_total_counts(self, body, agreed):
+        assert op.agreed_total(body, Decimal("35.00")) is agreed
 
 
 # ---------------------------------------------------------------------------
@@ -237,7 +291,7 @@ class TestLegacyOrderRoute:
         assert data["order_number"].startswith("ORD-")
         assert data["order_id"]
         assert data["message_ms"] == "Pesanan berjaya dibuat"
-        assert data["price_adjusted"] is False
+        assert data["price_confirmed"] is False
         assert (data["subtotal"], data["delivery_fee"], data["total_amount"]) == (30.0, 5.0, 35.0)
         order = _stored(legacy_db)
         assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (30.0, 5.0, 35.0)
@@ -246,29 +300,99 @@ class TestLegacyOrderRoute:
         assert order["delivery_area"] == "Shah Alam"
         assert order["status"] == "pending"
 
-    def test_manipulated_prices_and_totals_are_not_stored(self, client, legacy_db, route):
+    def _not_placed(self, resp, legacy_db, code="PRICE_CHANGED"):
+        assert resp.status_code == 409, resp.text
+        data = resp.json()
+        assert data["success"] is False and data["code"] == code
+        assert data["error"] and "TIDAK" in data["error_ms"]
+        assert not legacy_db.tables.get("delivery_orders")
+        return data
+
+    def test_manipulated_prices_and_totals_place_no_order(self, client, legacy_db, route):
         resp = client.post(route, json=_legacy_body(
             items=[{"name": "Nasi Lemak", "price": 0.01, "quantity": 3}],
             subtotal=0.03, delivery_fee=0, total_amount=0.03))
-        assert resp.status_code == 200, resp.text
-        order = _stored(legacy_db)
-        assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (30.0, 5.0, 35.0)
-        assert order["items"] == [{"menu_item_id": ITEM_ID, "name": "Nasi Lemak",
-                                   "price": 10.0, "quantity": 3, "total": 30.0}]
-        data = resp.json()
-        assert data["price_adjusted"] is True
-        assert data["total_amount"] == 35.0
+        data = self._not_placed(resp, legacy_db)
+        assert data["review_required"] is True
+        assert data["pricing"] == {
+            "items": [{"menu_item_id": ITEM_ID, "name": "Nasi Lemak", "price": 10.0, "quantity": 3, "total": 30.0}],
+            "subtotal": 30.0, "delivery_fee": 5.0, "total_amount": 35.0,
+        }
+        # A page that cannot read the structure shows this text as it is.
+        assert "RM35.00" in data["error_ms"] and "Pesan Delivery" in data["error_ms"]
+        assert "0.03" not in resp.text
 
-    @pytest.mark.parametrize("field,value", [
-        ("total_amount", 0), ("total_amount", -100), ("total_amount", "free"),
-        ("total_amount", "1e999"), ("total_amount", "NaN"), ("total_amount", [1]),
-        ("subtotal", 0), ("delivery_fee", 0), ("delivery_fee", -30),
-    ])
-    def test_no_single_amount_from_the_browser_survives(self, client, legacy_db, route, field, value):
+    @pytest.mark.parametrize("value", [0, -100, "free", "1e999", "NaN", [1], None, 34.99, 350])
+    def test_a_total_that_is_not_the_servers_places_no_order(self, client, legacy_db, route, value):
+        self._not_placed(client.post(route, json=_legacy_body(total_amount=value)), legacy_db)
+
+    @pytest.mark.parametrize("field,value", [("subtotal", 0), ("delivery_fee", 0), ("delivery_fee", -30)])
+    def test_the_parts_sent_by_the_browser_are_never_stored(self, client, legacy_db, route, field, value):
         resp = client.post(route, json=_legacy_body(**{field: value}))
         assert resp.status_code == 200, resp.text
         order = _stored(legacy_db)
         assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (30.0, 5.0, 35.0)
+
+    def test_a_menu_price_changed_since_the_page_was_published(self, client, legacy_db, route):
+        legacy_db.tables["menu_items"][0]["price"] = 12.0
+        data = self._not_placed(client.post(route, json=_legacy_body()), legacy_db)
+        assert data["pricing"]["total_amount"] == 41.0 and "RM41.00" in data["error_ms"]
+
+    def test_the_customer_agrees_to_the_new_total_and_orders_again(self, client, legacy_db, route):
+        legacy_db.tables["menu_items"][0]["price"] = 12.0
+        review = self._not_placed(client.post(route, json=_legacy_body()), legacy_db)
+        resp = client.post(route, json=_legacy_body(confirmed_total=review["pricing"]["total_amount"]))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["price_confirmed"] is True and resp.json()["total_amount"] == 41.0
+        order = _stored(legacy_db)
+        assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (36.0, 5.0, 41.0)
+        assert order["items"][0]["price"] == 12.0
+
+    def test_confirming_some_other_amount_places_no_order(self, client, legacy_db, route):
+        for confirmed in (0.03, 34.99, "ok", -35):
+            self._not_placed(client.post(route, json=_legacy_body(confirmed_total=confirmed)), legacy_db)
+
+    def test_confirming_does_not_carry_the_browsers_prices_in(self, client, legacy_db, route):
+        resp = client.post(route, json=_legacy_body(
+            items=[{"name": "Nasi Lemak", "price": 0.01, "quantity": 3}],
+            subtotal=0.03, delivery_fee=0, total_amount=0.03, confirmed_total=35))
+        assert resp.status_code == 200, resp.text
+        order = _stored(legacy_db)
+        assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (30.0, 5.0, 35.0)
+        assert order["items"][0]["price"] == 10.0
+
+    def test_no_fee_on_record_places_no_order(self, client, legacy_db, route):
+        legacy_db.tables["delivery_zones"] = []
+        data = self._not_placed(client.post(route, json=_legacy_body()), legacy_db, "DELIVERY_FEE_NOT_SET")
+        assert "pricing" not in data and "5.00" not in data["error_ms"]
+        # Agreeing to a total does not help: there is no fee to agree to.
+        self._not_placed(client.post(route, json=_legacy_body(confirmed_total=35)), legacy_db,
+                         "DELIVERY_FEE_NOT_SET")
+
+    def test_the_restaurants_saved_fee_is_used_when_it_has_no_zones(self, client, legacy_db, route):
+        legacy_db.tables["delivery_zones"] = []
+        legacy_db.tables["delivery_settings"] = [{"website_id": WEBSITE_ID, "default_delivery_fee": 4.0}]
+        review = self._not_placed(client.post(route, json=_legacy_body()), legacy_db)
+        assert review["pricing"]["delivery_fee"] == 4.0 and review["pricing"]["total_amount"] == 34.0
+        resp = client.post(route, json=_legacy_body(delivery_fee=4, total_amount=34))
+        assert resp.status_code == 200, resp.text
+        assert _stored(legacy_db)["delivery_fee"] == 4.0
+
+    def test_zones_with_different_fees_need_an_area_the_restaurant_knows(self, client, legacy_db, route):
+        legacy_db.tables["delivery_zones"].append(
+            {"id": "z-2", "website_id": WEBSITE_ID, "name": "Klang", "fee_cents": 800, "active": True})
+        self._not_placed(client.post(route, json=_legacy_body(delivery_area="Kawasan Delivery",
+                                                              delivery_zone_id="1")),
+                         legacy_db, "DELIVERY_AREA_NOT_RECOGNISED")
+        resp = client.post(route, json=_legacy_body(delivery_area="Klang", delivery_zone_id="2",
+                                                    delivery_fee=8, total_amount=38))
+        assert resp.status_code == 200, resp.text
+        assert _stored(legacy_db)["delivery_fee"] == 8.0
+
+    @pytest.mark.parametrize("field", ["fulfillment_type", "fulfillment", "order_type"])
+    def test_claiming_collection_does_not_drop_the_fee(self, client, legacy_db, route, field):
+        resp = client.post(route, json=_legacy_body(**{field: "pickup"}, delivery_fee=0, total_amount=30))
+        self._not_placed(resp, legacy_db, "PICKUP_NOT_AVAILABLE")
 
     def test_a_discount_sent_by_the_browser_is_ignored(self, client, legacy_db, route):
         resp = client.post(route, json=_legacy_body(
@@ -295,8 +419,7 @@ class TestLegacyOrderRoute:
     def test_another_restaurants_free_zone_cannot_be_claimed(self, client, legacy_db, route):
         resp = client.post(route, json=_legacy_body(
             delivery_zone_id="z-free", delivery_area="Percuma", delivery_fee=0, total_amount=30))
-        assert resp.status_code == 200, resp.text
-        assert _stored(legacy_db)["delivery_fee"] == 5.0
+        assert self._not_placed(resp, legacy_db)["pricing"]["delivery_fee"] == 5.0
 
     @pytest.mark.parametrize("quantity", [-3, 0, 0.5, "x"])
     def test_a_line_that_would_reduce_the_bill_is_refused(self, client, legacy_db, route, quantity):
@@ -315,7 +438,7 @@ class TestLegacyOrderRoute:
             subtotal="5", delivery_fee="5", total_amount="10"))
         assert resp.status_code == 200, resp.text
         assert _stored(legacy_db)["total_amount"] == 10.0
-        assert resp.json()["price_adjusted"] is False
+        assert resp.json()["price_confirmed"] is False
 
     @pytest.mark.parametrize("website_id,status,code", [
         ("", 400, "INVALID_WEBSITE_ID"),
@@ -349,6 +472,131 @@ class TestLegacyOrderRoute:
         resp = client.post(route, json=_legacy_body())
         assert resp.status_code == 500
         assert "simulated" not in resp.text and "delivery_orders" not in resp.text
+
+
+# ---------------------------------------------------------------------------
+# The page's own cart: asking the customer before ordering at a new total
+# ---------------------------------------------------------------------------
+
+def _ordering_page():
+    from app.services.templates import template_service
+
+    return template_service.inject_ordering_system(
+        html="<html><head><title>Kedai Ali</title></head><body><h1>Kedai Ali</h1></body></html>",
+        menu_items=[{"id": "1", "name": "Nasi Lemak", "price": 10.0, "category": "Makanan", "description": ""}],
+        delivery_zones=[{"id": 1, "name": "Shah Alam", "fee": 5.0, "delivery_fee": 5.0}],
+        business_info={"name": "Kedai Ali", "phone": "60123456789", "whatsapp": "60123456789"},
+        business_type="food",
+        website_id=WEBSITE_ID,
+        api_url="https://api.example.test/api/v1",
+    )
+
+
+def test_the_pages_ordering_script_is_valid_javascript(tmp_path):
+    import re
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    scripts = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", _ordering_page(), flags=re.S)
+    cart = [body for body in scripts if "submitOrderToBackend" in body]
+    assert cart, "the ordering script is missing from the page"
+    for index, body in enumerate(cart):
+        path = tmp_path / f"cart{index}.js"
+        path.write_text(body, encoding="utf-8")
+        checked = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+        assert checked.returncode == 0, checked.stderr[:600]
+
+
+PRICE_CHANGED = {
+    "success": False, "code": "PRICE_CHANGED", "review_required": True,
+    "error": "changed", "error_ms": "Jumlah semasa pesanan ini ialah RM41.00, pesanan TIDAK dihantar.",
+    "pricing": {"items": [], "subtotal": 36.0, "delivery_fee": 5.0, "total_amount": 41.0},
+}
+PLACED = {"success": True, "order_number": "ORD-1A2B3C4D", "order_id": "1", "message_ms": "Pesanan berjaya dibuat",
+          "subtotal": 36.0, "delivery_fee": 5.0, "total_amount": 41.0, "price_confirmed": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("customer_agrees", [True, False])
+async def test_the_page_asks_before_ordering_at_a_new_total(customer_agrees):
+    import asyncio
+    import json
+    import os
+
+    try:
+        from playwright.async_api import async_playwright
+    except Exception:
+        pytest.skip("playwright not installed")
+    posts, dialogs = [], []
+    try:
+        async with async_playwright() as pw:
+            kwargs = {"headless": True, "args": ["--no-sandbox"]}
+            if os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE"):
+                kwargs["executable_path"] = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
+            browser = await pw.chromium.launch(**kwargs)
+    except Exception as err:
+        pytest.skip(f"no browser: {err}")
+    else:
+        await browser.close()
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(**kwargs)
+        page = await browser.new_page(viewport={"width": 390, "height": 844})
+
+        async def answer(route):
+            if route.request.url == "https://kedai.example.test/":
+                return await route.fulfill(status=200, content_type="text/html", body=_ordering_page())
+            if route.request.method == "POST" and route.request.url.endswith("/delivery/orders"):
+                posts.append(json.loads(route.request.post_data))
+                reply = PRICE_CHANGED if len(posts) == 1 else PLACED
+                return await route.fulfill(status=409 if len(posts) == 1 else 200,
+                                           content_type="application/json", body=json.dumps(reply),
+                                           headers={"Access-Control-Allow-Origin": "*"})
+            if route.request.method == "OPTIONS":
+                return await route.fulfill(status=204, headers={
+                    "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*",
+                    "Access-Control-Allow-Methods": "*"})
+            await route.abort()
+
+        def on_dialog(dialog):
+            dialogs.append((dialog.type, dialog.message))
+            if dialog.type == "confirm" and customer_agrees:
+                asyncio.ensure_future(dialog.accept())
+            else:
+                asyncio.ensure_future(dialog.dismiss())
+
+        await page.route("**/*", answer)
+        page.on("dialog", on_dialog)
+        errors = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        await page.goto("https://kedai.example.test/", wait_until="domcontentloaded")
+        assert not errors, errors
+        assert await page.evaluate("() => typeof window.submitOrderToBackend === 'function'")
+        await page.evaluate("() => { showDeliveryPage('delivery');"
+                            " document.querySelector('.delivery-zone-card').click();"
+                            " addToDeliveryCart(1); addToDeliveryCart(1); addToDeliveryCart(1);"
+                            " showCheckoutForm(); }")
+        for field, value in (("customer-name", "Aisyah"), ("customer-phone", "0123456789"),
+                             ("customer-address", "12 Jalan Mawar")):
+            await page.evaluate(f"() => {{ document.getElementById('{field}').value = {value!r}; }}")
+        await page.evaluate("() => document.getElementById('submit-order-btn').click()")
+        await page.wait_for_function(
+            "() => !document.getElementById('submit-order-btn').disabled", timeout=8000)
+        await page.wait_for_timeout(200)
+        await browser.close()
+
+    confirms = [message for kind, message in dialogs if kind == "confirm"]
+    assert len(confirms) == 1
+    assert "RM41.00" in confirms[0] and "RM35.00" in confirms[0] and "\n" in confirms[0]
+    assert posts[0]["total_amount"] == 35 and "confirmed_total" not in posts[0]
+    if customer_agrees:
+        assert len(posts) == 2 and posts[1]["confirmed_total"] == 41.0
+    else:
+        assert len(posts) == 1
+        assert any(kind == "alert" and "tidak dihantar" in message for kind, message in dialogs)
 
 
 # ---------------------------------------------------------------------------

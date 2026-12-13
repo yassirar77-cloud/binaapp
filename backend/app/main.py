@@ -5406,6 +5406,10 @@ async def create_delivery_order(request: Request):
         # of them is stored: every line is matched to a menu item of THIS
         # website and takes that row's price, the fee comes from the
         # website's own zones/settings, and the totals are computed below.
+        # When those records do not settle the fee, or the total is not the
+        # one the customer was shown, the order is not placed: the page gets
+        # the reason, and (for PRICE_CHANGED) the amounts to show before the
+        # customer orders again.
         # ------------------------------------------------------------------
         from app.services import order_pricing
 
@@ -5419,6 +5423,17 @@ async def create_delivery_order(request: Request):
         if not order_pricing.is_uuid(website_id):
             return _refuse(400, "A valid website_id is required",
                            "ID laman web tidak sah", "INVALID_WEBSITE_ID")
+        # This route records delivery orders only. An order the customer
+        # collects is never priced here by dropping the delivery fee.
+        wanted_fulfillment = " ".join(
+            safe_string(body.get(key)).lower() for key in ("fulfillment_type", "fulfillment", "order_type")
+        )
+        if "pickup" in wanted_fulfillment or "ambil" in wanted_fulfillment:
+            return _refuse(409, "Pickup orders cannot be placed here, so the order was NOT placed. "
+                                "Please contact the restaurant.",
+                           "Pesanan ambil sendiri tidak dapat dibuat di sini, jadi pesanan TIDAK dihantar. "
+                           "Sila hubungi kedai.",
+                           "PICKUP_NOT_AVAILABLE")
         website_row = supabase.table("websites").select("id").eq("id", website_id).limit(1).execute()
         if not website_row.data:
             return _refuse(404, "Website not found", "Laman web tidak dijumpai", "WEBSITE_NOT_FOUND")
@@ -5451,17 +5466,43 @@ async def create_delivery_order(request: Request):
             return _refuse(pricing_error.status_code, pricing_error.message,
                            pricing_error.message_ms, pricing_error.code)
 
-        price_adjusted = (
-            order_pricing.differs(body.get("total_amount"), priced.total)
-            or order_pricing.differs(body.get("subtotal"), priced.subtotal)
-            or order_pricing.differs(body.get("delivery_fee"), priced.delivery_fee)
-        )
-        if price_adjusted:
+        # The page's own figures are only compared with the server's. When
+        # the total the customer saw is not the one that would be stored,
+        # nothing is stored: the page is told the amounts, and may send the
+        # order again with confirmed_total once the customer has seen them.
+        price_confirmed = body.get("confirmed_total") is not None
+        if not order_pricing.agreed_total(body, priced.total):
             # Amounts only — no customer details in this line.
             logger.warning(
-                f"⚠️ [Delivery] Browser totals ignored for website {website_id}: "
-                f"sent total={safe_float(body.get('total_amount')):.2f}, "
-                f"server total={priced.total:.2f}"
+                f"⚠️ [Delivery] Order not placed for website {website_id}: PRICE_CHANGED "
+                f"(shown total={safe_float(body.get('total_amount')):.2f}, "
+                f"server total={priced.total:.2f}, fee source={priced.fee_source})"
+            )
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "success": False,
+                    "code": "PRICE_CHANGED",
+                    "review_required": True,
+                    "error": (
+                        f"The current total for this order is RM{priced.total:.2f}, not the total "
+                        "shown on this page, so the order was NOT placed. Please use the restaurant's "
+                        "'Pesan Delivery' button to order at current prices, or contact the restaurant."
+                    ),
+                    "error_ms": (
+                        f"Jumlah semasa pesanan ini ialah RM{priced.total:.2f}, bukan jumlah yang "
+                        "dipaparkan di halaman ini, jadi pesanan TIDAK dihantar. Sila guna butang "
+                        "'Pesan Delivery' di halaman kedai untuk memesan dengan harga semasa, atau hubungi kedai."
+                    ),
+                    # What the order would cost, for a page that can show it
+                    # and ask the customer before ordering again.
+                    "pricing": {
+                        "items": priced.lines,
+                        "subtotal": float(priced.subtotal),
+                        "delivery_fee": float(priced.delivery_fee),
+                        "total_amount": float(priced.total),
+                    },
+                },
             )
 
         # Generate order number
@@ -5518,7 +5559,7 @@ async def create_delivery_order(request: Request):
                 "subtotal": float(priced.subtotal),
                 "delivery_fee": float(priced.delivery_fee),
                 "total_amount": float(priced.total),
-                "price_adjusted": price_adjusted,
+                "price_confirmed": price_confirmed,
             }
         else:
             logger.error("❌ [Delivery] No data returned from insert")

@@ -2842,25 +2842,47 @@ __BINAAPP_WIDGET_THEME_VARS__
             // Create order in backend - use simplified endpoint that doesn't require UUID lookups
             // /api/delivery/orders (not /api/v1/delivery/orders) stores items as JSON directly
             const simpleApiUrl = API_URL.replace('/api/v1', '/api');
-            const response = await fetch(simpleApiUrl + '/delivery/orders', {{
+            const postOrder = (payload) => fetch(simpleApiUrl + '/delivery/orders', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
-                body: JSON.stringify(orderPayload)
+                body: JSON.stringify(payload)
             }});
+            let response = await postOrder(orderPayload);
+
+            // The server prices the order from the shop's own menu. When its
+            // total is not the one shown here, nothing has been ordered yet:
+            // show the customer the shop's amounts and only order again if
+            // they agree.
+            if (response.status === 409) {{
+                let review = null;
+                try {{ review = await response.clone().json(); }} catch (e) {{ review = null; }}
+                const pricing = review && review.code === 'PRICE_CHANGED' ? review.pricing : null;
+                if (pricing && typeof pricing.total_amount === 'number') {{
+                    const agreed = confirm(
+                        'Harga semasa kedai berbeza daripada yang dipaparkan.\\n\\n' +
+                        'Subtotal: RM' + Number(pricing.subtotal).toFixed(2) + '\\n' +
+                        'Caj Delivery: RM' + Number(pricing.delivery_fee).toFixed(2) + '\\n' +
+                        'JUMLAH BAHARU: RM' + pricing.total_amount.toFixed(2) +
+                        ' (sebelum ini RM' + total.toFixed(2) + ')\\n\\n' +
+                        'Teruskan pesanan dengan jumlah baharu?'
+                    );
+                    if (!agreed) {{
+                        alert('Pesanan tidak dihantar. Sila semak troli anda.');
+                        return;
+                    }}
+                    response = await postOrder(Object.assign({{}}, orderPayload, {{ confirmed_total: pricing.total_amount }}));
+                }}
+            }}
 
             if (response.ok) {{
                 const orderData = await response.json();
                 currentOrderNumber = orderData.order_number;
                 console.log('[BinaApp] ✅ Order created:', currentOrderNumber);
 
-                // The server prices the order from the shop's own menu. Show
-                // the amounts it stored, not the ones worked out on this page.
+                // Show the amounts the server stored.
                 const finalSubtotal = typeof orderData.subtotal === 'number' ? orderData.subtotal : subtotal;
                 const finalTotal = typeof orderData.total_amount === 'number' ? orderData.total_amount : total;
                 if (typeof orderData.delivery_fee === 'number') deliveryFeeAmount = orderData.delivery_fee;
-                if (orderData.price_adjusted) {{
-                    alert('Jumlah pesanan dikemas kini mengikut harga semasa kedai: RM' + finalTotal.toFixed(2));
-                }}
 
                 // CRITICAL: Save customer identity from order response
                 if (orderData.customer_id) {{

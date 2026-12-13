@@ -9,6 +9,8 @@ page. This module rebuilds the order from the restaurant's own records:
     that row's price; a line that matches nothing is refused, so an item
     from another restaurant (or one that never existed) cannot be ordered;
   * the delivery fee comes from the website's delivery zones or settings;
+    when those records do not settle it, the order is refused, never
+    priced with a fee nobody chose;
   * subtotal and total are computed here.
 
 Everything is pure (rows in, numbers out) so it can be tested without a
@@ -25,8 +27,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 MAX_LINES = 100
 MAX_QUANTITY = 500
-DEFAULT_DELIVERY_FEE = Decimal("5.00")  # same fallback the widget config uses
 _CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
+DELIVERY = "delivery"
+PICKUP = "pickup"
 _MAX_AMOUNT = Decimal("1000000")  # nothing on a menu costs more; also keeps quantize() safe
 
 
@@ -43,11 +47,23 @@ class PricingError(Exception):
 
 
 @dataclass
+class FeeDecision:
+    """A delivery fee and the record it came from: ``zone`` (the area the
+    customer picked is one of the restaurant's zones), ``zones_same_fee``
+    (every active zone charges the same), ``settings`` (the restaurant's
+    saved default fee) or ``pickup`` (collected by the customer: no fee)."""
+
+    fee: Decimal
+    source: str
+
+
+@dataclass
 class PricedOrder:
     lines: List[Dict[str, Any]]
     subtotal: Decimal
     delivery_fee: Decimal
     total: Decimal
+    fee_source: str = ""
 
 
 def is_uuid(value: Any) -> bool:
@@ -170,21 +186,53 @@ def price_lines(
     return lines, subtotal.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def _fee_not_set() -> PricingError:
+    return PricingError(
+        "DELIVERY_FEE_NOT_SET",
+        "This restaurant has not set a delivery fee yet, so the order was not placed. "
+        "Please contact the restaurant.",
+        "Kedai ini belum menetapkan caj penghantaran, jadi pesanan TIDAK dihantar. "
+        "Sila hubungi kedai untuk membuat pesanan.",
+        status_code=409,
+    )
+
+
+def _area_not_recognised() -> PricingError:
+    return PricingError(
+        "DELIVERY_AREA_NOT_RECOGNISED",
+        "The delivery fee for this area could not be worked out, so the order was not placed. "
+        "Please use the restaurant's 'Pesan Delivery' button, or contact the restaurant.",
+        "Caj penghantaran untuk kawasan ini tidak dapat ditentukan, jadi pesanan TIDAK dihantar. "
+        "Sila guna butang 'Pesan Delivery' di halaman kedai, atau hubungi kedai.",
+        status_code=409,
+    )
+
+
 def resolve_delivery_fee(
     zones: Optional[List[Dict[str, Any]]],
     settings: Optional[Dict[str, Any]],
     website_id: str,
     zone_id: Any = None,
     area: Any = None,
-) -> Decimal:
-    """The delivery fee from the website's own records.
+    fulfillment: str = DELIVERY,
+) -> FeeDecision:
+    """The delivery fee from the website's own records, or a refusal.
 
-    The legacy checkout sends no coordinates, only the area the customer
-    picked. The amount is never taken from the browser: the area can only
-    select one of the restaurant's own active zones. When it selects none,
-    the highest active zone fee applies; with no zones at all, the
-    restaurant's default fee.
+    The amount is never taken from the browser, and never made up:
+
+      * an order the customer collects carries no delivery fee, and that is
+        the only case where a fee of zero does not come from a record;
+      * the area the customer picked can only select one of the
+        restaurant's own active zones;
+      * when it selects none, the fee is known only if every active zone
+        charges the same; otherwise the order is refused, because the
+        legacy checkout sends no location to choose a zone by;
+      * with no zones, the restaurant's saved default fee applies;
+      * with neither, the order is refused.
     """
+    if fulfillment == PICKUP:
+        return FeeDecision(ZERO, "pickup")
+
     fees: List[Tuple[Dict[str, Any], Decimal]] = []
     for zone in zones or []:
         if not isinstance(zone, dict):
@@ -203,14 +251,19 @@ def resolve_delivery_fee(
         wanted_name = normalise_name(area)
         for zone, fee in fees:
             if wanted_id and str(zone.get("id")) == wanted_id:
-                return fee
+                return FeeDecision(fee, "zone")
         for zone, fee in fees:
             if wanted_name and normalise_name(zone.get("name")) == wanted_name:
-                return fee
-        return max(fee for _, fee in fees)
+                return FeeDecision(fee, "zone")
+        if len({fee for _, fee in fees}) == 1:
+            return FeeDecision(fees[0][1], "zones_same_fee")
+        raise _area_not_recognised()
 
-    default_fee = money((settings or {}).get("default_delivery_fee"))
-    return default_fee if default_fee is not None else DEFAULT_DELIVERY_FEE
+    if isinstance(settings, dict) and str(settings.get("website_id") or website_id) == str(website_id):
+        default_fee = money(settings.get("default_delivery_fee"))
+        if default_fee is not None:
+            return FeeDecision(default_fee, "settings")
+    raise _fee_not_set()
 
 
 def price_order(
@@ -222,13 +275,32 @@ def price_order(
     settings: Optional[Dict[str, Any]],
     zone_id: Any = None,
     area: Any = None,
+    fulfillment: str = DELIVERY,
 ) -> PricedOrder:
     lines, subtotal = price_lines(client_items, menu_rows, website_id)
-    fee = resolve_delivery_fee(zones, settings, website_id, zone_id=zone_id, area=area)
-    return PricedOrder(lines=lines, subtotal=subtotal, delivery_fee=fee, total=subtotal + fee)
+    decision = resolve_delivery_fee(
+        zones, settings, website_id, zone_id=zone_id, area=area, fulfillment=fulfillment
+    )
+    return PricedOrder(
+        lines=lines,
+        subtotal=subtotal,
+        delivery_fee=decision.fee,
+        total=subtotal + decision.fee,
+        fee_source=decision.source,
+    )
 
 
-def differs(client_value: Any, server_value: Decimal) -> bool:
-    """True when the browser's figure is not the server's (to the cent)."""
-    shown = money(client_value)
-    return shown is None or shown != server_value
+def agreed_total(body: Any, total: Decimal) -> bool:
+    """Whether the customer has seen the amount that would be stored.
+
+    The page sends the total it displayed (``total_amount``); a page that
+    has shown the customer an updated total sends it back as
+    ``confirmed_total``. Either figure is only COMPARED with the server's
+    total; neither is ever stored. An order whose displayed total is not
+    the server's is not placed until the customer has seen the server's.
+    """
+    if not isinstance(body, dict):
+        return False
+    figure = body.get("confirmed_total") if body.get("confirmed_total") is not None else body.get("total_amount")
+    shown = money(figure)
+    return shown is not None and shown == total
