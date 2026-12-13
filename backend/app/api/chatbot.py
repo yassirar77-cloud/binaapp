@@ -7,10 +7,11 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 import fastapi
-from app.core.rate_limit import Limit, caller_key
+from app.core.rate_limit import Limit, caller_key, client_address, scope_key
 from app.core.security import get_optional_current_user
 import httpx
 import os
+import re
 
 router = APIRouter()
 
@@ -110,6 +111,9 @@ class ChatRequest(BaseModel):
     """Request for chat completion"""
     message: str
     history: List[ChatMessage] = []
+    # A random id the page keeps for the visit; it only separates this
+    # visitor's allowance from other visitors', it identifies nobody.
+    visitor_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -119,17 +123,27 @@ class ChatResponse(BaseModel):
 
 
 # The widget is on the public site, so visitors without an account must be
-# able to use it. Every message costs a model call, so it is paced per
-# account or per address, capped per day across all callers, and the input
-# is bounded: a long message is cut, and only the visitor's and the
+# able to use it. Every message costs a model call, so it is paced and the
+# input is bounded. The widget reaches us through the site's own proxy, so
+# many visitors arrive from the same few addresses: each visitor has an
+# allowance of their own (their account, or the id their page keeps for
+# the visit), and the address carries a second, wider ceiling that an
+# abuser who keeps changing ids still runs into. A caller that sends no id
+# shares one small allowance with the other id-less callers on its
+# address. On top of that there is a daily cap across all callers.
+# About the input: a long message is cut, and only the visitor's and the
 # assistant's own turns are replayed (a "system" turn from the browser
 # would let a caller rewrite the assistant's instructions).
 MAX_MESSAGE_CHARS = 2000
 MAX_HISTORY_TURNS = 6
 ALLOWED_HISTORY_ROLES = {"user", "assistant"}
 
+VISITOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
 support_minute_limit = Limit("support-chat-minute", cap=8, window_seconds=60)
 support_hour_limit = Limit("support-chat-hour", cap=60, window_seconds=3600)
+support_address_minute_limit = Limit("support-chat-address-minute", cap=40, window_seconds=60)
+support_address_hour_limit = Limit("support-chat-address-hour", cap=400, window_seconds=3600)
 support_global_limit = Limit(
     "support-chat-all", cap=int(os.getenv("SUPPORT_CHAT_DAILY_CAP", "3000") or 0), window_seconds=86400
 )
@@ -157,10 +171,19 @@ async def customer_support_chat(
     if not message:
         return ChatResponse(reply="Sila taip soalan anda. 🙂", success=False)
 
-    key = caller_key(http_request, current_user)
+    address = client_address(http_request)
+    visitor_id = (request.visitor_id or "").strip()
+    if current_user:
+        visitor = caller_key(http_request, current_user)
+    elif VISITOR_ID_RE.match(visitor_id):
+        visitor = scope_key(visitor=visitor_id)
+    else:
+        visitor = scope_key(anonymous=address)
     if (
-        support_minute_limit.take(key)
-        or support_hour_limit.take(key)
+        support_address_minute_limit.take(address)
+        or support_address_hour_limit.take(address)
+        or support_minute_limit.take(visitor)
+        or support_hour_limit.take(visitor)
         or support_global_limit.take("all")
     ):
         return ChatResponse(reply=BUSY_REPLY, success=False)

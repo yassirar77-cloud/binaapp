@@ -1,21 +1,26 @@
 """Small in-process request limits for routes that cost money or accept
 files from callers we cannot identify.
 
-Each ``Limit`` is a sliding window over a key (a user id, or an address
-for anonymous callers). Like the generation limits this lives in process
-memory: Render runs one worker, and a restart forgets the counters, which
-errs towards letting a caller through. It is a brake on abuse, not an
-accounting system.
+Each ``Limit`` is a sliding window over a key: a user id where there is
+one; otherwise the restaurant, conversation or page visitor the request is
+about, with the caller's address as a second, wider ceiling. Like the
+generation limits this lives in process memory: Render runs one worker,
+and a restart forgets the counters, which errs towards letting a caller
+through. It is a brake on abuse, not an accounting system.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import threading
 import time
 from collections import deque
-from typing import Any, Deque, Dict, Mapping, Optional
+from functools import lru_cache
+from typing import Any, Deque, Dict, List, Mapping, Optional, Tuple, Union
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
+from starlette.requests import HTTPConnection
 
 MAX_KEYS = 50_000  # memory bound; the oldest keys are dropped past this
 
@@ -52,22 +57,122 @@ class Limit:
             self._hits.clear()
 
 
-def client_address(request: Request) -> str:
-    """The caller's address behind Render's proxy. Proxies append to
-    X-Forwarded-For, so the last entry is the one our edge added; entries
-    a client put in front of it are ignored."""
-    headers: Mapping[str, str] = request.headers
-    for name in ("cf-connecting-ip", "true-client-ip"):
-        value = (headers.get(name) or "").strip()
-        if value:
-            return value
-    parts = [p.strip() for p in (headers.get("x-forwarded-for") or "").split(",") if p.strip()]
-    if parts:
-        return parts[-1]
-    return request.client.host if request.client else "unknown"
+# ---------------------------------------------------------------------------
+# The caller's address
+# ---------------------------------------------------------------------------
+# A forwarded address is only believed when the request reached us through
+# a proxy we were told about; otherwise the socket's own address is used
+# and the forwarding headers are ignored.
+#
+# TRUSTED_PROXY_CIDRS    networks our own proxies connect from (comma
+#                        separated). Default: loopback and private ranges,
+#                        which is where the hosting platform's router
+#                        sits. Set it to "none" to ignore every forwarding
+#                        header.
+# CLIENT_ADDRESS_HEADER  the single-address header the platform edge sets
+#                        on every request it passes on. Default
+#                        "cf-connecting-ip"; set it empty to rely on
+#                        X-Forwarded-For alone.
+#
+# X-Forwarded-For is read from the right: each proxy appends the address
+# it received the request from, so entries added by trusted proxies are
+# skipped and the first one left is the caller. Anything a caller put at
+# the front of that header is never reached.
+
+DEFAULT_TRUSTED_PROXY_CIDRS = (
+    "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"
+)
+DEFAULT_CLIENT_ADDRESS_HEADER = "cf-connecting-ip"
+_Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+_Address = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
 
-def caller_key(request: Request, user: Optional[Mapping[str, Any]] = None) -> str:
+@lru_cache(maxsize=8)
+def _networks(raw: str) -> Tuple[_Network, ...]:
+    if raw.strip().lower() in {"none", "off", "-"}:
+        return ()
+    found: List[_Network] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            found.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            continue  # a typo must not widen what is trusted
+    return tuple(found)
+
+
+def trusted_proxies() -> Tuple[_Network, ...]:
+    raw = os.getenv("TRUSTED_PROXY_CIDRS")
+    return _networks(DEFAULT_TRUSTED_PROXY_CIDRS if raw is None else raw)
+
+
+def client_address_header() -> str:
+    raw = os.getenv("CLIENT_ADDRESS_HEADER")
+    return (DEFAULT_CLIENT_ADDRESS_HEADER if raw is None else raw).strip().lower()
+
+
+def _as_address(value: Any) -> Optional[_Address]:
+    """One IP address from a header value or a socket peer, or None."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.startswith("["):  # [v6]:port
+        text = text[1:].split("]", 1)[0]
+    elif text.count(":") == 1:  # v4:port
+        text = text.split(":", 1)[0]
+    try:
+        address = ipaddress.ip_address(text.split("%", 1)[0])
+    except ValueError:
+        return None
+    mapped = getattr(address, "ipv4_mapped", None)
+    return mapped or address
+
+
+def _is_proxy(address: _Address, networks: Tuple[_Network, ...]) -> bool:
+    return any(address.version == net.version and address in net for net in networks)
+
+
+def client_address(request: HTTPConnection) -> str:
+    """The address to count a caller under (see the notes above)."""
+    client = request.client
+    peer = client.host if client else ""
+    peer_address = _as_address(peer)
+    networks = trusted_proxies()
+    # Port 0 means the ASGI server already replaced the socket peer from
+    # the proxy headers, by its own allow-list; that value is the caller's
+    # claim (the FIRST forwarded entry), so it is not used as the answer.
+    replaced_by_server = bool(client) and client.port == 0
+    via_proxy = bool(networks) and (
+        replaced_by_server or (peer_address is not None and _is_proxy(peer_address, networks))
+    )
+    if via_proxy:
+        headers: Mapping[str, str] = request.headers
+        name = client_address_header()
+        if name:
+            edge = _as_address(headers.get(name))
+            if edge is not None:
+                return str(edge)
+        for entry in reversed([p for p in (headers.get("x-forwarded-for") or "").split(",") if p.strip()]):
+            hop = _as_address(entry)
+            if hop is None:
+                break  # not an address: nothing further left is believable
+            if not _is_proxy(hop, networks):
+                return str(hop)
+        if replaced_by_server:
+            return "unknown"
+    return str(peer_address) if peer_address is not None else (peer or "unknown")
+
+
+def scope_key(**parts: Any) -> str:
+    """A limiter key made of named parts, e.g. ``site=…, ip=…``. Counting
+    under the restaurant and the address together keeps two restaurants'
+    visitors who share an address (a mobile carrier, an office) apart."""
+    return "|".join(f"{name}:{str(value).strip().lower()}" for name, value in parts.items())
+
+
+def caller_key(request: HTTPConnection, user: Optional[Mapping[str, Any]] = None) -> str:
     """A signed-in caller is limited by account, everyone else by address."""
     user_id = (user or {}).get("sub") or (user or {}).get("id") if user else None
     return f"u:{user_id}" if user_id else f"ip:{client_address(request)}"
