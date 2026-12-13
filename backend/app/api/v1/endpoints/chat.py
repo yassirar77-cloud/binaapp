@@ -11,12 +11,13 @@ from datetime import datetime
 import json
 import uuid
 import os
+import re
 import logging
 import cloudinary
 import cloudinary.uploader
 
 from app.core import upload_safety
-from app.core.rate_limit import Limit, client_address, enforce
+from app.core.rate_limit import Limit, client_address, enforce, scope_key
 from app.core.security import get_current_user, get_optional_current_user
 from app.services import chat_roles
 
@@ -834,18 +835,30 @@ async def _deliver_message(request: SendMessageRequest):
 # can do is refuse anything that is not really an image: the body is read
 # under a size limit, the bytes must be a JPEG, PNG or WebP that decodes,
 # the stored name and type are chosen here (never the client's), uploads
-# are paced per address, and a file is only stored for a conversation
-# that exists.
+# are paced per conversation with a wider ceiling per address, and a file
+# is only stored for a conversation that exists.
 # ---------------------------------------------------------------------------
 
+# Per conversation: what one customer and the restaurant send each other.
 chat_upload_limit = Limit("chat-upload", cap=15, window_seconds=600)
 chat_upload_daily_limit = Limit("chat-upload-day", cap=80, window_seconds=86400)
+# Per address, across conversations: many customers can share one address
+# (a mobile carrier, the restaurant's own Wi-Fi), so this is wider.
+chat_upload_address_limit = Limit("chat-upload-address", cap=60, window_seconds=600)
+chat_upload_address_daily_limit = Limit("chat-upload-address-day", cap=400, window_seconds=86400)
+_CONVERSATION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 UPLOAD_FAILED = "Gambar tidak dapat dimuat naik. Sila cuba lagi."
 
 
-def _pace_chat_upload(request: Request) -> None:
-    key = f"ip:{client_address(request)}"
-    enforce((chat_upload_limit, key), (chat_upload_daily_limit, key))
+def _pace_chat_upload(request: Request, conversation_id: Optional[str] = None) -> None:
+    address = scope_key(ip=client_address(request))
+    enforce((chat_upload_address_limit, address), (chat_upload_address_daily_limit, address))
+    if conversation_id and _CONVERSATION_ID_RE.match(str(conversation_id).strip()):
+        conversation = scope_key(conversation=conversation_id)
+    else:
+        # No conversation to count under: the small allowance, per address.
+        conversation = scope_key(unscoped=client_address(request))
+    enforce((chat_upload_limit, conversation), (chat_upload_daily_limit, conversation))
 
 
 async def _checked_chat_image(file: UploadFile) -> "tuple[bytes, upload_safety.ImageInfo]":
@@ -894,7 +907,7 @@ async def upload_chat_image(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        _pace_chat_upload(request)
+        _pace_chat_upload(request, conversation_id)
         sender_type = chat_roles.require_role(get_supabase(), current_user, conversation_id, sender_type)
         contents, _info = await _checked_chat_image(file)
         image_url = await _store_on_cloudinary(contents, "binaapp/chat")
@@ -993,7 +1006,7 @@ async def upload_payment_proof(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        _pace_chat_upload(request)
+        _pace_chat_upload(request, conversation_id)
         _require_conversation(conversation_id)
         contents, _info = await _checked_chat_image(file)
         image_url = await _store_on_cloudinary(contents, "binaapp/payments")
