@@ -104,3 +104,9 @@ api_router.include_router(website_versions.router, prefix="/websites", tags=["Ve
 # Owner CRUD under /bookings/admin/{website_id}/..., customer flow (no
 # login, rate-limited) under /bookings/public/{website_id}/....
 api_router.include_router(bookings.router, tags=["Booking Engine"])
+
+# Site documents — structured restaurant sites: three validated concepts
+# from one description, rendered by the app's own components, saved as
+# versions. Paths: /api/v1/site-documents[...]. See docs/SITE_DOCUMENTS.md.
+from app.api.v1.endpoints import site_documents  # noqa: E402
+api_router.include_router(site_documents.router, prefix="/site-documents", tags=["Site Documents"])

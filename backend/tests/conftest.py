@@ -40,6 +40,9 @@ os.environ.setdefault("BINAAPP_PAGE_MODE", "freeform")
 # The visual QA gate renders every generated page in a browser and calls a
 # vision model; its own tests (test_visual_gate.py) turn it on explicitly.
 os.environ.setdefault("VISUAL_GATE_MODE", "off")
+# Site-document generations measure each concept in a browser; the browser
+# checks have their own test (test_sitedoc_preview.py) and stay off elsewhere.
+os.environ.setdefault("SITEDOC_PREVIEW_CHECKS", "false")
 
 
 def generation_auth(user_id: str = "u-1", email: str = "") -> dict:
