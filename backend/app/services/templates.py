@@ -395,11 +395,14 @@ FLOAT_GUARD_SNIPPET = (
     "#whatsapp-button svg{width:28px;height:28px}}"
     "@media (prefers-reduced-motion:reduce){#whatsapp-button,#binaapp-chat-btn{transition:none!important}}"
     "</style>"
-    '<script id="binaapp-float-guard">(function(){'
+    '<script id="binaapp-float-guard" data-v="2">(function(){'
     "if(window.__binaappFloatGuard)return;window.__binaappFloatGuard=1;"
     "var FLOATS='#whatsapp-button,#binaapp-chat-btn';"
     "var PROTECT='a[href],button,summary,input,select,textarea,label,.bmf-price,.bs-hero-card-price,[data-price]';"
-    "function isFloat(el){return !!(el&&el.closest&&el.closest(FLOATS+',#binaapp-chat-window,.binaapp-order-button'))}"
+    # The phone order bar is a float too: while it is up, the page's own CSS
+    # hides the floats (html.bs-bar-on), so the guard must not also mark them
+    # away for sitting on the bar, or they stay hidden after it slides off.
+    "function isFloat(el){return !!(el&&el.closest&&el.closest(FLOATS+',#binaapp-chat-window,.binaapp-order-button,#bs-orderbar'))}"
     "function isPrice(el){return el.children.length===0&&/RM\\s?\\d/.test(el.textContent||'')}"
     "function hits(a,b){return Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1}"
     # Measure the float at its full size: one that is stepping aside is
@@ -433,16 +436,31 @@ FLOAT_GUARD_SNIPPET = (
     "var q=0;function later(){if(q)return;q=1;(window.requestAnimationFrame||setTimeout)(function(){q=0;check()})}"
     "window.addEventListener('scroll',later,{passive:true});window.addEventListener('resize',later);"
     "document.addEventListener('DOMContentLoaded',later);window.addEventListener('load',later);"
+    # Check again once a page-level state change (order bar up or down, chat
+    # opened or closed) has finished its transition: no scroll may follow it.
+    "if(window.MutationObserver)new MutationObserver(function(){setTimeout(later,320)})"
+    ".observe(document.documentElement,{attributes:true,attributeFilter:['class']});"
     "[300,1200,3000].forEach(function(t){setTimeout(later,t)});later()"
     "})();</script>"
 )
 
 
+FLOAT_GUARD_VERSION_MARK = 'id="binaapp-float-guard" data-v="2"'
+_OLD_FLOAT_GUARD = re.compile(
+    r'<style id="binaapp-float-guard-css">.*?</style>|<script id="binaapp-float-guard"[^>]*>.*?</script>',
+    re.S,
+)
+
+
 def ensure_float_guard(html: str) -> str:
-    """Add the float guard once, before ``</body>``; a page that already
-    carries it is returned unchanged."""
-    if FLOAT_GUARD_ID in (html or ""):
+    """Add the float guard once, before ``</body>``. A page that carries the
+    current guard is returned unchanged; one stored with an older guard
+    (generated before it changed) gets it swapped for the current one."""
+    html = html or ""
+    if FLOAT_GUARD_VERSION_MARK in html:
         return html
+    if FLOAT_GUARD_ID in html:
+        html = _OLD_FLOAT_GUARD.sub("", html)
     if "</body>" in html:
         return insert_before_body(html, FLOAT_GUARD_SNIPPET)
     return html + FLOAT_GUARD_SNIPPET

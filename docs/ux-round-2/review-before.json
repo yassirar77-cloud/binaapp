@@ -1,0 +1,512 @@
+{
+  "date": "2026-12-13",
+  "model": "glm-5.4",
+  "synthesis": {
+    "overall": "BinaApp produces coherent, honest, well-localised WhatsApp-first one-pagers with disciplined type and colour systems — reliably upper-template quality (5-6/10). But every template is architecturally text-only: the generator composes pages from rows, cards and pills and never reserves space for imagery, which caps food, salon and retail businesses at their ceiling. Moving up a class requires (1) building image slots into the section templates themselves, (2) enforcing a single global rule for one persistent mobile CTA with proper clearance and tap sizes, and (3) tightening a handful of spacing/contrast tokens that currently leak dead zones and washed-out grey across all outputs.",
+    "average_level": "solid template (5-6/10)",
+    "findings": [
+      {
+        "rank": 1,
+        "title": "Templates have no image-slot architecture",
+        "seen_on": [
+          "agp",
+          "kedai_telefon",
+          "kek",
+          "mamak",
+          "salon"
+        ],
+        "problem": "The generator's section templates are built entirely from text rows, cards and pills — there is no hero photo slot, no menu/service thumbnail container, no gallery section. This is not the offline-build photo problem: even with perfect merchant photos there is nowhere for them to land. For visual-purchase businesses (food, salon, bakery) this is the single biggest conversion drag on 4 of 5 sites.",
+        "recommendation": "Add mandatory image containers to the section library: a 4:3 hero image slot (right of headline on desktop, 16:10 under CTA on mobile), a 56-72px thumbnail slot on every menu/service row component, a 3-up square gallery section type, and a photo slot beside About. Ship with tasteful brand-tinted gradient placeholders so the skeleton never looks broken before real photos exist.",
+        "impact": "high",
+        "effort": "medium"
+      },
+      {
+        "rank": 2,
+        "title": "No single-sticky-CTA rule; floating chrome collides",
+        "seen_on": [
+          "agp",
+          "kedai_telefon",
+          "kek",
+          "mamak",
+          "salon"
+        ],
+        "problem": "The generator stacks every CTA widget it knows: WhatsApp FAB + dark chat FAB + sticky bottom bar + sticky header + sticky category chips, and they overlap each other and cover headings, testimonials and the Waze button. Conversely, salon gets no persistent mobile CTA at all. Both failure modes come from the same gap: no composition rule governing persistent chrome.",
+        "recommendation": "Encode one rule in the generator: exactly ONE persistent mobile action per page — a full-width sticky bottom bar (52-64px + safe-area inset) shown after the hero CTA scrolls out, with body bottom-padding equal to bar height so no content is ever covered. Drop all floating FABs on mobile; if a FAB is used on desktop, give it 72px clearance from any bar and 16px edge insets.",
+        "impact": "high",
+        "effort": "small"
+      },
+      {
+        "rank": 3,
+        "title": "Row-level order actions below tap-target minimum",
+        "seen_on": [
+          "agp",
+          "mamak",
+          "kedai_telefon"
+        ],
+        "problem": "The per-item 'Pesan >' / 'Get a Quote' action is a ~12-14px text link with no padding (~40x18px) — and it is the action users tap most on these pages. This systematically suppresses the core conversion action on the primary (mobile) audience.",
+        "recommendation": "Change the menu-row component: make the entire row a tappable target (min-height 56px) that opens the WhatsApp flow, or render the action as a 40-44px-high pill button. Bake the 44x44px minimum into a lint rule for all interactive components.",
+        "impact": "high",
+        "effort": "small"
+      },
+      {
+        "rank": 4,
+        "title": "Content duplication and CTA over-repetition",
+        "seen_on": [
+          "mamak",
+          "kedai_telefon",
+          "agp"
+        ],
+        "problem": "The generator repeats blocks without deduplication: the hero card lists the same services and prices as the Products section directly below it (kedai_telefon), the WhatsApp CTA appears up to six times per page (mamak), and a near-empty 'Contact Us' section re-states buttons already present four times. Repetition dilutes urgency and makes pages feel template-stuffed.",
+        "recommendation": "Add composition-time deduplication: cap the primary CTA at three placements (hero, sticky bar, closing band); if a hero card and a following section share the same data source, swap the hero card to trust points (warranty, hours, same-day service) on mobile; suppress a Contact section when its buttons duplicate the header/footer.",
+        "impact": "medium",
+        "effort": "small"
+      },
+      {
+        "rank": 5,
+        "title": "Secondary text grey too light across all palettes",
+        "seen_on": [
+          "kedai_telefon",
+          "kek",
+          "salon"
+        ],
+        "problem": "The generator's secondary-text token (~#8a8a8a mid-grey) is applied to body copy, decision-critical meta lines (hours/location) and FAQ answers on tinted or dark backgrounds, landing below comfortable contrast on the most information-dense lines of each page.",
+        "recommendation": "Split the text-colour token into two: a readable secondary (~#4a4d4d, ≥7:1 on light tints, ≥4.5:1 on dark grounds) for body and meta copy, and keep the current light grey only for eyebrow/tertiary labels. Compute contrast per section background rather than per page.",
+        "impact": "medium",
+        "effort": "small"
+      },
+      {
+        "rank": 6,
+        "title": "Two-column layouts leave systematic dead zones",
+        "seen_on": [
+          "agp",
+          "kek",
+          "mamak",
+          "salon",
+          "kedai_telefon"
+        ],
+        "problem": "The generator splits content into fixed two-column grids regardless of item count, producing empty right columns under short categories (Dessert/Majlis with 1 item), ragged column heights in menus, heading-left/content-right sections with blank halves, an 80%-empty 'Coming soon' tile, and an oversized hero with a 200px dead band. Every site shows at least one, making pages look unfinished at exactly the moments trust is forming.",
+        "recommendation": "Teach the grid logic item-count awareness: categories with <4 items collapse to a single full-width compact list; short sections merge into one band; hero bottom padding clamps to 64-80px; sparse 'coming soon' sections downscale to a one-line note instead of a full section.",
+        "impact": "medium",
+        "effort": "medium"
+      },
+      {
+        "rank": 7,
+        "title": "Pills and chip strips: false affordances and clipped scroll",
+        "seen_on": [
+          "salon",
+          "agp",
+          "kek"
+        ],
+        "problem": "The generator styles category pills as tabs but renders all sections regardless (salon's Rambut/Rawatan/Solekan pills do nothing — a false affordance at the price-scanning moment), and horizontally scrolling chip rows clip mid-word at the right edge with no fade or scroll hint (agp, kek), hiding categories like 'Minuman' and 'Majlis'.",
+        "recommendation": "Make every pill strip functional by default: anchor-scroll with scrollspy active state and sticky-header offset. For overflowing chip rows, add a right-edge gradient fade, 16px end padding, snap scrolling, and auto-scroll the active chip into view — or wrap to two rows when ≤5 chips fit.",
+        "impact": "medium",
+        "effort": "small"
+      }
+    ],
+    "keep_doing": [
+      "Localized, specific copy with real prices and BM/English voice matched to the audience — it reads honest and merchant-true on every site.",
+      "Coherent per-brand type and colour systems (retro agp, serif bakery kek, warm mamak, dark plum salon) — the palette and type-scale logic itself is a genuine strength.",
+      "WhatsApp-first conversion architecture: correct flow, correct placement moments (hero, after menu, closing band) — keep the intent while deduplicating the instances."
+    ]
+  },
+  "sites": [
+    {
+      "business_read": "Ayam Gepuk Panglima is a casual fried-chicken rice restaurant in Klang, and the page is a WhatsApp-ordering menu for everyday local customers, mostly on phones.",
+      "scores": {
+        "first_impression": 6,
+        "hierarchy": 7,
+        "typography": 6,
+        "colour": 7,
+        "layout_rhythm": 5,
+        "imagery": 4,
+        "content_design": 7,
+        "mobile_craft": 6,
+        "distinctiveness": 6,
+        "polish": 6
+      },
+      "verdict": "A confident, cohesive retro-style one-pager with a genuinely usable WhatsApp-first menu and honest, specific copy — upper-template quality. The biggest drag is that the entire food menu is 30+ identical text rows with no image slots anywhere in the layout, so nothing makes a hungry customer want the food.",
+      "strengths": [
+        "WhatsApp ordering is unmistakable: hero CTA, per-item 'Pesan' links, a sticky bottom bar on mobile, and a closing CTA — the conversion path is never more than a thumb away.",
+        "Warm cream/orange/black palette with offset-shadow cards fits a neighbourhood fried-chicken shop and is applied consistently across hero, info cards, FAQ and footer.",
+        "Copy is specific and honest: real prices for every item, container charge disclosed, free-refill condition stated, hours and full address easy to find."
+      ],
+      "issues": [
+        {
+          "severity": "high",
+          "area": "mobile_craft",
+          "where": "Mobile, mid-scroll (FAQ / Lokasi & Waktu)",
+          "problem": "The floating dark chat bubble sits directly on top of the 'LOKASI & WAKTU' section heading as the user scrolls, and it duplicates the sticky 'Pesan di WhatsApp' bar that is already fixed at the bottom of every screen.",
+          "fix": "Remove the floating chat bubble entirely and keep the sticky bar (or vice versa); if both must exist, raise the bubble at least 72px above the sticky bar and give it a 16px side/bottom inset."
+        },
+        {
+          "severity": "high",
+          "area": "mobile_craft",
+          "where": "Mobile menu rows, all menu sections",
+          "problem": "The only per-item action is a ~14px orange 'Pesan >' text link; the tap target is roughly 40x18px, well under the 44x44px thumb minimum, and it is the action users will tap 30 times on this page.",
+          "fix": "Make the entire menu row a tappable target that triggers the WhatsApp order (row min-height 56px), or replace the text link with a 44px-high outlined 'Pesan' button."
+        },
+        {
+          "severity": "high",
+          "area": "imagery",
+          "where": "Hero and Menu, both viewports",
+          "problem": "The layout contains no image slots at all: no hero photo area, no thumbnails for the signature sets, so even with merchant photos the food never appears and the menu stays a wall of text.",
+          "fix": "Add a hero image slot (~55vh on mobile, right column on desktop beside the headline) and 64–80px square thumbnails for the three highlighted 'Dari Menu Kami' sets at minimum; give the rest of the menu an optional 56px thumbnail slot per row."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Menu section, mobile (3+ screens) and desktop (2 columns)",
+          "problem": "30+ menu items are rendered as identical divider-only rows with the same weight and no visual anchors; on mobile it is roughly three full screens of undifferentiated text and users lose their place.",
+          "fix": "Vary the rhythm: keep the two-column desktop list but add a sticky sub-nav or anchor links per category, insert a highlighted card for the Signature set mid-list (it already has the yellow badge — promote it visually), and increase section spacing between category blocks to 48px on mobile."
+        },
+        {
+          "severity": "medium",
+          "area": "content_design",
+          "where": "Section order, both viewports",
+          "problem": "'Akan Datang' (coming-soon dishes) appears before 'Tentang Kami' and 'Lokasi & Waktu', so a first-time visitor sees future menu plans before learning who the business is and where it is.",
+          "fix": "Reorder to: Hero → Menu → Tentang Kami → Lokasi & Waktu → Soalan Lazim → Akan Datang (or fold Akan Datang into a slim strip above the footer)."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Desktop, Tentang Kami and Soalan Lazim sections",
+          "problem": "Both sections use a heading-left/content-right split that leaves a large dead zone: 'Tentang Kami' has an empty right column under four lines of text, and 'Soalan Lazim' has a tall blank area under the heading while all six FAQ rows stack in one narrow column.",
+          "fix": "For Soalan Lazim, run the accordion full-width or two-column; for Tentang Kami, place the opening-hours/address card or a photo in the freed column, or center the paragraph at a 65ch measure."
+        },
+        {
+          "severity": "low",
+          "area": "mobile_craft",
+          "where": "Mobile menu category chips ('Set Ayam / Set Seafood Krispy / …')",
+          "problem": "The chip row is clipped at the right edge ('Tambaha…') with no visual affordance that it scrolls horizontally, so users may never discover 'Minuman' and 'Special Drink' chips.",
+          "fix": "Add a right-edge fade or chevron, snap the active chip into view on scroll, and add 16px end padding so the last chip is fully reachable."
+        },
+        {
+          "severity": "low",
+          "area": "polish",
+          "where": "Mobile hero, 'Tahap Pedas' strip",
+          "problem": "The spice-level chips wrap unevenly — label plus one chip on the first line, two chips left-aligned on the next with a different left edge — making the strip look broken rather than deliberate.",
+          "fix": "Put the 'TAHAP PEDAS' label on its own line at 12px caps, then wrap the three chips below with consistent 8px gaps; or make the strip horizontally scrollable like the menu chips."
+        }
+      ],
+      "average": 6.0,
+      "site": "agp"
+    },
+    {
+      "business_read": "A phone repair and accessories shop (Mobile Hub Seremban) at Seremban Prima, selling screen/battery repairs, accessories and used phones, with WhatsApp quoting as the conversion path for local walk-in customers.",
+      "scores": {
+        "first_impression": 6,
+        "hierarchy": 6,
+        "typography": 7,
+        "colour": 6,
+        "layout_rhythm": 5,
+        "imagery": 4,
+        "content_design": 6,
+        "mobile_craft": 5,
+        "distinctiveness": 4,
+        "polish": 5
+      },
+      "verdict": "A disciplined, legible monochrome price-list site that reads as a competent generic template rather than a Seremban kedai telefon. The single biggest holdback is mobile: three competing floating CTAs pile up, overlap content and cover the Waze button, undermining an otherwise clear quote flow.",
+      "strengths": [
+        "Transparent RM pricing on every service row, repeated in a hero 'What we offer' card — exactly what a repair customer wants to see first",
+        "Consistent typographic system: letter-spaced eyebrow labels, heavy grotesque headings with short rule accents, right-aligned tabular prices",
+        "Location section is genuinely useful on mobile: address, hours, tap-to-call number, loaded map and Google Maps / Waze deep links"
+      ],
+      "issues": [
+        {
+          "severity": "high",
+          "area": "mobile_craft",
+          "where": "Mobile, scrolling (35–65%): floating actions",
+          "problem": "Three floating CTAs coexist — a green WhatsApp bubble, a dark chat bubble, and a full-width sticky 'Get a Quote' bar — and the green bubble overlaps the testimonial text ('replaced in an hour' is partially covered).",
+          "fix": "Keep exactly one sticky mobile action: the full-width bottom 'Get a Quote' bar. Remove both FABs on mobile, or keep a single WhatsApp FAB and drop the bar; never both."
+        },
+        {
+          "severity": "high",
+          "area": "mobile_craft",
+          "where": "Mobile, Location & Hours section",
+          "problem": "The sticky bottom 'Get a Quote' bar sits on top of the 'Navigate with Waze' button, clipping it mid-scroll with no way to read it comfortably.",
+          "fix": "Add bottom padding to the page equal to the sticky bar height (approx. 64px + safe-area inset) so the last content clears the bar; verify the Waze target remains fully tappable."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Mobile hero + Products, first two screens",
+          "problem": "The hero 'What we offer' card lists the same three services at the same prices as the Products section immediately below it — the first mobile scroll shows the identical price list twice.",
+          "fix": "On mobile, replace the hero card content with trust points (30-day warranty, walk-in while you wait, same-day repair) or hide the card; keep the price teaser desktop-only."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Desktop, 'Coming soon' section",
+          "problem": "Two small dashed chips sit in the top-left of a full-width, full-height section, leaving roughly 80% of the tile empty grey — it reads as unfinished rather than intentional.",
+          "fix": "Either promote this to a three-item roadmap row with short descriptions, or cut the section and append 'Coming soon: laptop repair, iPhone trade-in' as a one-line note under About."
+        },
+        {
+          "severity": "medium",
+          "area": "colour",
+          "where": "Hero paragraph and supporting copy, both viewports",
+          "problem": "Mid-grey body text (~#8a8a8a) on the off-white (#f0efed) hero background sits below comfortable reading contrast, and the same grey is used for the FAQ answer and 'Tap any service…' helper text.",
+          "fix": "Darken secondary text to around #4d4d4d (≥7:1 on the hero tint) and reserve the light grey for true tertiary labels like eyebrows."
+        },
+        {
+          "severity": "medium",
+          "area": "content_design",
+          "where": "Whole page",
+          "problem": "Every line of copy is English for an everyday Malaysian walk-in audience; nothing is in Bahasa Malaysia, and the social proof is a single testimonial with a generic 'D' avatar, which reads as placeholder rather than real customers.",
+          "fix": "Write key service names and CTAs in BM or bilingual ('Tukar Skrin iPhone – RM180', 'Dapatkan Sebut Harga'), and add 2–3 testimonials with first name and device repaired, or drop the section to a quote line in About."
+        },
+        {
+          "severity": "low",
+          "area": "hierarchy",
+          "where": "Desktop and mobile, 'Contact Us' section above footer",
+          "problem": "A full section containing only a heading, one subtitle and two buttons that duplicate CTAs already present in the header, hero, product rows and footer — the fourth repetition of the same pair on one page.",
+          "fix": "Replace with a short WhatsApp message-starter form (name + phone model + issue) or merge the buttons into the Location & Hours card and delete the section."
+        },
+        {
+          "severity": "low",
+          "area": "polish",
+          "where": "Products section, both viewports",
+          "problem": "Icon style is inconsistent: 'Get a Quote' uses a WhatsApp glyph, 'Call' a filled phone, map buttons filled pins, but quote links mix '›' chevrons with '→' arrows ('See all 9 →'), and prices use 'RM180.00' formatting that reads as e-commerce checkout rather than a repair menu.",
+          "fix": "Standardise on one arrow glyph for text links, and round menu prices to 'RM180' / 'RM120' to match how the shop actually quotes over the counter."
+        }
+      ],
+      "average": 5.4,
+      "site": "kedai_telefon"
+    },
+    {
+      "business_read": "A home bakery in Taman Melawati, Kuala Lumpur selling pandan gula melaka cakes, burnt cheesecake and desserts, with a WhatsApp-first ordering page for local Malay-speaking customers.",
+      "scores": {
+        "first_impression": 6,
+        "hierarchy": 8,
+        "typography": 7,
+        "colour": 7,
+        "layout_rhythm": 7,
+        "imagery": 3,
+        "content_design": 7,
+        "mobile_craft": 7,
+        "distinctiveness": 6,
+        "polish": 6
+      },
+      "verdict": "This is careful, restrained template-plus work: a coherent serif/sans system, honest copy, prices up front, and a WhatsApp flow repeated exactly where a customer needs it. The single biggest thing holding it back is that a bakery is sold with the eyes and this page, as rendered, is entirely text — no hero photo slot and no menu-item image architecture anywhere in the design.",
+      "strengths": [
+        "WhatsApp-first funnel is done properly: primary CTA in hero, after the menu, and in the contact section, each paired with visible prices and per-item 'Pesan' links.",
+        "Delivery banner is specific and honest — 2-day lead time, pickup option, RM10 KL fee — exactly the trust details small-bakery customers look for.",
+        "Consistent typographic system: serif display headings with short underline rules, green serif prices, generous 16px body; Malay copy reads naturally ('Tanpa pengawet', 'Macam mana nak buat pesanan?')."
+      ],
+      "issues": [
+        {
+          "severity": "high",
+          "area": "imagery",
+          "where": "Hero and Menu, both viewports",
+          "problem": "The entire page is text-only: the hero has no photo slot and menu rows have no thumbnail containers at all, so even when merchant photos exist there is nowhere for them to land. A cake business lives or dies on appetite appeal.",
+          "fix": "Reserve a 4:3 hero image beside the headline on desktop (below the CTA on mobile) and a 56–64px circular or square thumbnail at the left of every menu row; ship with warm neutral placeholder art so the skeleton never looks broken."
+        },
+        {
+          "severity": "medium",
+          "area": "mobile_craft",
+          "where": "Menu category tabs, 390px full-page tile",
+          "problem": "The tab strip clips 'Majlis' mid-word at the right edge with no fade or scroll hint, so the fourth category looks cut off rather than scrollable.",
+          "fix": "Either wrap tabs into two rows on mobile (they fit at ~4 per row), or keep the horizontal scroll but add a right-edge gradient fade plus 16px end padding and snap scrolling."
+        },
+        {
+          "severity": "medium",
+          "area": "mobile_craft",
+          "where": "Scrolling at 35% — floating chat bubble over Tentang Kami",
+          "problem": "The dark floating chat button sits directly on top of body copy ('Pak…' is obscured) and its generic dark circle icon is visually disconnected from the green WhatsApp branding used everywhere else.",
+          "fix": "Either restyle it as a green WhatsApp circle (#1e4d38, 48px, 16px from edges) consistent with the CTA, or replace it with a sticky bottom bar ('Pesan di WhatsApp', 56px) that appears after the user scrolls past the hero — and pad the page bottom so it never covers text."
+        },
+        {
+          "severity": "medium",
+          "area": "polish",
+          "where": "Hubungi Kami form, both viewports",
+          "problem": "Inputs are near-invisible: cream fill (#f4ede1-ish) on a white card with no border, and no placeholder examples, so fields read as decorative blocks rather than editable.",
+          "fix": "Add a 1px border (#d9d2c6) around each field, keep the cream fill only on focus, and add placeholders: '012-345 6789' for phone and 'Contoh: 1 kek pandan untuk 12 Ogos' for the message."
+        },
+        {
+          "severity": "medium",
+          "area": "hierarchy",
+          "where": "Menu section while scrolling, mobile",
+          "problem": "Deep in a long menu there is no persistent order action — the customer must scroll back to a 'Pesan' link or the mid-page button; the only floating element is an ambiguous chat bubble.",
+          "fix": "Show a sticky bottom CTA ('Pesan di WhatsApp', full-width minus 16px margins, 52–56px tall) once the hero CTA scrolls out of view, and hide it near the contact section to avoid double buttons."
+        },
+        {
+          "severity": "low",
+          "area": "layout_rhythm",
+          "where": "Menu — Dessert and Majlis sections, desktop",
+          "problem": "The two-column menu grid leaves the entire right column empty for Dessert (1 item) and Majlis (1 item), producing large dead zones before the CTA and breaking the rhythm established by the full Kek Whole grid.",
+          "fix": "Let short categories collapse to a single full-width compact list (title, price, 'Pesan' on one line), or merge Dessert + Majlis into one two-column band."
+        },
+        {
+          "severity": "low",
+          "area": "content_design",
+          "where": "Footer and FAQ, both viewports",
+          "problem": "'QR / Bayaran online' is a cryptic chip with no explanation, and no ordering hours / cut-off time ('tempahan 2 hari awal' but no 'order before X') appear anywhere on the page.",
+          "fix": "Rename the chip to 'QR untuk bayaran' and surface the QR inside the 'Apakah cara bayaran' FAQ answer; add one line under the delivery banner, e.g. 'Tempahan sebelum 5 petang, Isnin–Sabtu'."
+        },
+        {
+          "severity": "low",
+          "area": "typography",
+          "where": "Hero subheading, both viewports",
+          "problem": "The grey intro line ('Kek Mak Teh membuat kek dan dessert…') on the pale mint background is borderline for body-text contrast and reads washed out on a phone in daylight.",
+          "fix": "Darken the paragraph colour from the current mid-grey to around #4a4f4a (≥7:1 on the mint) while keeping the eyebrow label lighter."
+        }
+      ],
+      "average": 6.4,
+      "site": "kek"
+    },
+    {
+      "business_read": "A 24-hour mamak restaurant in SS2 Petaling Jaya with a simple WhatsApp-ordering page for locals, primarily on phones.",
+      "scores": {
+        "first_impression": 6,
+        "hierarchy": 7,
+        "typography": 7,
+        "colour": 7,
+        "layout_rhythm": 6,
+        "imagery": 3,
+        "content_design": 8,
+        "mobile_craft": 6,
+        "distinctiveness": 6,
+        "polish": 6
+      },
+      "verdict": "Coherent, well-localised template work with a believable mamak palette and genuinely specific Malay copy, but it reads as a menu spreadsheet rather than a restaurant — the single biggest holdback is the complete absence of food photography anywhere in the layout. Fix imagery and the small tap targets and this moves from acceptable to good.",
+      "strengths": [
+        "Copy is genuinely local and specific: 'Set sarapan roti canai + teh tarik RM5.00 setiap hari sebelum 10 pagi', 18 real dishes with prices, delivery terms (5km, RM3.00), COD badge — no filler text anywhere.",
+        "Terracotta/yellow/cream/black palette fits a mamak identity and the yellow promo banner has strong contrast and real promotional punch.",
+        "Mobile menu browsing is well handled: sticky category pills (Roti/Nasi/Mee/Minuman) pinned under the header while scrolling, so a 20-item list stays navigable on a phone."
+      ],
+      "issues": [
+        {
+          "severity": "high",
+          "area": "imagery",
+          "where": "Hero, menu and promo sections, both viewports",
+          "problem": "The layout reserves no space for photography at all — no hero photo, no dish thumbnails, no promo image. For a food business this is a structural design gap, not just missing assets; nothing makes roti canai or teh tarik look appetising.",
+          "fix": "Add a photo slot in the hero (right of the headline on desktop, a 16:10 image under the CTA on mobile), 64–72px thumbnails beside each menu row, and a photo inside the promo banner. Build with tasteful gradient placeholders so the layout holds before real photos arrive."
+        },
+        {
+          "severity": "medium",
+          "area": "mobile_craft",
+          "where": "Fixed chat bubble, mid-page scroll (~65%)",
+          "problem": "The floating black chat FAB sits directly on top of the 'Lokasi & Waktu' section heading as the user scrolls, covering content; combined with sticky header, sticky category pills and the sticky bottom WhatsApp bar, four layers of chrome eat the viewport.",
+          "fix": "Raise the FAB to bottom: 88px (clear of the sticky bar) and inset it right: 16px so it never overlaps left-aligned headings; better, drop the redundant chat FAB entirely since the sticky bottom bar already opens WhatsApp."
+        },
+        {
+          "severity": "medium",
+          "area": "mobile_craft",
+          "where": "Menu item rows, mobile",
+          "problem": "The per-item 'Pesanan >' action is roughly 12px text with no padding — far below a 44px thumb target, and it is the only way to order a specific dish.",
+          "fix": "Make the entire menu row tappable (name + price + action) with the WhatsApp link, and render the action as a pill button with 36–40px height; keep 'RM2.50' and 'Pesanan' as separate stacked elements with 4px gap."
+        },
+        {
+          "severity": "medium",
+          "area": "hierarchy",
+          "where": "Whole page, both viewports",
+          "problem": "The WhatsApp CTA appears six times (header, hero, promo-adjacent, mid-menu, FAQ footer, contact band, sticky bar). The repetition dilutes urgency and makes the page feel like it doesn't trust its own primary action.",
+          "fix": "Keep it in the hero, the sticky mobile bar, and the closing 'Hubungi Kami' band. Remove the mid-menu duplicate (the sticky bar already covers that moment) and the FAQ inline link can become plain text with the phone number."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Desktop menu, Roti / Mee / Minuman sections",
+          "problem": "Two-column menu splits leave ragged dead space: Roti is 3 items left / 2 right, Mee 2/2 with a wide empty band under, Minuman 4/2 — the right column breaks at different heights in every section, making the page look unfinished at 1280px.",
+          "fix": "Balance items across columns (3/2 with the second column top-aligned is fine, but equalise row heights) or switch to a 3-column grid at ≥1024px for drinks; also give each price column a fixed width so 'RM1.50' and 'Pesanan' align across rows instead of running together."
+        },
+        {
+          "severity": "low",
+          "area": "polish",
+          "where": "Testimonials, 'Kata pelanggan kami'",
+          "problem": "Card three (Encik Rahman) has no star rating while cards one and two show 5 and 4 stars — reads as a broken component rather than intentional. Cards are also cream-on-cream with only a faint shadow, so they barely separate from the section background.",
+          "fix": "Give every testimonial a rating or remove stars from all; either darken the card fill one step (e.g. #FBEBC8 on #FDF6E3) or add a 1px warm border at 15% opacity for clear card edges."
+        },
+        {
+          "severity": "low",
+          "area": "colour",
+          "where": "Section headings, both viewports",
+          "problem": "Two competing accent systems: yellow underlines under 'Menu', 'Tentang Kami', etc., but terracotta for every other accent (buttons, prices, icons, FAQ chevrons). The yellow reads as an unexplained second brand colour.",
+          "fix": "Pick one rule: terracotta for interactive elements and yellow for decorative markers is acceptable, but then use the yellow underline consistently on ALL section headings (the hero eyebrow uses a terracotta dash instead) — audit and align."
+        }
+      ],
+      "average": 6.2,
+      "site": "mamak"
+    },
+    {
+      "business_read": "A budget-friendly Malay women's hair salon in Seksyen 7, Shah Alam (muslimah, private room, women stylists) whose page exists to get phone visitors to book a slot via WhatsApp.",
+      "scores": {
+        "first_impression": 6,
+        "hierarchy": 7,
+        "typography": 6,
+        "colour": 6,
+        "layout_rhythm": 6,
+        "imagery": 3,
+        "content_design": 7,
+        "mobile_craft": 6,
+        "distinctiveness": 5,
+        "polish": 6
+      },
+      "verdict": "Solid, competent dark-coral template work with unusually good pricing content, but visually it is a generic dark SaaS layout wearing salon colours, and the page contains no imagery structure at all for a business where customers book based on how hair looks. The biggest single flaw is the total absence of photos or even photo slots in a salon's page.",
+      "strengths": [
+        "Prices are the hero content: an 'Antara Tawaran Kami' card sits in the first screen on both viewports, and every service row pairs name, RM price, and a 'Tempah' action — exactly what a price-checking Malaysian customer wants.",
+        "Copy is specific and colloquial in BM ('salon muslimah, ruang privasi penuh, stylist wanita berpengalaman 10 tahun', 'Macam mana nak buat tempahan'), with honest operational facts (tutup Isnin, walk-in dialu-alukan) easy to find.",
+        "Booking funnel is coherent: the same coral WhatsApp CTA recurs at hero, end of price list, and contact, backed by a form with phone and address repeated in footer."
+      ],
+      "issues": [
+        {
+          "severity": "high",
+          "area": "imagery",
+          "where": "Entire page, both viewports",
+          "problem": "There is no imagery anywhere and no image containers in the layout — a salon page built entirely from text rows, pills and cards. Even accounting for offline build, the generator never created a gallery/work section, so there is nothing for merchant photos to fill.",
+          "fix": "Add a 3-up work gallery (square crops, 1:1, ~120px tall on mobile, 4:3 grid on desktop) between the hero and Servis & Harga, plus a storefront/interior shot beside 'Tentang Kami' to support the 'ruang privasi' claim."
+        },
+        {
+          "severity": "high",
+          "area": "mobile_craft",
+          "where": "Sticky header, mobile scroll views (35% and 65%)",
+          "problem": "While scrolling on a phone the persistent chrome is only logo + hamburger; the 'Tempah Temujanji' action disappears after the hero, so a visitor deep in the price list or FAQ has to scroll back or hunt for a row-level 'Tempah'. Desktop keeps the CTA pinned in the nav; mobile — the primary audience — does not.",
+          "fix": "Add a fixed bottom action bar on mobile (56–64px tall, full-width coral 'Tempah via WhatsApp' with 16px side margins and safe-area padding), or place a compact CTA button in the sticky header instead of the bare hamburger."
+        },
+        {
+          "severity": "medium",
+          "area": "hierarchy",
+          "where": "Servis & Harga — 'Rambut / Rawatan / Solekan' pills, both viewports",
+          "problem": "The three pills are styled as filters or tabs but all three sections render below in full regardless; they are decorative buttons that create a false affordance right where the customer is trying to scan prices.",
+          "fix": "Make them functional: either anchor-scroll with a scrollspy active state (coral fill on active pill) or actually filter the list. If they are anchors, label the visual state clearly and offset scroll for the sticky header."
+        },
+        {
+          "severity": "medium",
+          "area": "colour",
+          "where": "'Hubungi Kami' section, full-bleed coral, both viewports",
+          "problem": "An entire viewport of saturated coral (#F05-ish) with inverted black-on-coral buttons is a jarring tonal break from the dark plum page; the accent colour that should mark actions is used as a wall, so neither the coral form submit nor the dark WhatsApp button reads as primary.",
+          "fix": "Keep the section dark like the rest and reserve coral for the buttons, or use a much quieter coral tint (10–15% overlay) for the band; make the WhatsApp CTA the single solid coral button and demote the phone and submit buttons to outlined styles."
+        },
+        {
+          "severity": "medium",
+          "area": "layout_rhythm",
+          "where": "Desktop hero (1280px)",
+          "problem": "Hero content ends around 460px but the section runs roughly 200px further as an empty plum band before 'Servis & Harga' — a dead zone that makes the first scroll feel broken and wastes the most valuable screen real estate.",
+          "fix": "Reduce hero bottom padding to ~64–80px so the next section heading peeks above the fold, or fill the space with the trust strip (hours, location, privasi badges) at larger scale."
+        },
+        {
+          "severity": "medium",
+          "area": "typography",
+          "where": "Hero meta line and body copy, mobile",
+          "problem": "The '10 pagi - 8 malam, tutup Isnin | Shah Alam' line is ~13px muted grey on plum and crammed onto one 390px line next to two icons; it is the most decision-critical factual line and the hardest to read on the page.",
+          "fix": "Set it at 14–15px with a lighter grey (aim for ≥4.5:1 on the plum background) and stack into two lines (hours, then location) with 8px vertical gap on mobile."
+        },
+        {
+          "severity": "low",
+          "area": "content_design",
+          "where": "FAQ first item, 'Macam mana nak buat tempahan'",
+          "problem": "The open-by-default answer says 'Tekan butang WhatsApp di laman ini' but no floating WhatsApp button is visible anywhere in the captured views — the copy points at a UI element that may not exist.",
+          "fix": "Embed the instruction as an inline link ('Tempah di sini' linking to the WhatsApp URL) instead of referring to an external button."
+        },
+        {
+          "severity": "low",
+          "area": "polish",
+          "where": "Lokasi & Waktu, mobile",
+          "problem": "The map on mobile renders as a thin sliver (~60px visible) directly under the sticky header before the 'Buka di Google Maps / Waze' buttons, too short to orient anyone.",
+          "fix": "Give the mobile map a fixed height of 180–220px with rounded corners matching the info card, ordered above or below the address card with 16px gap."
+        }
+      ],
+      "average": 5.8,
+      "site": "salon"
+    }
+  ]
+}

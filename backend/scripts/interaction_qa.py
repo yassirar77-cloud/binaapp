@@ -69,6 +69,23 @@ def _scroll(page, y):
     page.wait_for_timeout(250)
 
 
+def _top(page):
+    """Scroll to the very top and make sure it stayed there."""
+    for _ in range(3):
+        _scroll(page, 0)
+        if page.evaluate("scrollY") == 0:
+            return
+    raise AssertionError(f"could not stay at the top of the page (scrollY {page.evaluate('scrollY')})")
+
+
+def _settle(page):
+    """Let the float guard judge the floats where they are now (it re-checks
+    on resize), and let their fade finish, before reading their state."""
+    page.wait_for_timeout(400)
+    page.evaluate("window.dispatchEvent(new Event('resize'))")
+    page.wait_for_timeout(500)
+
+
 def _popup_url(context, page, action):
     with context.expect_page(timeout=5000) as info:
         action()
@@ -79,6 +96,9 @@ def _popup_url(context, page, action):
         pass
     url = new.url
     new.close()
+    # the customer comes back from WhatsApp: the page is the front tab again
+    # (a background tab gets no animation frames, which the float guard uses)
+    page.bring_to_front()
     return url
 
 
@@ -87,6 +107,7 @@ def check_site(browser, html: Path, vp: str):
     context = browser.new_context(viewport={"width": w, "height": h}, has_touch=phone, is_mobile=phone)
     context.route(re.compile(r"https://(wa\.me|api\.whatsapp\.com)/.*"), lambda r: r.fulfill(status=200, body="wa"))
     page = context.new_page()
+    page.set_default_timeout(5000)
     page.on("dialog", lambda d: d.accept())
     run = Run()
     _goto(page, html)
@@ -102,10 +123,20 @@ def check_site(browser, html: Path, vp: str):
         small = [r["name"] for r in rows if r["rowH"] < 44 or r["btnH"] < 44 or r["btnW"] < 44]
         run.ok("row_tap", not small, f"rows/buttons under 44px: {small[:3]}")
         for idx in sorted({0, len(rows) // 2, len(rows) - 1}):
-            name_el = page.locator(".bmf-list .bmf-card").nth(idx).locator(".bmf-name")
-            name_el.scroll_into_view_if_needed()
-            page.wait_for_timeout(150)
-            act = (lambda: name_el.tap()) if phone else (lambda: name_el.click())
+            # Put the row mid-screen (clear of the sticky category strip and
+            # the order bar), then tap where a finger would: on the NAME's
+            # pixels. The row's own link covers the name by design, so the
+            # element under the finger must be that row's link.
+            pt = page.evaluate("""(i) => { const c = document.querySelectorAll('.bmf-list .bmf-card')[i];
+                const n = c.querySelector('.bmf-name'); const r0 = n.getBoundingClientRect();
+                window.scrollTo({top: r0.top + scrollY - innerHeight / 2, behavior: 'instant'});
+                const r = n.getBoundingClientRect(); const x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2;
+                const hit = document.elementFromPoint(x, y);
+                return {x, y, own: !!hit && hit === c.querySelector('.bmf-order')}; }""", idx)
+            page.wait_for_timeout(400)
+            if not run.ok("row_tap", pt["own"], f"the name of '{rows[idx]['name']}' is not covered by its row's link"):
+                continue
+            act = (lambda: page.touchscreen.tap(pt["x"], pt["y"])) if phone else (lambda: page.mouse.click(pt["x"], pt["y"]))
             try:
                 url = _popup_url(context, page, act)
             except Exception as e:
@@ -152,13 +183,22 @@ def check_site(browser, html: Path, vp: str):
         return {exists: !!bar, on: document.documentElement.classList.contains('bs-bar-on'),
                 barShown: !!cs && cs.display !== 'none' && cs.visibility === 'visible',
                 chatShown: !!cc && cc.visibility !== 'hidden' && parseFloat(cc.opacity) > 0.5,
+                chatAway: !!chat && chat.classList.contains('binaapp-float-away'),
+                chat: !chat ? 'none' : (cc.visibility !== 'hidden' && parseFloat(cc.opacity) > 0.5) ? 'shown' : chat.classList.contains('binaapp-float-away') ? 'away' : 'hidden',
                 barTop: bar ? bar.getBoundingClientRect().top : 0}; }"""
     has_bar = page.evaluate("!!document.getElementById('bs-orderbar')")
     if has_bar and phone:
-        _scroll(page, 0)
+        # start clean: no focused row from the keyboard check (focus can pull
+        # the scroll position), back at the very top
+        page.evaluate("document.activeElement && document.activeElement.blur()")
+        _top(page)
+        _settle(page)
         s = page.evaluate(state)
-        run.ok("order_bar", not s["barShown"], "bar visible on the first screen")
-        run.ok("order_bar", s["chatShown"], "chat button hidden on the first screen")
+        first_chat = s["chat"]
+        run.ok("order_bar", not s["barShown"] and not s["on"], "bar visible on the first screen")
+        # On the first screen the chat is shown, unless the float guard steps
+        # it aside for content under it (a price, a link): that is allowed.
+        run.ok("order_bar", s["chatShown"] or s["chatAway"], "chat button hidden on the first screen")
         menu_y = page.evaluate("(() => { const e = document.querySelector('.bmf-list .bmf-card'); return e ? e.getBoundingClientRect().top + scrollY : 0 })()")
         if menu_y:
             _scroll(page, menu_y - 200)
@@ -190,10 +230,13 @@ def check_site(browser, html: Path, vp: str):
             last = page.evaluate("""() => { const f = document.querySelector('footer, .bs-footer'); const els = f ? f.querySelectorAll('a, p, li, span') : [];
                 let m = 0; els.forEach(e => { const r = e.getBoundingClientRect(); if (r.height) m = Math.max(m, r.bottom); }); return m; }""")
             run.ok("order_bar", last <= s["barTop"] + 1, f"bar covers the end of the page ({last:.0f} > {s['barTop']:.0f})")
-        _scroll(page, 0)
-        page.wait_for_timeout(300)
+        _top(page)
+        _settle(page)
         s = page.evaluate(state)
-        run.ok("order_bar", s["chatShown"] and not s["barShown"], "chat button not back after the bar went away")
+        # Back on the first screen, with no further scrolling: the chat is as
+        # it was on arrival (shown, or stepping aside for the same content).
+        run.ok("order_bar", not s["barShown"] and s["chat"] == first_chat,
+               f"chat button not back after the bar went away ({s['chat']}, was {first_chat})")
     elif has_bar:
         _scroll(page, 1500)
         run.ok("order_bar", not page.evaluate(state)["barShown"], "bar shown on desktop")

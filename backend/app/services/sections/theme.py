@@ -708,12 +708,21 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 #menu .binaapp-menu-block .bmf-list .bmf-order{grid-column:2;grid-row:1 / span 4;align-self:center;justify-content:center;min-width:2.75rem;min-height:2.75rem;padding:0 1rem;border:1.5px solid var(--primary-color);border-radius:var(--btn-radius);background:transparent;color:var(--primary-color);font-size:.88rem;font-weight:700;gap:.45rem;box-shadow:none;-webkit-tap-highlight-color:transparent;transition:background-color .15s ease,color .15s ease,transform .1s ease}
 /* the whole row is the tap target (at least 56px tall) */
 #menu .binaapp-menu-block .bmf-list .bmf-order::before{content:"";position:absolute;inset:0}
+/* ...and the row's text is not a tap target of its own. A phone adjusts a
+   tap to the nearest node that looks tappable; left in hit-testing, the name
+   can win that and swallow the click (seen in Chromium touch emulation). */
+#menu .binaapp-menu-block .bmf-list .bmf-card:has(.bmf-order) .bmf-body > :not(.bmf-foot),#menu .binaapp-menu-block .bmf-list .bmf-card:has(.bmf-order) .bmf-price{pointer-events:none}
 #menu .binaapp-menu-block .bmf-list .bmf-order::after{content:"";order:-1;flex:0 0 auto;width:1.05rem;height:1.05rem;background:currentColor;-webkit-mask:url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Cpath d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.4-.5.3-.5c.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5 2.5 1 3 .8 3.6.7.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.2-.3-.3-.6-.4zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/%3E%3C/svg%3E') center/contain no-repeat;mask:url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Cpath d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.4-.5.3-.5c.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5 2.5 1 3 .8 3.6.7.6-.1 1.8-.7 2-1.4.2-.7.2-1.3.2-1.4-.1-.2-.3-.3-.6-.4zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/%3E%3C/svg%3E') center/contain no-repeat}
 #menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible{outline:0}
-#menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible::before{outline:2px solid var(--primary-color);outline-offset:2px;border-radius:.35rem}
+#menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible::before{inset:0 -.6rem;outline:2px solid var(--primary-color);outline-offset:2px;border-radius:.35rem}
 /* pressed and focused: the button fills, the row tints */
 #menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible,#menu .binaapp-menu-block .bmf-list .bmf-order:active{background:var(--primary-color);color:var(--on-primary)}
-#menu .binaapp-menu-block .bmf-list .bmf-order:active{transform:scale(.97)}
+/* no transform and no filter on the link, in any state: either makes the
+   link the containing block of its own ::before, so the row-wide overlay
+   would shrink to the button the moment a finger lands (a tap sets :hover
+   and :active) and the click would hit the row's text instead. Found by
+   scripts/interaction_qa.py; the base menu CSS brightens on :hover. */
+#menu .binaapp-menu-block .bmf-list .bmf-order,#menu .binaapp-menu-block .bmf-list .bmf-order:hover,#menu .binaapp-menu-block .bmf-list .bmf-order:active,#menu .binaapp-menu-block .bmf-list .bmf-order:focus-visible{transform:none;filter:none}
 #menu .binaapp-menu-block .bmf-list .bmf-card:has(.bmf-order:active){background:var(--tint-2);box-shadow:0 0 0 .5rem var(--tint-2)}
 #menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature .bmf-name{color:var(--primary-color)}
 #menu .binaapp-menu-block .bmf-name.bmf-name-long{font-size:.95rem;line-height:1.3}
