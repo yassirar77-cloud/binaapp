@@ -355,18 +355,46 @@ def _fetch_chat_messages(
 # REST API ENDPOINTS
 # =====================================================
 
-# Starting conversations: a page visitor opens a handful at most.
+# Starting conversations: a page visitor opens a handful at most. Counted
+# per restaurant and address together, so the visitors of one restaurant
+# do not use up another's allowance when they share an address; the
+# address alone has a wider ceiling.
 conversation_start_limit = Limit("chat-conversation-start", cap=20, window_seconds=3600)
 conversation_start_daily_limit = Limit("chat-conversation-start-day", cap=60, window_seconds=86400)
+conversation_start_address_limit = Limit("chat-conversation-start-address", cap=60, window_seconds=3600)
+conversation_start_address_daily_limit = Limit("chat-conversation-start-address-day", cap=200, window_seconds=86400)
 # Picking a conversation up again by phone number: the same number again
-# is free, walking through numbers is not.
+# is free, walking through numbers is not. Kept small per restaurant and
+# address, with a ceiling per address across restaurants.
 conversation_resume_limit = DistinctLimit("chat-conversation-resume", cap=5, window_seconds=600)
 conversation_resume_daily_limit = DistinctLimit("chat-conversation-resume-day", cap=30, window_seconds=86400)
+conversation_resume_address_limit = DistinctLimit("chat-conversation-resume-address", cap=15, window_seconds=600)
+conversation_resume_address_daily_limit = DistinctLimit("chat-conversation-resume-address-day", cap=60, window_seconds=86400)
 
 
-def _pace_conversation_start(request: Request) -> None:
+def _site_scope(request: Request, website_id: Any) -> str:
     address = client_address(request)
-    enforce((conversation_start_limit, address), (conversation_start_daily_limit, address))
+    if chat_roles.is_uuid(website_id):
+        return scope_key(site=website_id, ip=address)
+    return scope_key(unscoped=address)  # nothing to count under but the address
+
+
+def _pace_conversation_start(request: Request, website_id: Any = None) -> None:
+    address = scope_key(ip=client_address(request))
+    enforce((conversation_start_address_limit, address), (conversation_start_address_daily_limit, address))
+    site = _site_scope(request, website_id)
+    enforce((conversation_start_limit, site), (conversation_start_daily_limit, site))
+
+
+def _pace_conversation_resume(request: Request, website_id: Any, phone: str) -> None:
+    address = scope_key(ip=client_address(request))
+    across = scope_key(site=website_id, phone=phone)
+    enforce_distinct(
+        (conversation_resume_address_limit, address, across),
+        (conversation_resume_address_daily_limit, address, across),
+    )
+    site = _site_scope(request, website_id)
+    enforce_distinct((conversation_resume_limit, site, phone), (conversation_resume_daily_limit, site, phone))
 
 
 @router.post("/conversations/create")
@@ -374,7 +402,7 @@ async def create_conversation(request: CreateConversationRequest, http_request: 
     """Create a new chat conversation for an order"""
     import re
 
-    _pace_conversation_start(http_request)
+    _pace_conversation_start(http_request, request.website_id)
     try:
         supabase = get_supabase()
 
@@ -1493,7 +1521,6 @@ async def create_or_get_phone_conversation(data: ConversationCreate, request: Re
 
         customer_id = f"customer_{data.customer_phone}"
         passes = chat_roles.passes_of(request)
-        address = client_address(request)
 
         # Check if conversation exists for this phone + website
         existing = supabase.table('chat_conversations')\
@@ -1513,16 +1540,12 @@ async def create_or_get_phone_conversation(data: ConversationCreate, request: Re
                 )
 
         if candidates and not chat_roles.pass_required():
-            phone = scoped_access.canonical_phone(data.customer_phone)
-            enforce_distinct(
-                (conversation_resume_limit, address, phone),
-                (conversation_resume_daily_limit, address, phone),
-            )
+            _pace_conversation_resume(request, data.website_id, scoped_access.canonical_phone(data.customer_phone))
             conv = candidates[0]
             return _phone_conversation_reply(conv, conv.get("customer_id") or customer_id, None)
 
         # Create new conversation
-        enforce((conversation_start_limit, address), (conversation_start_daily_limit, address))
+        _pace_conversation_start(request, data.website_id)
         website = supabase.table("websites").select("id").eq("id", data.website_id).limit(1).execute()
         if not website.data:
             raise HTTPException(status_code=404, detail="Website not found")

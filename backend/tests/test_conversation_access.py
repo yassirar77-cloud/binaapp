@@ -32,6 +32,7 @@ from app.middleware import subdomain
 from app.services import chat_roles
 from tests.test_customer_rider_access import (  # noqa: F401 — fixtures
     CONVERSATION_ID,
+    OTHER_ADDRESS,
     OTHER_OWNER,
     OTHER_RIDER,
     OTHER_WEBSITE_ID,
@@ -42,6 +43,7 @@ from tests.test_customer_rider_access import (  # noqa: F401 — fixtures
     WEBSITE_ID,
     api,
     db,
+    shared,
 )
 
 SECOND_CONVERSATION_ID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -60,8 +62,11 @@ def _with_pass(*conversation_ids):
 def _fresh_limits(monkeypatch):
     monkeypatch.delenv("CHAT_PASS_REQUIRED", raising=False)
     for limit in (chat_ep.conversation_start_limit, chat_ep.conversation_start_daily_limit,
+                  chat_ep.conversation_start_address_limit, chat_ep.conversation_start_address_daily_limit,
                   chat_ep.conversation_resume_limit, chat_ep.conversation_resume_daily_limit,
-                  chat_ep.chat_upload_limit, chat_ep.chat_upload_daily_limit):
+                  chat_ep.conversation_resume_address_limit, chat_ep.conversation_resume_address_daily_limit,
+                  chat_ep.chat_upload_limit, chat_ep.chat_upload_daily_limit,
+                  chat_ep.chat_upload_address_limit, chat_ep.chat_upload_address_daily_limit):
         limit.reset()
     chat_ep.manager.active_connections.clear()
     yield
@@ -142,10 +147,10 @@ class TestConversationPass:
 # 2. Starting a conversation
 # ---------------------------------------------------------------------------
 
-def _start(api, **overrides):
+def _start(api, headers=None, **overrides):
     body = {"website_id": WEBSITE_ID, "customer_name": "Aisyah", "customer_phone": "0111111111"}
     body.update(overrides)
-    return api.post("/api/v1/chat/conversations/create", json=body)
+    return api.post("/api/v1/chat/conversations/create", json=body, headers=headers or {})
 
 
 def _open_by_phone(api, headers=None, **overrides):
@@ -189,6 +194,32 @@ class TestStartingAConversation:
         assert _open_by_phone(api, customer_phone="0199999999").status_code == 429
         assert api.post("/api/chat/conversations", json={
             "website_id": WEBSITE_ID, "customer_name": "A", "customer_phone": "0188888888"}).status_code == 429
+
+    def test_visitors_of_another_restaurant_behind_the_same_address_are_not_affected(self, shared, db):
+        cap = chat_ep.conversation_start_limit.cap
+        assert [_start(shared, customer_phone=f"01{n:08d}").status_code for n in range(cap)] == [200] * cap
+        assert _start(shared, customer_phone="0199999999").status_code == 429
+        assert _start(shared, website_id=OTHER_WEBSITE_ID, customer_phone="0199999999").status_code == 200
+        assert _open_by_phone(shared, website_id=OTHER_WEBSITE_ID, customer_phone="0188888888").status_code == 200
+        assert shared.post("/api/chat/conversations", json={
+            "website_id": OTHER_WEBSITE_ID, "customer_name": "A", "customer_phone": "0177777777"}).status_code == 200
+
+    def test_one_address_still_has_a_ceiling_across_restaurants(self, shared, db):
+        ceiling = chat_ep.conversation_start_address_limit.cap
+        per_site = chat_ep.conversation_start_limit.cap
+        sites = [str(uuid.uuid4()) for _ in range(ceiling // per_site + 1)]
+        for site in sites:
+            db.tables["websites"].append({"id": site, "user_id": OWNER_ID, "business_name": "Kedai"})
+        codes = [_start(shared, website_id=sites[n // per_site], customer_phone=f"01{n:08d}").status_code
+                 for n in range(ceiling + 1)]
+        assert codes[:-1] == [200] * ceiling and codes[-1] == 429
+        assert _start(shared, OTHER_ADDRESS, website_id=sites[-1], customer_phone="0166666666").status_code == 200
+
+    def test_naming_restaurants_that_do_not_exist_earns_no_extra_allowance(self, shared, db):
+        ceiling = chat_ep.conversation_start_address_limit.cap
+        codes = [_start(shared, website_id=str(uuid.uuid4())).status_code for _ in range(ceiling + 1)]
+        assert codes[:-1] == [404] * ceiling and codes[-1] == 429
+        assert len(db.tables["chat_conversations"]) == 1
 
     def test_an_unknown_restaurant_gets_no_conversation(self, api, db):
         assert _open_by_phone(api, website_id=str(uuid.uuid4()), customer_phone="0144444444").status_code == 404
@@ -245,6 +276,40 @@ class TestComingBackByPhone:
         assert codes == [200] * 5 + [429] * 2
         # The same number again is never slowed down.
         assert [_open_by_phone(api, customer_phone="0170000000").status_code for _ in range(10)] == [200] * 10
+
+    def _returning_customers(self, db, website_id, prefix, count):
+        phones = [f"{prefix}{n:04d}" for n in range(count)]
+        for phone in phones:
+            db.tables["chat_conversations"].append({
+                "id": str(uuid.uuid4()), "website_id": website_id, "customer_phone": phone, "status": "active"})
+        return phones
+
+    def test_returning_customers_of_two_restaurants_behind_one_address(self, shared, db):
+        cap = chat_ep.conversation_resume_limit.cap
+        here = self._returning_customers(db, WEBSITE_ID, "017100", cap + 1)
+        there = self._returning_customers(db, OTHER_WEBSITE_ID, "017200", cap)
+        assert [_open_by_phone(shared, customer_phone=p).status_code for p in here] == [200] * cap + [429]
+        # The other restaurant's customers still get back in, and no
+        # second conversation is opened for them.
+        before = len(db.tables["chat_conversations"])
+        assert [_open_by_phone(shared, website_id=OTHER_WEBSITE_ID, customer_phone=p).status_code
+                for p in there] == [200] * cap
+        assert len(db.tables["chat_conversations"]) == before
+
+    def test_walking_through_numbers_across_restaurants_meets_the_address_ceiling(self, shared, db):
+        ceiling = chat_ep.conversation_resume_address_limit.cap
+        per_site = chat_ep.conversation_resume_limit.cap
+        sites = [str(uuid.uuid4()) for _ in range(ceiling // per_site + 1)]
+        tries = []
+        for i, site in enumerate(sites):
+            db.tables["websites"].append({"id": site, "user_id": OWNER_ID})
+            tries += [(site, p) for p in self._returning_customers(db, site, f"0173{i:02d}", per_site)]
+        codes = [_open_by_phone(shared, website_id=site, customer_phone=p).status_code
+                 for site, p in tries[:ceiling + 1]]
+        assert codes[:-1] == [200] * ceiling and codes[-1] == 429
+        # Another address is not affected.
+        site, phone = tries[ceiling]
+        assert _open_by_phone(shared, OTHER_ADDRESS, website_id=site, customer_phone=phone).status_code == 200
 
 
 # ---------------------------------------------------------------------------

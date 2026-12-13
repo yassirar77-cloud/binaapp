@@ -5576,7 +5576,11 @@ async def create_chat_conversation(request: Request):
     """
     logger.info("💬 [Chat] Creating new conversation...")
     from app.api.v1.endpoints.chat import _pace_conversation_start
-    _pace_conversation_start(request)
+    try:
+        requested_site = (await request.json()).get("website_id")
+    except Exception:
+        requested_site = None
+    _pace_conversation_start(request, requested_site)
 
     if not supabase:
         logger.error("❌ [Chat] Supabase not connected")
