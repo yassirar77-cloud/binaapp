@@ -11,6 +11,10 @@ page. This module rebuilds the order from the restaurant's own records:
   * the delivery fee comes from the website's delivery zones or settings;
     when those records do not settle it, the order is refused, never
     priced with a fee nobody chose;
+  * a restaurant that has no menu rows, or no fee on record, is priced from
+    the menu and zones of its own published page AS STORED ON THE SERVER
+    (what the restaurant typed when it built the site), never from what
+    the browser says that page contains;
   * subtotal and total are computed here.
 
 Everything is pure (rows in, numbers out) so it can be tested without a
@@ -19,6 +23,7 @@ database.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from dataclasses import dataclass
@@ -51,7 +56,8 @@ class FeeDecision:
     """A delivery fee and the record it came from: ``zone`` (the area the
     customer picked is one of the restaurant's zones), ``zones_same_fee``
     (every active zone charges the same), ``settings`` (the restaurant's
-    saved default fee) or ``pickup`` (collected by the customer: no fee)."""
+    saved default fee), ``published_page`` (the zone list of the restaurant's
+    own stored page) or ``pickup`` (collected by the customer: no fee)."""
 
     fee: Decimal
     source: str
@@ -109,6 +115,83 @@ def parse_quantity(raw: Any) -> int:
         raise ValueError("quantity")
     return raw
 
+_PAGE_DATA = {
+    "menu": re.compile(r"\bconst\s+deliveryMenuData\s*=\s*"),
+    "zones": re.compile(r"\bconst\s+deliveryZonesData\s*=\s*"),
+}
+_MAX_PAGE_ROWS = 2000
+
+
+def published_cart(html: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """The menu and zone lists the ordering script of a stored page carries.
+
+    ``html`` must be the page as the SERVER stores it (``websites.html_content``),
+    never anything a request sent. A list that is missing or unreadable comes
+    back empty, which leaves the caller's refusal standing.
+    """
+    found: Dict[str, List[Dict[str, Any]]] = {"menu": [], "zones": []}
+    if not isinstance(html, str) or not html:
+        return found
+    decoder = json.JSONDecoder()
+    for key, marker in _PAGE_DATA.items():
+        match = marker.search(html)
+        if not match:
+            continue
+        try:
+            value, _ = decoder.raw_decode(html, match.end())
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(value, list) and len(value) <= _MAX_PAGE_ROWS:
+            found[key] = [row for row in value if isinstance(row, dict)]
+    return found
+
+
+def page_may_settle(refusal: "PricingError", menu_rows: Optional[List[Dict[str, Any]]]) -> bool:
+    """Whether the stored page is worth reading after ``refusal``: for a fee
+    the records do not settle, and for an item only when the website keeps
+    no priced menu row at all."""
+    if refusal.code in ("DELIVERY_FEE_NOT_SET", "DELIVERY_AREA_NOT_RECOGNISED"):
+        return True
+    if refusal.code == "ITEM_NOT_ON_MENU":
+        return not any(isinstance(row, dict) and money(row.get("price")) is not None for row in menu_rows or [])
+    return False
+
+
+def _page_menu_rows(published: Optional[Dict[str, Any]], website_id: str) -> List[Dict[str, Any]]:
+    """Rows shaped like ``menu_items`` rows, from a stored page's menu. They
+    carry no id: a page item is not a menu row and must not pass for one."""
+    rows = []
+    for item in (published or {}).get("menu") or []:
+        if isinstance(item, dict) and str(item.get("name") or "").strip() and money(item.get("price")) is not None:
+            rows.append({"id": None, "website_id": website_id, "name": item.get("name"), "price": item.get("price")})
+    return rows
+
+
+def _page_fee(published: Optional[Dict[str, Any]], zone_id: Any, area: Any) -> Optional[Decimal]:
+    """The fee of the zone the customer picked on the stored page, or the
+    one fee every zone of that page charges. None when the page does not
+    settle it."""
+    fees: List[Tuple[Dict[str, Any], Decimal]] = []
+    for zone in (published or {}).get("zones") or []:
+        if not isinstance(zone, dict) or zone.get("active") is False:
+            continue
+        fee = money(zone.get("fee"))
+        if fee is not None:
+            fees.append((zone, fee))
+    if not fees:
+        return None
+    wanted_id = str(zone_id or "").strip()
+    wanted_name = normalise_name(area)
+    for zone, fee in fees:
+        if wanted_id and zone.get("id") is not None and str(zone.get("id")) == wanted_id:
+            return fee
+    for zone, fee in fees:
+        if wanted_name and normalise_name(zone.get("name")) == wanted_name:
+            return fee
+    if len({fee for _, fee in fees}) == 1:
+        return fees[0][1]
+    return None
+
 
 def _refuse_item(name: str = "") -> PricingError:
     label = f": {name[:60]}" if name else ""
@@ -120,13 +203,20 @@ def _refuse_item(name: str = "") -> PricingError:
 
 
 def price_lines(
-    client_items: Any, menu_rows: List[Dict[str, Any]], website_id: str
+    client_items: Any,
+    menu_rows: List[Dict[str, Any]],
+    website_id: str,
+    published: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], Decimal]:
     """Rebuild the order lines from ``menu_rows``.
 
     ``menu_rows`` must already be the menu of ``website_id``; rows carrying
     a different website id are ignored all the same, so a caller that
     forgets the filter cannot leak another restaurant's items in.
+
+    ``published`` (see ``published_cart``) is read only when the website has
+    no priced menu row at all: a restaurant that keeps a menu in the
+    database is priced from it alone, so an item it removed stays removed.
     """
     if not isinstance(client_items, list) or not client_items:
         raise PricingError("EMPTY_ORDER", "The order has no items", "Pesanan tiada item")
@@ -144,6 +234,9 @@ def price_lines(
             continue
         by_id[str(row.get("id"))] = row
         by_name.setdefault(normalise_name(row.get("name")), []).append(row)
+    if not by_name:
+        for row in _page_menu_rows(published, website_id):
+            by_name.setdefault(normalise_name(row.get("name")), []).append(row)
 
     lines: List[Dict[str, Any]] = []
     subtotal = Decimal("0")
@@ -177,7 +270,7 @@ def price_lines(
         line_total = (unit_price * quantity).quantize(_CENT, rounding=ROUND_HALF_UP)
         subtotal += line_total
         lines.append({
-            "menu_item_id": str(row.get("id")),
+            "menu_item_id": str(row.get("id")) if row.get("id") is not None else None,
             "name": row.get("name") or name,
             "price": float(unit_price),
             "quantity": quantity,
@@ -215,6 +308,7 @@ def resolve_delivery_fee(
     zone_id: Any = None,
     area: Any = None,
     fulfillment: str = DELIVERY,
+    published: Optional[Dict[str, Any]] = None,
 ) -> FeeDecision:
     """The delivery fee from the website's own records, or a refusal.
 
@@ -228,7 +322,10 @@ def resolve_delivery_fee(
         charges the same; otherwise the order is refused, because the
         legacy checkout sends no location to choose a zone by;
       * with no zones, the restaurant's saved default fee applies;
-      * with neither, the order is refused.
+      * where those records would refuse the order, the zone list of the
+        restaurant's own stored page (``published``) is asked the same
+        questions: the picked zone, else the one fee all its zones charge;
+      * with none of these, the order is refused.
     """
     if fulfillment == PICKUP:
         return FeeDecision(ZERO, "pickup")
@@ -257,12 +354,18 @@ def resolve_delivery_fee(
                 return FeeDecision(fee, "zone")
         if len({fee for _, fee in fees}) == 1:
             return FeeDecision(fees[0][1], "zones_same_fee")
+        page_fee = _page_fee(published, zone_id, area)
+        if page_fee is not None:
+            return FeeDecision(page_fee, "published_page")
         raise _area_not_recognised()
 
     if isinstance(settings, dict) and str(settings.get("website_id") or website_id) == str(website_id):
         default_fee = money(settings.get("default_delivery_fee"))
         if default_fee is not None:
             return FeeDecision(default_fee, "settings")
+    page_fee = _page_fee(published, zone_id, area)
+    if page_fee is not None:
+        return FeeDecision(page_fee, "published_page")
     raise _fee_not_set()
 
 
@@ -276,10 +379,12 @@ def price_order(
     zone_id: Any = None,
     area: Any = None,
     fulfillment: str = DELIVERY,
+    published: Optional[Dict[str, Any]] = None,
 ) -> PricedOrder:
-    lines, subtotal = price_lines(client_items, menu_rows, website_id)
+    lines, subtotal = price_lines(client_items, menu_rows, website_id, published)
     decision = resolve_delivery_fee(
-        zones, settings, website_id, zone_id=zone_id, area=area, fulfillment=fulfillment
+        zones, settings, website_id, zone_id=zone_id, area=area, fulfillment=fulfillment,
+        published=published,
     )
     return PricedOrder(
         lines=lines,

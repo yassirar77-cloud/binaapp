@@ -13,6 +13,8 @@ What must hold:
      settle it, the order is refused with a reason the customer can act on.
   6. An order whose total is not the one the customer was shown is not
      placed until the customer has seen the server's total.
+  7. A restaurant with no menu rows or no fee on record is priced from its
+     own published page as the server stores it, never from the request.
 """
 
 from decimal import Decimal
@@ -32,6 +34,7 @@ from tests.test_promotions_and_dine_in import (
     _order_body,
 )
 
+ZERO_FEE = Decimal("0.00")
 OTHER_ITEM_ID = "66666666-6666-6666-6666-666666666666"
 TEH_ID = "77777777-7777-7777-7777-777777777777"
 LEGACY_ROUTES = ["/api/orders", "/api/delivery/orders"]
@@ -212,6 +215,122 @@ class TestDeliveryFee:
         decision = op.resolve_delivery_fee(self.ZONES, None, WEBSITE_ID, fulfillment=op.PICKUP)
         assert (decision.fee, decision.source) == (Decimal("0.00"), "pickup")
         assert op.resolve_delivery_fee(None, None, WEBSITE_ID, fulfillment=op.PICKUP).fee == Decimal("0.00")
+
+
+class TestPublishedPage:
+    """The menu and zones a restaurant typed into the site builder live in
+    its published page. The server's stored copy of that page is a record
+    of the restaurant; what a browser claims the page says is not."""
+
+    PAGE = (
+        "<html><body><script>(function() {\n"
+        "    const DELIVERY_MINIMUM = 0;\n"
+        '    const deliveryZonesData = [{"id": 1, "name": "Kawasan Delivery", "fee": 5.0, "time": "", "active": true}];\n'
+        '    const deliveryMenuData = [{"id": 1, "name": "Nasi Ayam", "desc": "x]; y", "price": 8.5, "category": "lauk"},'
+        ' {"id": 2, "name": "Teh O", "desc": "", "price": 2.0, "category": "minuman"}];\n'
+        "})();</script></body></html>"
+    )
+
+    def _page(self, zones=None, menu=None):
+        return {"zones": zones if zones is not None else [{"id": 1, "name": "Kawasan Delivery", "fee": 5.0, "active": True}],
+                "menu": menu if menu is not None else [{"id": 1, "name": "Nasi Ayam", "price": 8.5}]}
+
+    def test_the_lists_are_read_from_a_stored_page(self):
+        page = op.published_cart(self.PAGE)
+        assert [z["fee"] for z in page["zones"]] == [5.0]
+        assert [(m["name"], m["price"]) for m in page["menu"]] == [("Nasi Ayam", 8.5), ("Teh O", 2.0)]
+
+    @pytest.mark.parametrize("html", [
+        None, "", 12, "<html></html>",
+        "const deliveryZonesData = [;", "const deliveryZonesData = {\"fee\": 1};",
+        "const deliveryMenuData = \"x\";", "const deliveryZonesData = [1, \"a\", null];",
+    ])
+    def test_a_page_without_readable_lists_gives_nothing(self, html):
+        assert op.published_cart(html) == {"menu": [], "zones": []}
+
+    def test_a_shop_without_rows_is_priced_from_its_stored_page(self):
+        priced = op.price_order(
+            website_id=WEBSITE_ID, menu_rows=[], zones=[], settings=None,
+            client_items=[{"name": "nasi  ayam", "price": 0.01, "quantity": 2}],
+            zone_id="1", area="Kawasan Delivery", published=op.published_cart(self.PAGE))
+        assert (priced.subtotal, priced.delivery_fee, priced.total) == (Decimal("17.00"), Decimal("5.00"), Decimal("22.00"))
+        assert priced.fee_source == "published_page"
+        assert priced.lines == [{"menu_item_id": None, "name": "Nasi Ayam", "price": 8.5, "quantity": 2, "total": 17.0}]
+
+    def test_without_a_stored_page_the_refusals_stand(self):
+        for published in (None, {}, {"menu": [], "zones": []}):
+            with pytest.raises(op.PricingError) as refusal:
+                op.price_order(website_id=WEBSITE_ID, menu_rows=MENU, zones=[], settings=None,
+                               client_items=[{"name": "Nasi Lemak", "quantity": 1}], published=published)
+            assert refusal.value.code == "DELIVERY_FEE_NOT_SET"
+
+    def test_a_shop_with_menu_rows_is_priced_from_them_alone(self):
+        # "Nasi Ayam" is on the stored page but no longer on the menu.
+        with pytest.raises(op.PricingError) as refusal:
+            op.price_lines([{"name": "Nasi Ayam", "quantity": 1}], MENU, WEBSITE_ID, self._page())
+        assert refusal.value.code == "ITEM_NOT_ON_MENU"
+        lines, subtotal = op.price_lines([{"name": "Nasi Lemak", "quantity": 1}], MENU, WEBSITE_ID,
+                                         self._page(menu=[{"name": "Nasi Lemak", "price": 1.0}]))
+        assert subtotal == Decimal("10.00") and lines[0]["menu_item_id"] == ITEM_ID
+
+    def test_another_shops_menu_rows_do_not_count_as_this_shops_menu(self):
+        other_only = [row for row in MENU if row["website_id"] == OTHER_WEBSITE_ID]
+        lines, subtotal = op.price_lines([{"name": "Nasi Ayam", "quantity": 1}], other_only, WEBSITE_ID, self._page())
+        assert subtotal == Decimal("8.50")
+        with pytest.raises(op.PricingError):
+            op.price_lines([{"name": "Air Kosong", "quantity": 1}], other_only, WEBSITE_ID, self._page())
+
+    def test_a_page_item_without_a_usable_price_cannot_be_ordered(self):
+        for price in (None, -1, "free", True):
+            with pytest.raises(op.PricingError):
+                op.price_lines([{"name": "Nasi Ayam", "quantity": 1}], [], WEBSITE_ID,
+                               self._page(menu=[{"name": "Nasi Ayam", "price": price}]))
+
+    def test_zone_rows_and_a_saved_fee_come_before_the_page(self):
+        zones = [{"id": "z", "website_id": WEBSITE_ID, "name": "Shah Alam", "fee_cents": 300, "active": True}]
+        assert op.resolve_delivery_fee(zones, None, WEBSITE_ID, area="x", published=self._page()).source == "zones_same_fee"
+        saved = {"website_id": WEBSITE_ID, "default_delivery_fee": 4}
+        decision = op.resolve_delivery_fee([], saved, WEBSITE_ID, published=self._page())
+        assert (decision.fee, decision.source) == (Decimal("4.00"), "settings")
+
+    def test_the_page_settles_an_area_the_zone_rows_do_not(self):
+        zones = TestDeliveryFee.ZONES
+        decision = op.resolve_delivery_fee(zones, None, WEBSITE_ID, zone_id="1", area="Kawasan Delivery",
+                                           published=self._page())
+        assert (decision.fee, decision.source) == (Decimal("5.00"), "published_page")
+
+    def test_the_picked_page_zone_decides_between_different_fees(self):
+        page = self._page(zones=[{"id": 1, "name": "Dekat", "fee": 3.0, "active": True},
+                                 {"id": 2, "name": "Jauh", "fee": 9.0, "active": True},
+                                 {"id": 3, "name": "Tutup", "fee": 0.0, "active": False}])
+        fee = lambda **kw: op.resolve_delivery_fee([], None, WEBSITE_ID, published=page, **kw)  # noqa: E731
+        assert fee(zone_id="2", area="whatever").fee == Decimal("9.00")
+        assert fee(zone_id="", area=" dekat ").fee == Decimal("3.00")
+        for unknown in ({"zone_id": "3", "area": "Tutup"}, {"zone_id": "99", "area": "Lain"}, {}):
+            with pytest.raises(op.PricingError) as refusal:
+                fee(**unknown)
+            assert refusal.value.code == "DELIVERY_FEE_NOT_SET"
+
+    def test_a_free_zone_on_the_page_is_a_real_fee_of_zero(self):
+        page = self._page(zones=[{"id": 1, "name": "Percuma", "fee": 0, "active": True}])
+        decision = op.resolve_delivery_fee([], None, WEBSITE_ID, zone_id="1", published=page)
+        assert (decision.fee, decision.source) == (ZERO_FEE, "published_page")
+
+    @pytest.mark.parametrize("fee", [None, -5, "free", True, "1e999"])
+    def test_a_page_zone_without_a_usable_fee_is_skipped(self, fee):
+        page = self._page(zones=[{"id": 1, "name": "Kawasan Delivery", "fee": fee, "active": True}])
+        with pytest.raises(op.PricingError):
+            op.resolve_delivery_fee([], None, WEBSITE_ID, zone_id="1", published=page)
+
+    def test_the_page_is_read_only_when_it_could_settle_the_refusal(self):
+        refusal = lambda code: op.PricingError(code, "x", "x")  # noqa: E731
+        assert op.page_may_settle(refusal("DELIVERY_FEE_NOT_SET"), MENU)
+        assert op.page_may_settle(refusal("DELIVERY_AREA_NOT_RECOGNISED"), MENU)
+        assert op.page_may_settle(refusal("ITEM_NOT_ON_MENU"), [])
+        assert op.page_may_settle(refusal("ITEM_NOT_ON_MENU"), [{"name": "x", "price": None}])
+        assert not op.page_may_settle(refusal("ITEM_NOT_ON_MENU"), MENU)
+        assert not op.page_may_settle(refusal("BAD_QUANTITY"), [])
+        assert not op.page_may_settle(refusal("EMPTY_ORDER"), [])
 
 
 class TestAgreedTotal:
@@ -473,6 +592,87 @@ class TestLegacyOrderRoute:
         assert resp.status_code == 500
         assert "simulated" not in resp.text and "delivery_orders" not in resp.text
 
+
+
+# ---------------------------------------------------------------------------
+# Legacy order route, restaurant whose only record is its published page
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def page_only_db(monkeypatch):
+    """A restaurant as most are in production: no menu rows, no zone rows,
+    no saved fee. Its stored page carries the menu and the one zone."""
+    fake = FakeDb()
+    fake.tables["menu_items"] = [dict(row) for row in MENU if row["website_id"] == OTHER_WEBSITE_ID]
+    fake.tables["delivery_zones"] = [
+        {"id": "z-free", "website_id": OTHER_WEBSITE_ID, "name": "Percuma", "fee_cents": 0, "active": True},
+    ]
+    fake.tables["delivery_settings"] = [{"id": "s-1", "website_id": WEBSITE_ID, "minimum_order": 0}]
+    for site in fake.tables["websites"]:
+        if site["id"] == WEBSITE_ID:
+            site["html_content"] = TestPublishedPage.PAGE
+        else:
+            site["html_content"] = TestPublishedPage.PAGE.replace("8.5", "0.01").replace("5.0", "0.0")
+    monkeypatch.setattr(main_module, "supabase", fake)
+    return fake
+
+
+def _page_body(**overrides):
+    body = _legacy_body(
+        delivery_area="Kawasan Delivery", delivery_zone_id="1",
+        items=[{"name": "Nasi Ayam", "price": 8.5, "quantity": 2}, {"name": "Teh O", "price": 2, "quantity": 1}],
+        subtotal=19, delivery_fee=5, total_amount=24)
+    body.update(overrides)
+    return body
+
+
+@pytest.mark.parametrize("route", LEGACY_ROUTES)
+class TestLegacyOrderRouteFromThePublishedPage:
+    def test_an_honest_order_is_placed_at_the_pages_prices(self, client, page_only_db, route):
+        resp = client.post(route, json=_page_body())
+        assert resp.status_code == 200, resp.text
+        order = _stored(page_only_db)
+        assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (19.0, 5.0, 24.0)
+        assert [(line["name"], line["price"], line["quantity"]) for line in order["items"]] == [
+            ("Nasi Ayam", 8.5, 2), ("Teh O", 2.0, 1)]
+
+    def test_prices_edited_in_the_browser_place_no_order(self, client, page_only_db, route):
+        resp = client.post(route, json=_page_body(
+            items=[{"name": "Nasi Ayam", "price": 0.01, "quantity": 2}], subtotal=0.02, delivery_fee=0, total_amount=0.02))
+        assert resp.status_code == 409, resp.text
+        data = resp.json()
+        assert data["code"] == "PRICE_CHANGED" and data["pricing"]["total_amount"] == 22.0
+        assert not page_only_db.tables.get("delivery_orders")
+
+    def test_an_item_the_page_never_had_is_refused(self, client, page_only_db, route):
+        resp = client.post(route, json=_page_body(items=[{"name": "Air Kosong", "price": 0.1, "quantity": 1}],
+                                                  subtotal=0.1, total_amount=5.1))
+        assert resp.status_code == 400 and resp.json()["code"] == "ITEM_NOT_ON_MENU"
+        assert not page_only_db.tables.get("delivery_orders")
+
+    def test_another_shops_page_is_never_read(self, client, page_only_db, route):
+        # The other shop's page sells the same dish for 0.01 with free delivery.
+        resp = client.post(route, json=_page_body(
+            items=[{"name": "Nasi Ayam", "price": 0.01, "quantity": 1}], subtotal=0.01, delivery_fee=0, total_amount=0.01))
+        assert resp.status_code == 409 and resp.json()["pricing"]["total_amount"] == 13.5
+
+    def test_a_shop_without_a_stored_page_is_still_refused(self, client, page_only_db, route):
+        for site in page_only_db.tables["websites"]:
+            site["html_content"] = None
+        resp = client.post(route, json=_page_body())
+        assert resp.status_code in (400, 409) and resp.json()["code"] in ("ITEM_NOT_ON_MENU", "DELIVERY_FEE_NOT_SET")
+        assert not page_only_db.tables.get("delivery_orders")
+
+    def test_menu_rows_with_no_fee_on_record_take_the_pages_fee(self, client, page_only_db, route):
+        page_only_db.tables["menu_items"] += [dict(row) for row in MENU if row["website_id"] == WEBSITE_ID]
+        resp = client.post(route, json=_page_body(
+            items=[{"name": "Nasi Lemak", "price": 10, "quantity": 1}], subtotal=10, total_amount=15))
+        assert resp.status_code == 200, resp.text
+        order = _stored(page_only_db)
+        assert (order["subtotal"], order["delivery_fee"], order["total_amount"]) == (10.0, 5.0, 15.0)
+        # The page's own dish is no longer orderable once the shop keeps a menu.
+        resp = client.post(route, json=_page_body())
+        assert resp.status_code == 400 and resp.json()["code"] == "ITEM_NOT_ON_MENU"
 
 # ---------------------------------------------------------------------------
 # The page's own cart: asking the customer before ordering at a new total

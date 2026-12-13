@@ -5464,8 +5464,8 @@ async def create_delivery_order(request: Request):
             "website_id", website_id
         ).limit(1).execute().data or []
 
-        try:
-            priced = order_pricing.price_order(
+        def _price(published=None):
+            return order_pricing.price_order(
                 website_id=website_id,
                 client_items=items,
                 menu_rows=menu_rows,
@@ -5473,7 +5473,26 @@ async def create_delivery_order(request: Request):
                 settings=settings_rows[0] if settings_rows else None,
                 zone_id=body.get("delivery_zone_id"),
                 area=body.get("delivery_area"),
+                published=published,
             )
+
+        try:
+            try:
+                priced = _price()
+            except order_pricing.PricingError as first_refusal:
+                if not order_pricing.page_may_settle(first_refusal, menu_rows):
+                    raise
+                # The database rows do not settle this order. The restaurant's
+                # own published page, AS STORED HERE, carries the menu and the
+                # delivery zones it was built with; nothing the browser sent
+                # is read for it.
+                page_rows = supabase.table("websites").select("html_content").eq(
+                    "id", website_id
+                ).limit(1).execute().data or []
+                published = order_pricing.published_cart(
+                    page_rows[0].get("html_content") if page_rows else None
+                )
+                priced = _price(published)
         except order_pricing.PricingError as pricing_error:
             logger.warning(
                 f"⚠️ [Delivery] Order refused for website {website_id}: {pricing_error.code}"
