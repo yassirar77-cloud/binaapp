@@ -245,6 +245,16 @@ class TestChatColour:
         assert sd._chat_colour_css(page) == ""
         assert "--binaapp-chat-primary:#C44314" not in sd._inject_widgets(page, "site-1", "food", "ms", "kedai")
 
+    def test_found_behind_a_long_stylesheet_and_with_attributes_in_any_order(self):
+        # how a published page stores it: content first, after the page's CSS
+        page = ("<!DOCTYPE html><html><head><style>" + ".a{color:red}" * 4000 + "</style>"
+                '<meta content="#D0291B" name="theme-color"/></head><body><p>x</p></body></html>')
+        assert sd._chat_colour_css(page) == ":root{--binaapp-chat-primary:#D0291B}\n"
+
+    def test_a_tag_in_the_body_is_not_read(self):
+        page = '<html><head><title>x</title></head><body><meta name="theme-color" content="#D0291B"></body></html>'
+        assert sd._chat_colour_css(page) == ""
+
     def test_reaches_the_served_page(self):
         out = sd._inject_widgets(PAGE.format(colour="#C44314"), "site-1", "food", "ms", "kedai")
         assert ":root{--binaapp-chat-primary:#C44314}" in out

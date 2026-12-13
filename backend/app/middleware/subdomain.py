@@ -898,7 +898,10 @@ def _chat_colour_css(html_content: str) -> str:
     ``theme-color`` is used when white text is readable on it."""
     if "--binaapp-chat-primary" in html_content:
         return ""
-    tag = _THEME_COLOR_RE.search(html_content[:20000])
+    # The tag is read from the head only, wherever it sits there: a
+    # published page's head carries its whole stylesheet before it.
+    head_end = html_content.find("</head>")
+    tag = _THEME_COLOR_RE.search(html_content[:head_end if head_end != -1 else 200000])
     if not tag:
         return ""
     found = _HEX_CONTENT_RE.search(tag.group(0))
