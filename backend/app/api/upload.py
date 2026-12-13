@@ -1,13 +1,25 @@
 """
 File Upload API
-Handles image and document uploads to Cloudinary
+Image uploads to Cloudinary for the website builder.
+
+Every route needs a signed-in user. What is accepted, how big, and how
+often is decided by ``app.core.upload_safety`` from the file's contents,
+not from what the browser says about it. Files are stored under the
+uploader's own folder with a name generated here.
 """
-from fastapi import APIRouter, UploadFile, File, HTTPException
-from typing import List
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+import logging
 import os
+
 import cloudinary
 import cloudinary.uploader
-import logging
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+
+from app.core import upload_safety
+from app.core.security import get_current_user
+from app.core.upload_safety import UploadRejected
 
 logger = logging.getLogger(__name__)
 
@@ -28,76 +40,122 @@ else:
 
 router = APIRouter()
 
-ALLOWED_TYPES = {
-    "image/jpeg", "image/jpg", "image/png", "image/gif", 
-    "image/webp", "image/svg+xml", "image/bmp",
-    "application/pdf"
-}
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+UPLOAD_PATHS = frozenset({"/api/upload", "/api/upload-image", "/api/upload-images"})
+MAX_FILES_PER_REQUEST = 10
+# Room for multipart boundaries and part headers on top of the files.
+MULTIPART_OVERHEAD = 64 * 1024
+
+UPLOAD_FAILED_MESSAGE = "Muat naik gagal. Sila cuba lagi."
+
+
+def early_refusal(method: str, path: str, headers: Mapping[str, str]) -> Optional[Tuple[int, str]]:
+    """Refuse an upload before its body is read.
+
+    FastAPI parses the multipart body before it runs a route's
+    dependencies, so without this an anonymous caller could still make the
+    server spool an arbitrarily large body to disk and only then be told
+    401. Called from a middleware in ``app.main``; returns ``(status,
+    message)`` to refuse, or None to let the request through to the route
+    (which verifies the token and inspects each file).
+    """
+    if method.upper() != "POST" or path.rstrip("/") not in UPLOAD_PATHS:
+        return None
+
+    authorization = headers.get("authorization") or ""
+    if not authorization.lower().startswith("bearer ") or not authorization[7:].strip():
+        return 401, "Sila log masuk untuk memuat naik gambar."
+
+    declared = headers.get("content-length")
+    if declared is None:
+        return 411, "Content-Length diperlukan."
+    try:
+        size = int(declared)
+    except ValueError:
+        return 400, "Content-Length tidak sah."
+    allowed = upload_safety.max_bytes() * MAX_FILES_PER_REQUEST + MULTIPART_OVERHEAD
+    if size > allowed:
+        return 413, "Saiz muat naik terlalu besar."
+    return None
+
+
+def _user_id(current_user: Dict[str, Any]) -> str:
+    user_id = current_user.get("sub") or current_user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID not found in token")
+    return str(user_id)
+
+
+def _require_cloudinary() -> None:
+    if not CLOUDINARY_CLOUD_NAME:
+        raise HTTPException(status_code=503, detail="Cloudinary not configured")
+
+
+def _refuse(rejected: UploadRejected) -> HTTPException:
+    return HTTPException(status_code=rejected.status_code, detail=rejected.message)
+
+
+async def _store(file: UploadFile, user_id: str, folder: str) -> Dict[str, Any]:
+    """Validate one file and put it in the caller's Cloudinary folder.
+
+    Raises ``UploadRejected`` for a file we will not take and
+    ``HTTPException(502)`` when Cloudinary fails. Nothing from the client
+    reaches the storage path: not the filename, not its extension.
+    """
+    data = await upload_safety.read_limited(file)
+    info = upload_safety.inspect_image(data)
+    upload_safety.ledger.check(user_id, files=1, size=info.size)
+
+    name = upload_safety.random_name()
+    target = f"{folder}/{upload_safety.safe_user_segment(user_id)}"
+    try:
+        result = await run_in_threadpool(
+            cloudinary.uploader.upload,
+            data,
+            folder=target,
+            public_id=name,
+            resource_type="image",
+            overwrite=False,
+        )
+    except Exception as e:
+        logger.error(f"☁️ Cloudinary upload failed: {type(e).__name__}")
+        raise HTTPException(status_code=502, detail=UPLOAD_FAILED_MESSAGE)
+
+    url = (result or {}).get("secure_url")
+    if not url:
+        logger.error("☁️ Cloudinary upload returned no URL")
+        raise HTTPException(status_code=502, detail=UPLOAD_FAILED_MESSAGE)
+
+    upload_safety.ledger.record(user_id, info.size)
+    logger.info(f"☁️ Uploaded {info.kind} {info.width}x{info.height} ({info.size} bytes) for user {user_id}")
+    return {
+        "url": url,
+        "filename": f"{name}.{info.extension}",
+        "public_id": result.get("public_id"),
+    }
+
 
 @router.post("/upload")
-async def upload_files(files: List[UploadFile] = File(...)):
-    """Upload multiple files to Cloudinary"""
+async def upload_files(
+    files: List[UploadFile] = File(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """Upload up to ten images to Cloudinary."""
+    user_id = _user_id(current_user)
+    _require_cloudinary()
 
-    # Check if Cloudinary is configured
-    if not CLOUDINARY_CLOUD_NAME:
+    if len(files) > MAX_FILES_PER_REQUEST:
         raise HTTPException(
-            status_code=503,
-            detail="Cloudinary not configured"
+            status_code=400,
+            detail=f"Maksimum {MAX_FILES_PER_REQUEST} fail bagi setiap muat naik.",
         )
 
     uploaded_urls = []
-
     for file in files:
-        # Validate file type
-        if file.content_type not in ALLOWED_TYPES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File type {file.content_type} not allowed"
-            )
-
-        # Read file content
-        content = await file.read()
-
-        # Validate file size
-        if len(content) > MAX_FILE_SIZE:
-            raise HTTPException(
-                status_code=400,
-                detail=f"File {file.filename} exceeds 10MB limit"
-            )
-
-        # Upload to Cloudinary
         try:
-            import uuid
-            file_ext = os.path.splitext(file.filename)[1] if file.filename else ''
-            unique_filename = f"{uuid.uuid4()}{file_ext}"
-
-            # Upload to Cloudinary with menu images folder
-            result = cloudinary.uploader.upload(
-                content,
-                folder="binaapp/menu_images",
-                public_id=unique_filename.replace(file_ext, ''),
-                resource_type="image",
-                overwrite=True
-            )
-
-            cloudinary_url = result.get('secure_url')
-
-            if not cloudinary_url:
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Cloudinary upload succeeded but no URL returned for {file.filename}"
-                )
-
-            uploaded_urls.append(cloudinary_url)
-            logger.info(f"☁️ Uploaded to Cloudinary: {cloudinary_url[:60]}...")
-
-        except Exception as e:
-            logger.error(f"☁️ Upload error for {file.filename}: {str(e)}")
-            raise HTTPException(
-                status_code=500,
-                detail=f"Upload error for {file.filename}: {str(e)}"
-            )
+            stored = await _store(file, user_id, "binaapp/menu_images")
+        except UploadRejected as rejected:
+            raise _refuse(rejected)
+        uploaded_urls.append(stored["url"])
 
     return {
         "success": True,
@@ -108,74 +166,25 @@ async def upload_files(files: List[UploadFile] = File(...)):
 
 
 @router.post("/upload-image")
-async def upload_single_image(file: UploadFile = File(...)):
+async def upload_single_image(
+    file: UploadFile = File(...),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """Upload a single image file to Cloudinary - returns secure URL"""
+    user_id = _user_id(current_user)
+    _require_cloudinary()
 
-    # Check if Cloudinary is configured
-    if not CLOUDINARY_CLOUD_NAME:
-        raise HTTPException(
-            status_code=503,
-            detail="Cloudinary not configured"
-        )
-
-    # Validate file type
-    if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"File type {file.content_type} not allowed"
-        )
-
-    # Read file content
-    content = await file.read()
-
-    # Validate file size
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=400,
-            detail=f"File {file.filename} exceeds 10MB limit"
-        )
-
-    # Upload to Cloudinary
     try:
-        import uuid
-        file_ext = os.path.splitext(file.filename)[1] if file.filename else ''
-        unique_filename = f"{uuid.uuid4()}{file_ext}"
+        stored = await _store(file, user_id, "binaapp/user_uploads")
+    except UploadRejected as rejected:
+        raise _refuse(rejected)
 
-        # Upload to Cloudinary with user uploads folder
-        result = cloudinary.uploader.upload(
-            content,
-            folder="binaapp/user_uploads",
-            public_id=unique_filename.replace(file_ext, ''),  # Remove extension, Cloudinary adds it
-            resource_type="image",
-            overwrite=True
-        )
-
-        # Get secure URL
-        cloudinary_url = result.get('secure_url')
-
-        if not cloudinary_url:
-            raise HTTPException(
-                status_code=500,
-                detail="Cloudinary upload succeeded but no URL returned"
-            )
-
-        logger.info(f"☁️ Uploaded to Cloudinary: {cloudinary_url[:60]}...")
-
-        return {
-            "success": True,
-            "url": cloudinary_url,
-            "filename": unique_filename,
-            "cloudinary_public_id": result.get('public_id')
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"☁️ Cloudinary upload error: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Upload error: {str(e)}"
-        )
+    return {
+        "success": True,
+        "url": stored["url"],
+        "filename": stored["filename"],
+        "cloudinary_public_id": stored["public_id"]
+    }
 
 
 @router.post("/upload-images")
@@ -185,17 +194,18 @@ async def upload_images(
     gallery2: UploadFile = File(None),
     gallery3: UploadFile = File(None),
     gallery4: UploadFile = File(None),
+    current_user: Dict[str, Any] = Depends(get_current_user),
 ):
-    """Upload user images to Cloudinary (hero + gallery images)"""
+    """Upload user images to Cloudinary (hero + gallery images).
 
-    # Check if Cloudinary is configured
-    if not CLOUDINARY_CLOUD_NAME:
-        raise HTTPException(
-            status_code=503,
-            detail="Cloudinary not configured"
-        )
+    As before, a file that cannot be taken is skipped rather than failing
+    the whole request; ``skipped`` now says which and why.
+    """
+    user_id = _user_id(current_user)
+    _require_cloudinary()
 
     uploaded_urls = {}
+    skipped = {}
 
     files = {
         "hero": hero,
@@ -206,47 +216,23 @@ async def upload_images(
     }
 
     for key, file in files.items():
-        if file and file.filename:
-            try:
-                # Validate file type
-                if file.content_type not in ALLOWED_TYPES:
-                    logger.warning(f"☁️ Skipping {key}: invalid type {file.content_type}")
-                    continue
-
-                # Read file content
-                contents = await file.read()
-
-                # Validate file size
-                if len(contents) > MAX_FILE_SIZE:
-                    logger.warning(f"☁️ Skipping {key}: file too large ({len(contents)} bytes)")
-                    continue
-
-                # Upload to Cloudinary
-                import uuid
-                file_ext = os.path.splitext(file.filename)[1] if file.filename else ''
-                unique_filename = f"{uuid.uuid4()}{file_ext}"
-
-                result = cloudinary.uploader.upload(
-                    contents,
-                    folder="binaapp/user-uploads",
-                    public_id=unique_filename.replace(file_ext, ''),
-                    resource_type="image",
-                    overwrite=True
-                )
-
-                cloudinary_url = result.get('secure_url')
-
-                if cloudinary_url:
-                    uploaded_urls[key] = cloudinary_url
-                    logger.info(f"☁️ Uploaded {key}: {cloudinary_url[:50]}...")
-                else:
-                    logger.error(f"☁️ Upload succeeded for {key} but no URL returned")
-
-            except Exception as e:
-                logger.error(f"☁️ Upload failed for {key}: {e}")
+        if not (file and file.filename):
+            continue
+        try:
+            stored = await _store(file, user_id, "binaapp/user_uploads")
+        except UploadRejected as rejected:
+            logger.warning(f"☁️ Skipping {key}: {rejected.code}")
+            skipped[key] = rejected.code
+            continue
+        except HTTPException:
+            logger.error(f"☁️ Upload failed for {key}")
+            skipped[key] = "upload_failed"
+            continue
+        uploaded_urls[key] = stored["url"]
 
     return {
         "success": True,
         "uploaded_urls": uploaded_urls,
-        "count": len(uploaded_urls)
+        "count": len(uploaded_urls),
+        "skipped": skipped,
     }

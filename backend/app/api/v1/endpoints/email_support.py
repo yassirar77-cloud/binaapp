@@ -3,6 +3,9 @@ AI Email Support API Endpoints
 Handles email webhooks, thread management, and admin controls
 """
 
+import hmac
+import os
+
 import httpx
 from fastapi import APIRouter, HTTPException, status, Depends, Request, Query, BackgroundTasks
 from pydantic import BaseModel, EmailStr, Field
@@ -10,7 +13,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 from loguru import logger
 
-from app.core.security import get_current_user
+from app.core.admin import require_admin
 from app.core.config import settings
 from app.services.ai_email_support import ai_email_support
 
@@ -181,7 +184,40 @@ class MessageResponse(BaseModel):
 # Webhook Endpoints (Public)
 # =====================================================
 
-@router.post("/webhook", status_code=status.HTTP_200_OK)
+def require_webhook_secret(request: Request) -> None:
+    """Only the mail forwarder may post here.
+
+    The webhook answers every email it is handed with an AI reply sent from
+    the support mailbox, so an open webhook is a mail relay: anyone could make
+    BinaApp email any address. The forwarder now proves itself with
+    ``EMAIL_WEBHOOK_SECRET``, sent as the ``X-Webhook-Secret`` header or, for
+    forwarders that cannot set headers (Zoho's HTTP POST rule), as
+    ``?token=`` on the URL. With no secret configured the webhook is off;
+    inbound mail is read by the IMAP polling job, which does not use it.
+    """
+    expected = os.getenv("EMAIL_WEBHOOK_SECRET", "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email webhook is disabled",
+        )
+    supplied = (
+        request.headers.get("x-webhook-secret")
+        or request.query_params.get("token")
+        or ""
+    ).strip()
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid webhook secret",
+        )
+
+
+@router.post(
+    "/webhook",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_webhook_secret)],
+)
 async def receive_email_webhook(
     request: Request,
     background_tasks: BackgroundTasks
@@ -285,7 +321,7 @@ async def list_email_threads(
     category_filter: Optional[str] = Query(None, alias="category"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """
     List all email support threads.
@@ -337,7 +373,7 @@ async def list_email_threads(
 @router.get("/threads/{thread_id}")
 async def get_email_thread(
     thread_id: str,
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """
     Get a specific email thread with all messages.
@@ -391,7 +427,7 @@ async def get_email_thread(
 async def send_manual_reply(
     thread_id: str,
     request: ManualReplyRequest,
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """
     Send a manual reply to an email thread.
@@ -477,7 +513,7 @@ async def send_manual_reply(
 async def update_thread_status(
     thread_id: str,
     new_status: str = Query(..., pattern="^(open|in_progress|resolved|escalated|closed)$"),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """Update the status of an email thread."""
     try:
@@ -514,7 +550,7 @@ async def list_escalations(
     resolved: Optional[bool] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """List AI escalations for review."""
     try:
@@ -561,7 +597,7 @@ async def list_escalations(
 @router.post("/escalations/{escalation_id}/acknowledge")
 async def acknowledge_escalation(
     escalation_id: str,
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """Mark an escalation as acknowledged."""
     try:
@@ -598,7 +634,7 @@ async def acknowledge_escalation(
 
 @router.get("/settings")
 async def get_email_support_settings(
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """Get current AI email support settings."""
     try:
@@ -621,7 +657,7 @@ async def get_email_support_settings(
 @router.put("/settings")
 async def update_email_support_settings(
     request: SettingsUpdateRequest,
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """Update AI email support settings."""
     try:
@@ -667,7 +703,7 @@ async def update_email_support_settings(
 @router.get("/analytics")
 async def get_email_analytics(
     days: int = Query(30, ge=1, le=365),
-    current_user: Dict = Depends(get_current_user)
+    current_user: Dict = Depends(require_admin)
 ):
     """Get email support analytics for the specified period."""
     try:
