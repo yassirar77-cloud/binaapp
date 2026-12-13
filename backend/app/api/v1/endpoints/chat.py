@@ -17,7 +17,8 @@ import cloudinary.uploader
 
 from app.core import upload_safety
 from app.core.rate_limit import Limit, client_address, enforce
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_optional_current_user
+from app.services import chat_roles
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -673,16 +674,25 @@ async def get_website_conversations(
 
 
 @router.get("/conversations/order/{order_id}")
-async def get_conversation_by_order(order_id: str):
-    """Get or create conversation for an order"""
+async def get_conversation_by_order(
+    order_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Conversation of an order, for the restaurant that owns it"""
     try:
         supabase = get_supabase()
+        if not chat_roles.is_uuid(order_id):
+            return {"conversation": None, "exists": False}
 
         # Check if conversation exists
         result = supabase.table("chat_conversations").select("*").eq("order_id", order_id).execute()
+        owned = [
+            row for row in (result.data or [])
+            if chat_roles.owns_website(supabase, current_user, row.get("website_id"))
+        ]
 
-        if result.data:
-            conversation = result.data[0]
+        if owned:
+            conversation = owned[0]
             # Backfill customer_id for legacy rows (customer_id not stored in DB)
             if not conversation.get("customer_id") and conversation.get("customer_phone"):
                 conversation["customer_id"] = f"customer_{conversation['customer_phone']}"
@@ -690,21 +700,61 @@ async def get_conversation_by_order(order_id: str):
 
         return {"conversation": None, "exists": False}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Chat] Failed to get conversation by order: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to load conversation")
+
+
+chat_message_limit = Limit("chat-message", cap=30, window_seconds=60)
+chat_message_daily_limit = Limit("chat-message-day", cap=600, window_seconds=86400)
+
+
+def _pace_chat_message(connection) -> None:
+    """Messages from callers without a login are paced per address."""
+    key = f"ip:{client_address(connection)}"
+    enforce((chat_message_limit, key), (chat_message_daily_limit, key))
+
+
+def _as_customer_message(request: SendMessageRequest) -> SendMessageRequest:
+    """What a customer may put in a typed message: text only. Photos and
+    payment proofs go through the upload routes, which build the message
+    themselves."""
+    return request.model_copy(update={
+        "sender_type": chat_roles.CUSTOMER,
+        "message_type": "text",
+        "media_url": None,
+        "metadata": None,
+    })
 
 
 @router.post("/messages/send")
-async def send_message(request: SendMessageRequest):
+async def send_message(
+    request: SendMessageRequest,
+    http_request: Request,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
     """Send a message via REST API"""
+    role = chat_roles.require_role(get_supabase(), current_user, request.conversation_id, request.sender_type)
+    if role == chat_roles.CUSTOMER:
+        _pace_chat_message(http_request)
+        request = _as_customer_message(request)
+    else:
+        request = request.model_copy(update={"sender_type": role})
+    return await _deliver_message(request)
+
+
+async def _deliver_message(request: SendMessageRequest):
+    """Store a message and tell everyone in the conversation. Callers
+    have already settled who the sender is."""
     try:
         supabase = get_supabase()
 
         message_id = str(uuid.uuid4())
 
         # Get message text
-        message_text = (request.message_text or "").strip()
+        message_text = (request.message_text or "").strip()[:chat_roles.MAX_MESSAGE_CHARS]
 
         # Validate message is not empty
         if not message_text:
@@ -769,9 +819,11 @@ async def send_message(request: SendMessageRequest):
 
         return {"message_id": message_id, "status": "sent"}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Chat] Failed to send message: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to send message")
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +886,8 @@ async def upload_chat_image(
     sender_type: str = Form(...),
     sender_id: str = Form(...),
     sender_name: str = Form(...),
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    current_user: Optional[dict] = Depends(get_optional_current_user),
 ):
     """Upload image and send as message"""
     try:
@@ -842,7 +895,7 @@ async def upload_chat_image(
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
         _pace_chat_upload(request)
-        _require_conversation(conversation_id)
+        sender_type = chat_roles.require_role(get_supabase(), current_user, conversation_id, sender_type)
         contents, _info = await _checked_chat_image(file)
         image_url = await _store_on_cloudinary(contents, "binaapp/chat")
 
@@ -857,7 +910,7 @@ async def upload_chat_image(
             media_url=image_url
         )
 
-        return await send_message(message_request)
+        return await _deliver_message(message_request)
 
     except HTTPException:
         raise
@@ -961,7 +1014,7 @@ async def upload_payment_proof(
             }
         )
 
-        return await send_message(message_request)
+        return await _deliver_message(message_request)
 
     except HTTPException:
         raise
@@ -971,8 +1024,16 @@ async def upload_payment_proof(
 
 
 @router.post("/messages/mark-read")
-async def mark_messages_read(request: MarkReadRequest):
+async def mark_messages_read(
+    request: MarkReadRequest,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
     """Mark all messages in conversation as read for a user type"""
+    role = chat_roles.require_role(get_supabase(), current_user, request.conversation_id, request.user_type)
+    return await _mark_read(MarkReadRequest(conversation_id=request.conversation_id, user_type=role))
+
+
+async def _mark_read(request: MarkReadRequest):
     try:
         supabase = get_supabase()
 
@@ -1138,10 +1199,24 @@ async def verify_payment(
 
 
 @router.post("/rider/update-location")
-async def update_rider_location(request: UpdateLocationRequest):
-    """Update rider's live location"""
+async def update_rider_location(
+    request: UpdateLocationRequest,
+    rider: dict = Depends(chat_roles.current_rider),
+):
+    """Update rider's live location (the signed-in rider, for an order
+    assigned to that rider)"""
+    if rider.get("sub") != request.rider_id:
+        raise HTTPException(status_code=403, detail="Token does not match rider")
+    if not (-90 <= request.latitude <= 90 and -180 <= request.longitude <= 180):
+        raise HTTPException(status_code=400, detail="Invalid coordinates")
     try:
         supabase = get_supabase()
+
+        assigned = supabase.table("delivery_orders").select("id").eq(
+            "id", request.order_id
+        ).eq("rider_id", request.rider_id).limit(1).execute() if chat_roles.is_uuid(request.order_id) else None
+        if assigned is None or not assigned.data:
+            raise HTTPException(status_code=403, detail="Order is not assigned to this rider")
 
         # Save to rider_locations table
         supabase.table("rider_locations").insert({
@@ -1180,9 +1255,11 @@ async def update_rider_location(request: UpdateLocationRequest):
 
         return {"status": "updated"}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Chat] Failed to update rider location: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to update location")
 
 
 @router.get("/rider/location/{order_id}")
@@ -1205,8 +1282,12 @@ async def get_rider_location(order_id: str):
 
 
 @router.post("/conversations/{conversation_id}/close")
-async def close_conversation(conversation_id: str):
-    """Close a conversation"""
+async def close_conversation(
+    conversation_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Close a conversation (the restaurant that owns it)"""
+    chat_roles.require_owner(get_supabase(), current_user, conversation_id)
     try:
         supabase = get_supabase()
 
@@ -1242,12 +1323,20 @@ async def close_conversation(conversation_id: str):
 
     except Exception as e:
         logger.error(f"[Chat] Failed to close conversation: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to close conversation")
 
 
 @router.post("/conversations/{conversation_id}/add-rider")
-async def add_rider_to_conversation(conversation_id: str, rider_id: str, rider_name: str):
-    """Add rider to conversation when assigned to order"""
+async def add_rider_to_conversation(
+    conversation_id: str,
+    rider_id: str,
+    rider_name: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Add rider to conversation when assigned to order (the restaurant
+    that owns it)"""
+    chat_roles.require_owner(get_supabase(), current_user, conversation_id)
+    rider_name = " ".join(str(rider_name or "").split())[:80]
     try:
         supabase = get_supabase()
 
@@ -1290,7 +1379,7 @@ async def add_rider_to_conversation(conversation_id: str, rider_id: str, rider_n
 
     except Exception as e:
         logger.error(f"[Chat] Failed to add rider: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to add rider")
 
 
 # =====================================================
@@ -1369,15 +1458,22 @@ async def create_or_get_phone_conversation(data: ConversationCreate):
 
 
 @router.post("/messages")
-async def send_chat_message(message: MessageCreate):
+async def send_chat_message(
+    message: MessageCreate,
+    http_request: Request,
+    current_user: Optional[dict] = Depends(get_optional_current_user),
+):
     """
     Send chat message in phone-based conversation
     """
+    role = chat_roles.require_role(get_supabase(), current_user, message.conversation_id, message.sender_type)
+    if role == chat_roles.CUSTOMER:
+        _pace_chat_message(http_request)
     try:
         supabase = get_supabase()
 
         # Validate message text
-        text = message.message_text.strip()
+        text = message.message_text.strip()[:chat_roles.MAX_MESSAGE_CHARS]
         if not text:
             raise HTTPException(status_code=400, detail="message_text cannot be empty")
 
@@ -1387,7 +1483,7 @@ async def send_chat_message(message: MessageCreate):
         message_data = {
             'id': message_id,
             'conversation_id': message.conversation_id,
-            'sender_type': message.sender_type,
+            'sender_type': role,
             'message_text': text,  # Correct column name
             'message_type': 'text',
             'is_read': False,
@@ -1417,7 +1513,7 @@ async def send_chat_message(message: MessageCreate):
         raise
     except Exception as e:
         logger.error(f"[Chat] Error sending message: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to send message")
 
 
 @router.get("/conversations/{conversation_id}/messages")
@@ -1453,6 +1549,11 @@ async def websocket_endpoint(
     user_key = f"{user_type}_{user_id}"
     await manager.connect(websocket, conversation_id, user_key)
 
+    # A connection speaks as the customer unless it proves a login for
+    # another role with an {"type": "auth", "token": ...} message.
+    role = chat_roles.claimed_role(user_type)
+    verified = role == chat_roles.CUSTOMER
+
     # Note: chat_participants table has: id, conversation_id, user_type, user_id,
     # user_name, is_online, last_seen, created_at
     logger.info(f"[Chat] User {user_type}:{user_id} connected to conversation {conversation_id}")
@@ -1474,18 +1575,38 @@ async def websocket_endpoint(
             data = await websocket.receive_json()
 
             # Handle different message types
-            if data.get("type") == "message":
-                # Send message via REST handler
-                await send_message(SendMessageRequest(
+            if data.get("type") == "auth":
+                supabase = get_supabase()
+                user = await chat_roles.user_from_token(data.get("token"))
+                conversation = chat_roles.find_conversation(supabase, conversation_id)
+                verified = bool(
+                    role and conversation
+                    and chat_roles.may_act_as(supabase, user, conversation, role)
+                )
+                await websocket.send_json({"type": "auth_result", "ok": verified})
+
+            elif data.get("type") in ("message", "read", "location") and not verified:
+                await websocket.send_json({"type": "error", "code": "auth_required"})
+
+            elif data.get("type") == "message":
+                outgoing = SendMessageRequest(
                     conversation_id=conversation_id,
-                    sender_type=user_type,
+                    sender_type=role,
                     sender_id=user_id,
-                    sender_name=data.get("sender_name", ""),
-                    message_type=data.get("message_type", "text"),
-                    message_text=data.get("message_text", ""),
-                    media_url=data.get("media_url"),
-                    metadata=data.get("metadata")
-                ))
+                    sender_name=str(data.get("sender_name") or "")[:80],
+                    message_type=str(data.get("message_type") or "text"),
+                    message_text=str(data.get("message_text") or ""),
+                    media_url=data.get("media_url") if isinstance(data.get("media_url"), str) else None,
+                    metadata=data.get("metadata") if isinstance(data.get("metadata"), dict) else None,
+                )
+                if role == chat_roles.CUSTOMER:
+                    try:
+                        _pace_chat_message(websocket)
+                    except HTTPException:
+                        await websocket.send_json({"type": "error", "code": "slow_down"})
+                        continue
+                    outgoing = _as_customer_message(outgoing)
+                await _deliver_message(outgoing)
 
             elif data.get("type") == "typing":
                 # Broadcast typing indicator
@@ -1502,15 +1623,17 @@ async def websocket_endpoint(
 
             elif data.get("type") == "read":
                 # Mark messages as read
-                await mark_messages_read(MarkReadRequest(
+                await _mark_read(MarkReadRequest(
                     conversation_id=conversation_id,
-                    user_type=user_type
+                    user_type=role
                 ))
 
             elif data.get("type") == "location":
                 # Rider sharing location
-                if user_type == "rider":
+                if role == chat_roles.RIDER:
                     location_data = data.get("location", {})
+                    if not isinstance(location_data, dict):
+                        location_data = {}
                     await manager.send_to_conversation(
                         conversation_id,
                         {

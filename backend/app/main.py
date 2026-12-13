@@ -5482,7 +5482,7 @@ async def create_delivery_order(request: Request):
 
 
 @app.get("/api/orders/{order_number}")
-async def get_order(order_number: str):
+async def get_order(order_number: str, request: Request):
     """Get order details by order number"""
     if not supabase:
         return JSONResponse(
@@ -5490,11 +5490,18 @@ async def get_order(order_number: str):
             content={"success": False, "error": "Database not connected"}
         )
 
+    from app.api.v1.endpoints.delivery import pace_order_lookup
+    from app.services import order_refs
+    pace_order_lookup(request, order_number)
+
     try:
         result = supabase.table("delivery_orders").select("*").eq("order_number", order_number).execute()
 
         if result.data:
-            return {"success": True, "order": result.data[0]}
+            order_row = result.data[0]
+            if not order_refs.reference_shows_details(order_row.get("order_number"), order_row.get("created_at")):
+                order_row = order_refs.without_personal_details(order_row)
+            return {"success": True, "order": order_row}
         else:
             return JSONResponse(
                 status_code=404,
@@ -5752,6 +5759,18 @@ async def send_message(conversation_id: str, request: Request):
                 status_code=400,
                 content={"success": False, "error": "Message is required"}
             )
+
+        # The role in the body is only a request (see chat_roles).
+        from app.services import chat_roles
+        authorization = (request.headers.get("authorization") or "").split(None, 1)
+        caller = await chat_roles.user_from_token(authorization[1]) if len(authorization) == 2 and authorization[0].lower() == "bearer" else None
+        conversation = chat_roles.find_conversation(supabase, conversation_id)
+        if conversation is None:
+            return JSONResponse(status_code=404, content={"success": False, "error": "Conversation not found"})
+        sender_type = chat_roles.claimed_role(sender_type)
+        if not sender_type or not chat_roles.may_act_as(supabase, caller, conversation, sender_type):
+            return JSONResponse(status_code=403, content={"success": False, "error": "Not allowed"})
+        message_text = message_text[:chat_roles.MAX_MESSAGE_CHARS]
 
         message_data = {
             "conversation_id": conversation_id,

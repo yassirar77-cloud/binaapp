@@ -176,6 +176,17 @@ export default function BinaChat({
             console.log('[BinaChat] Connected');
             setIsConnected(true);
             setError(null);
+            // The restaurant and rider sides prove who they are before the
+            // server accepts their messages; customers need no login.
+            if (userType !== 'customer') {
+                getApiAuthToken()
+                    .then((token) => {
+                        if (token && ws.readyState === WebSocket.OPEN) {
+                            ws.send(JSON.stringify({ type: 'auth', token }));
+                        }
+                    })
+                    .catch(() => undefined);
+            }
         };
 
         ws.onmessage = (event) => {

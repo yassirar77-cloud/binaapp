@@ -546,7 +546,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(chat_ep, "get_supabase", lambda: state.db)
     monkeypatch.setattr(chat_ep, "CLOUDINARY_CLOUD_NAME", "demo")
     monkeypatch.setattr(chat_ep.cloudinary.uploader, "upload", fake_upload)
-    monkeypatch.setattr(chat_ep, "send_message", fake_send)
+    monkeypatch.setattr(chat_ep, "_deliver_message", fake_send)
     return state
 
 

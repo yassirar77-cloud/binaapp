@@ -79,3 +79,51 @@ def enforce(*limits_and_keys: "tuple[Limit, str]", message: str = "Terlalu banya
         wait = limit.take(key)
         if wait:
             raise HTTPException(status_code=429, detail=message, headers={"Retry-After": str(wait)})
+
+
+class DistinctLimit:
+    """Caps how many DIFFERENT items one key may touch in a window.
+
+    Repeating the same item is free, so a page that polls one order is
+    never slowed down, while walking through many references is.
+    """
+
+    def __init__(self, name: str, cap: int, window_seconds: float) -> None:
+        self.name = name
+        self.cap = cap
+        self.window = float(window_seconds)
+        self._seen: Dict[str, Dict[str, float]] = {}
+        self._lock = threading.Lock()
+
+    def take(self, key: str, item: str, *, now: Optional[float] = None) -> int:
+        """Record ``item`` for ``key``. Returns 0 when allowed, otherwise
+        the number of seconds to wait."""
+        if self.cap <= 0:
+            return 0
+        now = time.time() if now is None else now
+        with self._lock:
+            seen = self._seen.get(key)
+            if seen is None:
+                if len(self._seen) >= MAX_KEYS:
+                    self._seen.pop(next(iter(self._seen)))
+                seen = self._seen[key] = {}
+            for old in [i for i, at in seen.items() if at <= now - self.window]:
+                del seen[old]
+            if item in seen:
+                return 0
+            if len(seen) >= self.cap:
+                return max(1, int(min(seen.values()) + self.window - now) + 1)
+            seen[item] = now
+            return 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._seen.clear()
+
+
+def enforce_distinct(*limits: "tuple[DistinctLimit, str, str]", message: str = "Terlalu banyak permintaan. Sila cuba sebentar lagi.") -> None:
+    """Apply every (limit, key, item) triple; raise 429 on the first that is spent."""
+    for limit, key, item in limits:
+        wait = limit.take(key, item)
+        if wait:
+            raise HTTPException(status_code=429, detail=message, headers={"Retry-After": str(wait)})
