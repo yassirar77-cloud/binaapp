@@ -6,6 +6,10 @@
  * and shows it again on later chat requests, so pages published at any
  * time behave the same way without being published again.
  *
+ * When the API refuses a photo sent in the chat, it also shows the API's
+ * reason (for example the accepted formats), which pages published
+ * earlier do not show themselves.
+ *
  * It only looks at chat requests to the BinaApp API. Every other request,
  * and any chat request it cannot handle, goes through untouched.
  */
@@ -20,6 +24,8 @@
   var ISSUER_PATH = /\/api(?:\/v1)?\/chat\/conversations(?:\/create|\/[0-9a-fA-F-]{36})?\/?(?:\?.*)?$/;
   var SOCKET_PATH = /\/api(?:\/v1)?\/chat\/ws\//;
   var PASS_SHAPE = /^v1\.\d{1,12}\.[A-Za-z0-9_-]{20,80}$/;
+  var UPLOAD_PATH = /\/api(?:\/v1)?\/chat\/(?:chat\/)?messages\/upload-(?:image|payment)\/?$/;
+  var REFUSED = { 400: true, 413: true, 415: true, 429: true };
 
   var apiHosts = {};
   function allowHost(url) {
@@ -111,6 +117,22 @@
     return next;
   }
 
+  // Why the API refused a photo, shown as plain text in the page's chat
+  // (or in a message box on pages whose chat cannot be reached).
+  function showRefusal(response) {
+    try {
+      if (!response || response.ok || !REFUSED[response.status]) return;
+      if (typeof response.clone !== 'function') return;
+      response.clone().json().then(function (body) {
+        var reason = body && typeof body.detail === 'string' ? body.detail : '';
+        reason = reason.replace(/[<>]/g, '').slice(0, 200);
+        if (!reason) return;
+        if (typeof window.addSystemMessage === 'function') window.addSystemMessage(reason);
+        else if (typeof window.alert === 'function') window.alert(reason);
+      }, function () {});
+    } catch (e) {}
+  }
+
   var nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
     window.fetch = function (input, init) {
@@ -133,6 +155,7 @@
       }
 
       var pending = nativeFetch.apply(this, args);
+      if (target && UPLOAD_PATH.test(target.path)) pending.then(showRefusal, function () {});
       if (!target || !ISSUER_PATH.test(target.path)) return pending;
 
       // Read the pass out of a copy of the answer before the page sees it,

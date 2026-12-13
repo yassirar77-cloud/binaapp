@@ -513,7 +513,13 @@ export default function BinaChat({
                 body: formData
             });
 
-            if (!res.ok) throw new Error('Upload failed');
+            if (!res.ok) {
+                // The server says why (for example the accepted formats).
+                const body = await res.json().catch(() => null);
+                const reason = typeof body?.detail === 'string' ? body.detail.slice(0, 200) : '';
+                setError(reason || 'Gagal memuat naik. Sila cuba lagi.');
+                return;
+            }
 
             setShowAttachments(false);
         } catch (err) {

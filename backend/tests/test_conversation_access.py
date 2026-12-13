@@ -741,6 +741,84 @@ async def _run_published_chat(page_html: str):
     return seen
 
 
+REFUSAL = "Format tidak disokong. Gunakan JPG, PNG atau WebP."
+
+
+async def _refused_upload_on_a_published_page(page_html: str, status: int, body: dict):
+    """Sends a chat photo from the page while the API refuses it; returns
+    what the customer was shown."""
+    import json as jsonlib
+
+    from playwright.async_api import async_playwright
+
+    shown = {"dialogs": [], "errors": []}
+    async with async_playwright() as pw:
+        kwargs = {"headless": True, "args": ["--no-sandbox"]}
+        if os.getenv("PLAYWRIGHT_CHROMIUM_EXECUTABLE"):
+            kwargs["executable_path"] = os.environ["PLAYWRIGHT_CHROMIUM_EXECUTABLE"]
+        browser = await pw.chromium.launch(**kwargs)
+        page = await browser.new_page(viewport={"width": 390, "height": 844})
+        page.on("pageerror", lambda err: shown["errors"].append(str(err)))
+
+        async def on_dialog(dialog):
+            shown["dialogs"].append(dialog.message)
+            await dialog.dismiss()
+
+        page.on("dialog", on_dialog)
+
+        async def handle(route):
+            request = route.request
+            if request.url == PAGE_URL:
+                return await route.fulfill(status=200, content_type="text/html", body=page_html)
+            if request.method == "OPTIONS":
+                return await route.fulfill(status=204, headers=CORS)
+            if "/messages/upload-" in request.url:
+                return await route.fulfill(status=status, headers={**CORS, "content-type": "application/json"},
+                                           body=jsonlib.dumps(body))
+            await route.abort()
+
+        await page.route("**/*", handle)
+        await page.goto(PAGE_URL)
+        shown["page_sees_status"] = await page.evaluate(
+            "async () => { const form = new FormData(); form.append('file', new Blob(['%PDF-1.4']), 'resit.pdf');"
+            f" const res = await fetch('{API}/api/v1/chat/messages/upload-payment', {{method: 'POST', body: form}});"
+            " return res.status; }")
+        await page.wait_for_timeout(300)
+        shown["chat_text"] = await page.evaluate(
+            "() => (document.getElementById('chat-messages') || document.body).innerText")
+        await browser.close()
+    return shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,body,expected", [
+    (415, {"detail": REFUSAL}, REFUSAL),
+    (413, {"detail": "Saiz fail melebihi 10MB."}, "Saiz fail melebihi 10MB."),
+    (415, {"detail": "<img src=x onerror=alert(1)>"}, "img src=x onerror=alert(1)"),
+    (500, {"detail": "Traceback ..."}, None),       # not a refusal: nothing extra is shown
+    (415, {"detail": [{"msg": "x"}]}, None),         # not plain text: nothing extra is shown
+])
+async def test_a_published_page_says_why_a_photo_was_refused(status, body, expected):
+    try:
+        import playwright.async_api  # noqa: F401
+    except Exception:
+        pytest.skip("playwright not installed")
+    try:
+        shown = await _refused_upload_on_a_published_page(_published_page(), status, body)
+    except Exception as err:
+        if "Executable doesn't exist" in str(err) or "BrowserType.launch" in str(err):
+            pytest.skip(f"no browser: {err}")
+        raise
+    assert shown["errors"] == []
+    assert shown["page_sees_status"] == status  # the page's own handling is untouched
+    told = shown["dialogs"] + [shown["chat_text"]]
+    if expected is None:
+        assert shown["dialogs"] == [] and "Traceback" not in shown["chat_text"]
+    else:
+        assert any(expected in text for text in told), told
+        assert not any("<img" in text for text in told)
+
+
 @pytest.mark.asyncio
 async def test_a_published_page_shows_its_pass_without_being_published_again():
     try:
