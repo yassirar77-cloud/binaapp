@@ -3,11 +3,13 @@ Customer Support Chatbot using DeepSeek AI
 Provides instant customer support for BinaApp users
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from typing import List
 import httpx
 import os
+
+from app.core.admin import require_admin
 
 router = APIRouter()
 
@@ -208,7 +210,7 @@ async def chat_health():
     }
 
 
-@router.get("/api/chat/test")
+@router.get("/api/chat/test", dependencies=[Depends(require_admin)])
 async def chat_test():
     """
     Test DeepSeek API directly for debugging

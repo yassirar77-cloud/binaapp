@@ -17,6 +17,7 @@ from app.services.supabase_client import supabase_service
 from app.services.email_service import email_service
 from app.core.config import settings
 from app.core.security import create_access_token, get_current_user, decode_token_for_refresh
+from app.core.admin import require_admin
 from app.core.verification import generate_code, hash_code, verify_code
 
 router = APIRouter()
@@ -393,6 +394,18 @@ async def get_current_user_info(current_user: dict = Depends(get_current_user)):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to get user information"
         )
+
+
+@router.get("/me/admin", response_model=dict)
+async def get_admin_access(_admin: dict = Depends(require_admin)):
+    """
+    Whether the signed-in user is an admin: 200 if so, 401 without a valid
+    token, 403 for any other account.
+
+    This is what the founder sign-in page asks. It replaces a password that
+    was compiled into the page's JavaScript, where anyone could read it.
+    """
+    return {"admin": True}
 
 
 @router.post("/logout")

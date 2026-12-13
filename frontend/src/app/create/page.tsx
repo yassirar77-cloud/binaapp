@@ -17,6 +17,7 @@ import { AddonPurchaseModal } from '@/components/AddonPurchaseModal'
 import { LimitReachedModal } from '@/components/LimitReachedModal'
 import { API_BASE_URL, DIRECT_BACKEND_URL } from '@/lib/env'
 import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken } from '@/lib/supabase'
+import { uploadImageFile } from '@/lib/uploadImage'
 import {
   fetchHeroVideoAccess,
   fetchHeroVideoOptions,
@@ -610,14 +611,8 @@ export default function CreatePage() {
     return null
   }
 
-  const uploadImageToBackend = async (file: File): Promise<string> => {
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await fetch(`${API_BASE_URL}/api/upload-image`, { method: 'POST', body: formData })
-    const data = await res.json()
-    if (data.success && data.url) return data.url as string
-    throw new Error(data.error || data.detail || 'Upload failed')
-  }
+  const uploadImageToBackend = (file: File): Promise<string> =>
+    uploadImageFile(file, async () => (await getApiAuthToken()) || getStoredToken())
 
   const handleHeroFile = async (file: File) => {
     const v = validateImageFile(file)

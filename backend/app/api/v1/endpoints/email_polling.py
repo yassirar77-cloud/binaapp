@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from loguru import logger
 
-from app.core.security import get_current_user
+from app.core.admin import require_admin
 
 router = APIRouter(prefix="/email/polling", tags=["Email Polling"])
 
@@ -56,7 +56,7 @@ class ConnectionTestResponse(BaseModel):
 
 
 @router.get("/status", response_model=PollingStatusResponse)
-async def get_polling_status(current_user: dict = Depends(get_current_user)):
+async def get_polling_status(current_user: dict = Depends(require_admin)):
     """
     Get the current status of the email polling service
 
@@ -90,7 +90,7 @@ async def get_polling_status(current_user: dict = Depends(get_current_user)):
 
 
 @router.post("/start", response_model=PollingActionResponse)
-async def start_polling(current_user: dict = Depends(get_current_user)):
+async def start_polling(current_user: dict = Depends(require_admin)):
     """
     Start the email polling scheduler
 
@@ -124,7 +124,7 @@ async def start_polling(current_user: dict = Depends(get_current_user)):
 
 
 @router.post("/stop", response_model=PollingActionResponse)
-async def stop_polling(current_user: dict = Depends(get_current_user)):
+async def stop_polling(current_user: dict = Depends(require_admin)):
     """
     Stop the email polling scheduler
 
@@ -156,7 +156,7 @@ async def stop_polling(current_user: dict = Depends(get_current_user)):
 
 
 @router.post("/restart", response_model=PollingActionResponse)
-async def restart_polling(current_user: dict = Depends(get_current_user)):
+async def restart_polling(current_user: dict = Depends(require_admin)):
     """
     Restart the email polling scheduler
 
@@ -181,7 +181,7 @@ async def restart_polling(current_user: dict = Depends(get_current_user)):
 
 
 @router.post("/trigger", response_model=ManualPollResponse)
-async def trigger_poll(current_user: dict = Depends(get_current_user)):
+async def trigger_poll(current_user: dict = Depends(require_admin)):
     """
     Manually trigger an immediate poll
 
@@ -215,7 +215,7 @@ async def trigger_poll(current_user: dict = Depends(get_current_user)):
 
 
 @router.get("/test-connection", response_model=ConnectionTestResponse)
-async def test_imap_connection(current_user: dict = Depends(get_current_user)):
+async def test_imap_connection(current_user: dict = Depends(require_admin)):
     """
     Test the IMAP connection without processing emails
 

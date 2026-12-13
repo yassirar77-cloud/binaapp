@@ -1,0 +1,129 @@
+# Routes that take no credentials at all, as of the security hotfix.
+#
+# tests/test_security_hotfix.py fails when a route without credentials is not
+# listed here, so a new one cannot be added without a reviewer seeing it.
+#
+# This is the surface as it stands, not a claim that every line is safe.
+# Most of it is public on purpose: the published site, the order widget,
+# sign-up and login, payment callbacks, health checks. But several
+# customer-facing routes identify the customer only by something they were
+# handed (an order number, a phone number, a conversation or rider id), and
+# a few spend model credits for anonymous callers. Those were left alone in
+# the hotfix because the widget and customers have no login to send; they
+# are listed in the hotfix report as work still to do.
+#
+# Format: METHOD /path
+GET /
+POST /api/analytics/track
+POST /api/chat/conversations
+GET /api/chat/conversations/{conversation_id}
+POST /api/chat/conversations/{conversation_id}/messages
+GET /api/chat/health
+POST /api/chat/support
+POST /api/delivery/orders
+POST /api/generate-menu
+POST /api/generate-simple
+POST /api/generate/listen
+GET /api/generate/progress/{session_id}
+POST /api/generate/refine
+POST /api/generate/start
+GET /api/generate/status/{job_id}
+GET /api/health
+POST /api/image/role
+POST /api/menu/read-image
+POST /api/orders
+GET /api/orders/{order_number}
+GET /api/site/{subdomain}
+GET /api/subdomain/check/{subdomain}
+GET /api/v1/bookings/public/{website_id}
+POST /api/v1/bookings/public/{website_id}
+POST /api/v1/bookings/public/{website_id}/cancel
+GET /api/v1/bookings/public/{website_id}/lookup
+GET /api/v1/bookings/public/{website_id}/slots
+POST /api/v1/chat/chat/messages/upload-image
+POST /api/v1/chat/conversations
+POST /api/v1/chat/conversations/create
+GET /api/v1/chat/conversations/order/{order_id}
+GET /api/v1/chat/conversations/{conversation_id}
+POST /api/v1/chat/conversations/{conversation_id}/add-rider
+POST /api/v1/chat/conversations/{conversation_id}/close
+GET /api/v1/chat/conversations/{conversation_id}/messages
+POST /api/v1/chat/messages
+POST /api/v1/chat/messages/mark-read
+POST /api/v1/chat/messages/send
+POST /api/v1/chat/messages/upload-image
+POST /api/v1/chat/messages/upload-payment
+GET /api/v1/chat/rider/location/{order_id}
+POST /api/v1/chat/rider/update-location
+GET /api/v1/customers/lookup
+GET /api/v1/customers/{phone}/active-orders
+POST /api/v1/delivery/check-coverage
+GET /api/v1/delivery/config/{website_id}
+GET /api/v1/delivery/geocode-address
+GET /api/v1/delivery/health
+GET /api/v1/delivery/menu/{website_id}
+GET /api/v1/delivery/menu/{website_id}/item/{item_id}
+POST /api/v1/delivery/orders
+POST /api/v1/delivery/orders/{order_number}/cancel
+GET /api/v1/delivery/orders/{order_number}/status
+GET /api/v1/delivery/orders/{order_number}/track
+POST /api/v1/delivery/purge-widget-cache/{website_id}
+POST /api/v1/delivery/riders/login
+GET /api/v1/delivery/riders/{rider_id}/location
+GET /api/v1/delivery/riders/{rider_id}/location/history
+GET /api/v1/delivery/validate-widget/{website_id}
+GET /api/v1/delivery/zones/{website_id}
+GET /api/v1/delivery/zones/{website_id}/cover
+POST /api/v1/disputes/customer-create
+GET /api/v1/disputes/order/{order_id}
+GET /api/v1/disputes/track/{dispute_number}
+GET /api/v1/disputes/track/{dispute_number}/messages
+POST /api/v1/disputes/track/{dispute_number}/messages
+GET /api/v1/email/health
+GET /api/v1/email/polling/health
+POST /api/v1/email/webhook
+POST /api/v1/email/webhook/test
+POST /api/v1/login
+POST /api/v1/marketing/visit
+GET /api/v1/menu/websites/{website_id}/delivery-zones
+GET /api/v1/menu/websites/{website_id}/menu-categories
+GET /api/v1/menu/websites/{website_id}/menu-items
+POST /api/v1/moderation/check-image
+POST /api/v1/moderation/check-url
+POST /api/v1/payments/addon/purchase
+GET /api/v1/payments/plans
+POST /api/v1/payments/subscribe/{tier}
+POST /api/v1/payments/toyyibpay/callback
+GET /api/v1/payments/toyyibpay/verify/{bill_code}
+POST /api/v1/promotions/quote
+POST /api/v1/refresh
+POST /api/v1/register
+GET /api/v1/subscription/addons/available
+GET /api/v1/subscription/plans
+GET /api/v1/tasks/health
+GET /api/v1/templates/
+GET /api/v1/templates/categories/list
+GET /api/v1/templates/gallery
+GET /api/v1/templates/gallery/animated
+GET /api/v1/templates/gallery/animated/{style_key}
+GET /api/v1/templates/gallery/recommended/{business_type}
+POST /api/v1/templates/gallery/websites/{website_id}/template
+GET /api/v1/templates/gallery/{template_id}
+GET /api/v1/templates/{template_id}
+GET /api/v1/websites/by-domain/{domain}
+GET /api/v1/websites/design/options
+GET /api/v1/websites/hero-video/ideas
+GET /api/v1/websites/hero-video/options
+GET /api/v1/websites/{website_id}/delivery-zones
+GET /api/v1/websites/{website_id}/menu-categories
+GET /api/v1/websites/{website_id}/menu-items
+POST /api/v1/wishes
+GET /api/v1/wishes/check-slug
+GET /api/v1/wishes/public/{slug}
+POST /api/v1/wishes/public/{slug}/answer
+POST /api/v1/wishes/public/{slug}/hearts
+POST /api/v1/wishes/public/{slug}/open
+POST /api/v1/wishes/public/{slug}/reply
+POST /api/v1/wishes/suggest
+GET /api/v1/wishes/{wish_id}/status
+GET /health

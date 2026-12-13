@@ -26,6 +26,7 @@ from app.services.payment_service import payment_service
 from app.services.supabase_client import supabase_service
 from app.services.toyyibpay_service import toyyibpay_service
 from app.core.security import get_current_user, require_verified_email
+from app.core.admin import require_admin
 from app.core.config import settings
 from app.utils.html_inject import insert_before_body
 
@@ -208,7 +209,7 @@ async def cancel_subscription(current_user: dict = Depends(get_current_user)):
 # ToyyibPay Endpoints
 # ============================================
 
-@router.get("/test")
+@router.get("/test", dependencies=[Depends(require_admin)])
 async def test_toyyibpay():
     """
     Test ToyyibPay integration
@@ -232,7 +233,7 @@ async def test_toyyibpay():
         )
 
 
-@router.get("/test-credentials")
+@router.get("/test-credentials", dependencies=[Depends(require_admin)])
 async def test_toyyibpay_credentials():
     """
     Test ToyyibPay credentials and configuration

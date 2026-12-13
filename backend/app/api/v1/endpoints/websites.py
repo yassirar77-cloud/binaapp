@@ -22,6 +22,7 @@ from app.models.schemas import (
 from app.services.supabase_client import supabase_service
 from app.core.supabase import get_supabase_client
 from app.core.security import get_current_user, require_verified_email
+from app.core.admin import require_admin
 from app.services.ai_service import ai_service
 from app.services.storage_service import storage_service
 from app.services.templates import TemplateService
@@ -1345,7 +1346,7 @@ async def fix_website_widget(
         )
 
 
-@router.post("/fix-all-widgets")
+@router.post("/fix-all-widgets", dependencies=[Depends(require_admin)])
 async def fix_all_website_widgets():
     """
     Fix ALL websites to add data-website-id to delivery widget script tags
@@ -1410,7 +1411,7 @@ async def fix_all_website_widgets():
         )
 
 
-@router.get("/{website_id}/health")
+@router.get("/{website_id}/health", dependencies=[Depends(require_admin)])
 async def check_website_health(website_id: str):
     """
     Check if website has all required components including delivery widget
@@ -1460,7 +1461,7 @@ async def check_website_health(website_id: str):
         )
 
 
-@router.post("/{website_id}/repair-delivery")
+@router.post("/{website_id}/repair-delivery", dependencies=[Depends(require_admin)])
 async def repair_website_delivery(website_id: str):
     """
     COMPREHENSIVE REPAIR: Add delivery button if COMPLETELY MISSING
@@ -1555,7 +1556,7 @@ async def repair_website_delivery(website_id: str):
         )
 
 
-@router.post("/repair-all-delivery")
+@router.post("/repair-all-delivery", dependencies=[Depends(require_admin)])
 async def repair_all_websites_delivery():
     """
     BATCH REPAIR: Add delivery button to ALL websites that are missing it
@@ -1723,7 +1724,7 @@ async def get_website_by_domain(domain: str):
         )
 
 
-@router.post("/admin/sync-storage-db")
+@router.post("/admin/sync-storage-db", dependencies=[Depends(require_admin)])
 async def sync_storage_and_database():
     """
     Admin endpoint to sync websites between Storage and Database.
@@ -1842,7 +1843,7 @@ async def sync_storage_and_database():
         )
 
 
-@router.get("/admin/check-website/{website_id_or_subdomain}")
+@router.get("/admin/check-website/{website_id_or_subdomain}", dependencies=[Depends(require_admin)])
 async def check_website_status(website_id_or_subdomain: str):
     """
     Check if a website exists in both database and storage.
@@ -1922,7 +1923,7 @@ async def check_website_status(website_id_or_subdomain: str):
         )
 
 
-@router.get("/admin/orphan-check")
+@router.get("/admin/orphan-check", dependencies=[Depends(require_admin)])
 async def check_orphaned_websites():
     """
     Detect websites in storage that don't exist in database (orphans).
@@ -2032,7 +2033,7 @@ async def check_orphaned_websites():
         )
 
 
-@router.post("/admin/fix-orphans")
+@router.post("/admin/fix-orphans", dependencies=[Depends(require_admin)])
 async def fix_orphaned_data():
     """
     Automatically fix orphaned data:
@@ -2135,7 +2136,7 @@ async def fix_orphaned_data():
         )
 
 
-@router.get("/health/data-integrity")
+@router.get("/health/data-integrity", dependencies=[Depends(require_admin)])
 async def check_data_integrity():
     """
     Health check endpoint for data integrity monitoring.

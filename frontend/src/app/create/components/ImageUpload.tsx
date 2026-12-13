@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { alertDialog } from '@/components/ui/popups'
-import { API_BASE_URL } from '@/lib/env'
+import { getApiAuthToken, getStoredToken } from '@/lib/supabase'
+import { uploadImageFile } from '@/lib/uploadImage'
 import { checkImageSafety } from '@/utils/imageModeration'
 
 interface ImageUploadProps {
@@ -30,20 +31,12 @@ export default function ImageUpload({ onImagesUploaded }: ImageUploadProps) {
         continue // Skip this file, try next
       }
 
-      const formData = new FormData()
-      formData.append('file', file)
-
       try {
-        const res = await fetch(`${API_BASE_URL}/api/upload-image`, {
-          method: 'POST',
-          body: formData
-        })
-
-        const data = await res.json()
-
-        if (data.success) {
-          uploadedUrls.push(data.url)
-        }
+        const url = await uploadImageFile(
+          file,
+          async () => (await getApiAuthToken()) || getStoredToken(),
+        )
+        uploadedUrls.push(url)
       } catch (error) {
         console.error('Upload failed:', error)
       }

@@ -1374,13 +1374,23 @@ async def get_my_business_orders(
 async def get_business_orders(
     user_id: str,
     status_filter: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client)
 ):
     """
     Get all orders for websites owned by a user
 
-    **Authenticated endpoint** - Business owners can view their orders
+    **Authenticated endpoint** - a business owner can read their own orders
+    only. The path's user_id must be the signed-in user: it used to be
+    trusted as given, so anyone who knew a merchant's id could read that
+    merchant's customers' names, phones and addresses.
     """
+    if _caller_id(current_user) != str(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bukan akaun anda",
+        )
+
     try:
         # 1. Get all websites owned by this user
         websites_response = supabase.table("websites").select("id").eq(
@@ -2120,6 +2130,17 @@ async def delete_rider(
         )
 
 
+def _caller_id(current_user: dict) -> str:
+    """The signed-in user's id, or 401."""
+    user_id = current_user.get("sub") or current_user.get("id")
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User ID not found in token",
+        )
+    return str(user_id)
+
+
 def _verify_website_owner(supabase: Client, website_id: str, user_id: str) -> None:
     """403 unless website_id belongs to user_id (zones-style ownership check)."""
     check = (
@@ -2705,13 +2726,16 @@ async def update_website_rider(
     website_id: str,
     rider_id: str,
     update_data: dict,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
-    Update a rider for a website (public endpoint).
+    Update a rider for a website (owner only).
 
     Allowed fields: name, phone, vehicle_type, vehicle_plate, is_active, is_online.
     """
+    _verify_website_owner(supabase, website_id, _caller_id(current_user))
+
     try:
         # Validate allowed fields
         allowed_fields = {"name", "phone", "email", "photo_url", "vehicle_type", "vehicle_plate", "vehicle_model", "is_active", "is_online"}
@@ -2748,14 +2772,17 @@ async def update_website_rider_status(
     website_id: str,
     rider_id: str,
     status_data: dict,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
-    Update rider status for a website (activate/deactivate).
+    Update rider status for a website (activate/deactivate). Owner only.
 
     Body:
     - status: "active" or "inactive"
     """
+    _verify_website_owner(supabase, website_id, _caller_id(current_user))
+
     try:
         new_status = status_data.get("status", "inactive")
 
@@ -2799,11 +2826,14 @@ async def update_website_rider_status(
 async def delete_website_rider(
     website_id: str,
     rider_id: str,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
-    Permanently delete a rider for a website.
+    Permanently delete a rider for a website. Owner only.
     """
+    _verify_website_owner(supabase, website_id, _caller_id(current_user))
+
     try:
         check_resp = supabase.table("riders").select("id, name").eq(
             "id", rider_id
@@ -2840,10 +2870,12 @@ async def delete_website_rider(
 async def assign_rider_to_order_public(
     order_id: str,
     payload: AssignRiderRequest,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
-    Assign (or unassign) a rider to an order (public endpoint for simple dashboards).
+    Assign (or unassign) a rider to an order. Only the owner of the order's
+    website may do this (it used to be open to anyone who had an order id).
 
     Allows riders that:
     - Belong to the same website as the order
@@ -2861,6 +2893,7 @@ async def assign_rider_to_order_public(
                 detail="Order not found"
             )
         order = order_resp.data[0]
+        _verify_website_owner(supabase, order.get("website_id"), _caller_id(current_user))
 
         rider_id = payload.rider_id
         new_status = order.get("status")
