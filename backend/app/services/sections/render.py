@@ -84,12 +84,17 @@ ORDER_BAR_SCRIPT = (
     'var root=document.documentElement,hero=document.querySelector(".bs-hero .bs-cta-row"),'
     'mq=window.matchMedia?window.matchMedia("(max-width:767px)"):{matches:false};'
     'var OWN="a.binaapp-order-button,#binaapp-delivery-btn,#delivery-floating-cart-btn";'
-    'function others(){var as=document.querySelectorAll("a.bs-btn-wa"),vh=window.innerHeight;'
+    # another main action on screen: an order button, a WhatsApp button or the
+    # booking form's submit, counted only where the bar would not cover it
+    'var MAIN="a.bs-btn-wa,a.bs-btn-wa-ghost,#contact-form [type=submit],.bs-form-more > summary";'
+    'function others(){var as=document.querySelectorAll(MAIN),vh=window.innerHeight-bar.offsetHeight;'
     'for(var i=0;i<as.length;i++){var a=as[i];if(bar.contains(a)||a.closest(".bs-nav,.bs-drawer"))continue;'
-    'var r=a.getBoundingClientRect();if(r.width&&r.bottom>0&&r.top<vh)return true}return false}'
-    'function update(){var on=mq.matches&&!document.querySelector(OWN);'
-    'if(on){if(hero){on=hero.getBoundingClientRect().bottom<0}else{on=window.scrollY>window.innerHeight*0.6}}'
-    'if(on)on=!others();root.classList.toggle("bs-bar-on",on)}'
+    'var r=a.getBoundingClientRect();if(r.width&&r.bottom>64&&r.top<vh)return true}return false}'
+    # hysteresis: the hero line has a 32px band, so a scroll that rests on
+    # the edge does not make the bar flicker in and out
+    'var state=false;function update(){var on=mq.matches&&!document.querySelector(OWN);'
+    'if(on){if(hero){var b=hero.getBoundingClientRect().bottom;on=state?b<16:b<-16}else{on=window.scrollY>window.innerHeight*0.6}}'
+    'if(on)on=!others();if(on!==state){state=on;root.classList.toggle("bs-bar-on",on)}}'
     'var q=0;function later(){if(q)return;q=1;(window.requestAnimationFrame||setTimeout)(function(){q=0;update()})}'
     'window.addEventListener("scroll",later,{passive:true});window.addEventListener("resize",later);'
     'window.addEventListener("load",later);[600,2000].forEach(function(t){setTimeout(later,t)});update()})();</script>'
@@ -639,9 +644,20 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
     """The closing band: one message, the ways to reach the business, and
     the booking form's slot."""
     s = strings(spec)
+    # One main route per trade. Where a booking or a quote needs details
+    # (salon, repair/services) and the merchant turned the form on, the form
+    # is the main route and its submit the one filled button; WhatsApp and
+    # the phone stay as outlined buttons. Elsewhere ordering on WhatsApp is
+    # the main route and the form waits behind a disclosure. Nothing is
+    # removed: every route the merchant chose is still on the page.
+    form_first = spec.include_contact_form and cta_vertical(spec) in ("salon", "services")
     ctas: List[str] = []
     if spec.wa_digits:
-        ctas.append(primary_cta(spec))
+        if form_first:
+            ctas.append(f'<a class="bs-btn bs-btn-ghost bs-btn-wa-ghost" href="{esc(wa_link(spec.wa_digits, ""))}" target="_blank" '
+                        f'rel="noopener" aria-label="WhatsApp {esc(spec.phone_display)}">{icon("whatsapp")}WhatsApp</a>')
+        else:
+            ctas.append(primary_cta(spec))
         ctas.append(f'<a class="bs-btn bs-btn-ghost" href="{esc(tel_link(spec.wa_digits))}">{icon("phone")}{esc(s["cta_call"])} {esc(spec.phone_display)}</a>')
     if spec.email:
         ctas.append(f'<a class="bs-btn bs-btn-ghost" href="mailto:{esc(spec.email)}">{icon("mail")}E-mel</a>')
@@ -650,7 +666,21 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
         for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
     )
     info = "" if spec.address else f'<div class="bs-info-card">{_info_rows(spec)}</div>'
-    form_slot = f'<div id="{CONTACT_SLOT_ID}"></div>' if spec.include_contact_form else ""
+    form_slot = ""
+    if spec.include_contact_form:
+        slot = f'<div id="{CONTACT_SLOT_ID}"></div>'
+        if form_first:
+            lead = f'<p class="bs-form-lead">{esc(s["form_lead_wa"])}</p>' if spec.wa_digits else ""
+            form_slot = f'<div class="bs-form-main">{lead}{slot}</div>'
+        else:
+            form_slot = f'<details class="bs-form-more"><summary>{esc(s["form_more"])}</summary>{slot}</details>'
+    if form_first:
+        # the form comes first, then the other ways to reach the business
+        row = f'<div class="bs-cta-row">{"".join(ctas)}{socials}</div>' if (ctas or socials) else ""
+        return (
+            f'<section class="bs-section bs-contact" id="contact"><div class="bs-wrap">{_head(s["heading_contact"], copy.contact_lead)}'
+            f"{form_slot}{row}{info}</div></section>"
+        )
     row = f'<div class="bs-cta-row">{"".join(ctas)}{socials}</div>' if (ctas or socials) else ""
     return (
         f'<section class="bs-section bs-contact" id="contact"><div class="bs-wrap">{_head(s["heading_contact"], copy.contact_lead)}'
