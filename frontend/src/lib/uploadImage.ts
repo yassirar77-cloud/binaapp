@@ -8,6 +8,9 @@
 import { API_BASE_URL } from '@/lib/env'
 
 export const UPLOAD_LOGIN_MESSAGE = 'Sila log masuk semula untuk memuat naik gambar.'
+/** Shown to a visitor who has no account yet and tries to add a photo. */
+export const UPLOAD_SIGN_IN_MESSAGE =
+  'Log masuk dahulu untuk memuat naik gambar. Butiran kedai boleh diisi tanpa akaun.'
 export const UPLOAD_FAILED_MESSAGE = 'Gagal muat naik gambar. Sila cuba lagi.'
 
 export type TokenSource = () => Promise<string | null> | string | null

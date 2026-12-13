@@ -26,3 +26,29 @@ describe('/create sends the auth token to generation', () => {
     expect(src).toMatch(/startResponse\.status === 429 && \(errorData\.error === 'rate_limited' \|\| errorData\.error === 'too_many_running'\)/)
   })
 })
+
+describe('/create tells a visitor without an account when sign-in is needed', () => {
+  it('does not promise guest uploads in the banner', () => {
+    expect(src).not.toMatch(/Continue as guest/)
+    expect(src).toContain('Sign in to upload photos and create your website')
+    expect(src).toMatch(/fill in your shop&apos;s details without an account\. Uploading photos, generating and saving need a free account\./)
+  })
+
+  it('asks for sign-in before a photo is picked, dropped or read', () => {
+    expect(src).toMatch(/const guestBlockedFromUpload = \(\): boolean => \{\s*if \(authLoading \|\| user\) return false\s*toast\.error\(UPLOAD_SIGN_IN_MESSAGE/)
+    for (const handler of ['handleHeroFile = async (file: File)', 'handleLogoFile = async (file: File)', 'handleMenuFile = async (idx: number, file: File)']) {
+      const at = src.indexOf(`const ${handler} => {`)
+      expect(at).toBeGreaterThan(-1)
+      expect(src.slice(at, at + 160)).toContain('if (guestBlockedFromUpload()) return')
+    }
+    for (const id of ['id={`v3-menu-upload-${i}`}', 'id="v3-logo-upload"', 'id="v3-hero-upload"']) {
+      const at = src.indexOf(`<input ${id} type="file"`)
+      expect(at).toBeGreaterThan(-1)
+      expect(src.slice(at, at + 220)).toContain('onClick={guardUploadClick}')
+    }
+  })
+
+  it('still sends the session token with every upload', () => {
+    expect(src).toMatch(/uploadImageFile\(file, async \(\) => \(await getApiAuthToken\(\)\) \|\| getStoredToken\(\)\)/)
+  })
+})
