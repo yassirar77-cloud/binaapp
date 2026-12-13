@@ -413,8 +413,11 @@ def test_composed_pages_are_well_formed(name, hero):
     body = _body(html)
     assert body.count("<h1") == 1
     assert body.count("<section") == body.count("</section>")
-    # the phone drawer, plus one disclosure row per question
-    assert body.count("<details") == body.count("</details>") == 1 + len(spec.faqs)
+    # the phone drawer, one disclosure row per question, and the booking form's
+    # disclosure on trades where ordering on WhatsApp is the main route
+    form_more = body.count('<details class="bs-form-more">')
+    assert form_more <= 1
+    assert body.count("<details") == body.count("</details>") == 1 + len(spec.faqs) + form_more
     assert not re.search(r'\son[a-z]+="', body), "no inline event handlers"
     assert not re.search(r"\{\{|\}\}|\bundefined\b|\bNone\b", re.sub(r"<script.*?</script>|<style.*?</style>", "", body, flags=re.S))
     for img in re.findall(r"<img[^>]*>", body):
