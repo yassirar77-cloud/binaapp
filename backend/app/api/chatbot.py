@@ -3,14 +3,14 @@ Customer Support Chatbot using DeepSeek AI
 Provides instant customer support for BinaApp users
 """
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
-import httpx
-import os
-
+import fastapi
 from app.core.rate_limit import Limit, caller_key
 from app.core.security import get_optional_current_user
+import httpx
+import os
 
 router = APIRouter()
 
@@ -140,8 +140,8 @@ BUSY_REPLY = "Maaf, terlalu banyak mesej. Sila cuba sebentar lagi atau hubungi W
 @router.post("/api/chat/support", response_model=ChatResponse)
 async def customer_support_chat(
     request: ChatRequest,
-    http_request: Request,
-    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user),
+    http_request: fastapi.Request,
+    current_user: Optional[Dict[str, Any]] = fastapi.Depends(get_optional_current_user),
 ):
     """
     Customer support chatbot endpoint using DeepSeek AI
