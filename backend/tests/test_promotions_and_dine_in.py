@@ -162,7 +162,8 @@ class FakeDb:
                 {"id": WEBSITE_ID, "user_id": OWNER_ID, "business_name": "Kedai Ali"},
                 {"id": OTHER_WEBSITE_ID, "user_id": "someone-else", "business_name": "Lain"},
             ],
-            "menu_items": [{"id": ITEM_ID, "name": "Nasi Lemak", "price": 10.0}],
+            "menu_items": [{"id": ITEM_ID, "website_id": WEBSITE_ID,
+                            "name": "Nasi Lemak", "price": 10.0}],
             "profiles": [],
         }
         self.touched, self.rpc_calls = [], []

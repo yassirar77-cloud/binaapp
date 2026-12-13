@@ -836,11 +836,14 @@ async def create_order(
         # This ensures referential integrity even if client sent slightly different ID
         order.website_id = canonical_website_id
 
-        # 1. Fetch menu items to calculate prices
+        # 1. Fetch menu items to calculate prices — ONLY from this website's
+        #    menu. Without the website filter, an id from another
+        #    restaurant's menu was accepted and priced from that
+        #    restaurant's row.
         menu_item_ids = [item.menu_item_id for item in order.items]
-        items_response = await _db(supabase.table("menu_items").select("*").in_(
-            "id", menu_item_ids
-        ))
+        items_response = await _db(supabase.table("menu_items").select("*").eq(
+            "website_id", order.website_id
+        ).in_("id", menu_item_ids))
 
         # IN (...) returns one row per DISTINCT id. The same dish can appear
         # on two lines (one "tak pedas", one "pedas"), so compare the set of
