@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from supabase import Client
-from typing import List, Optional
+from typing import Any, List, Optional
 from loguru import logger
 from decimal import Decimal
 from uuid import UUID
@@ -26,7 +26,7 @@ from app.core.geocoder import (
 from app.core.supabase import get_supabase_client
 from app.core.security import get_current_user, get_optional_current_user, create_access_token, decode_access_token
 from app.core import scoped_access
-from app.core.rate_limit import DistinctLimit, client_address, enforce_distinct
+from app.core.rate_limit import DistinctLimit, client_address, enforce_distinct, scope_key
 from app.services import order_refs
 from app.middleware.subscription_guard import SubscriptionGuard
 from app.services.subscription_service import subscription_service
@@ -78,19 +78,57 @@ async def _db(query):
 
 # Following an order needs no account, only its reference. Polling one
 # order is never slowed down; trying many different references is.
+# Order references a caller may look up, counted as DIFFERENT references
+# (following one order is free).
+#   found references     per restaurant and address together
+#   unknown references   per address, the same small numbers: guessing is
+#                        what these are for, and a guess has no restaurant
+#   any reference        per address, a wider ceiling across restaurants
 order_lookup_limit = DistinctLimit("order-lookup", cap=20, window_seconds=600)
 order_lookup_daily_limit = DistinctLimit("order-lookup-day", cap=150, window_seconds=86400)
+order_unknown_limit = DistinctLimit("order-unknown", cap=20, window_seconds=600)
+order_unknown_daily_limit = DistinctLimit("order-unknown-day", cap=150, window_seconds=86400)
+order_lookup_address_limit = DistinctLimit("order-lookup-address", cap=120, window_seconds=600)
+order_lookup_address_daily_limit = DistinctLimit("order-lookup-address-day", cap=600, window_seconds=86400)
 ORDER_NOT_FOUND = "Order not found"
+LOOKUP_SLOW_DOWN = "Terlalu banyak permintaan. Sila cuba sebentar lagi."
 
 
 def pace_order_lookup(request: Request, order_number: str) -> None:
-    """429 when one address walks through many references; 404 for
-    anything that is not shaped like a reference at all."""
+    """Before the lookup. 404 for anything that is not shaped like a
+    reference at all; 429 when the address has used up its unknown
+    references (a reference it already followed stays open) or its wider
+    ceiling."""
     if not order_refs.looks_like_reference(order_number):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ORDER_NOT_FOUND)
-    key = f"ip:{client_address(request)}"
+    address = scope_key(ip=client_address(request))
     item = str(order_number).upper()
-    enforce_distinct((order_lookup_limit, key, item), (order_lookup_daily_limit, key, item))
+    if not order_lookup_address_daily_limit.has(address, item):
+        wait = max(order_unknown_limit.wait(address), order_unknown_daily_limit.wait(address))
+        if wait:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=LOOKUP_SLOW_DOWN,
+                headers={"Retry-After": str(wait)},
+            )
+    enforce_distinct(
+        (order_lookup_address_limit, address, item),
+        (order_lookup_address_daily_limit, address, item),
+    )
+
+
+def count_order_lookup(request: Request, order_number: str, website_id: Any = None) -> None:
+    """After the lookup: ``website_id`` is the restaurant of the order
+    that was found, or None when the reference matched nothing the caller
+    may see."""
+    address = client_address(request)
+    item = str(order_number).upper()
+    if website_id:
+        key = scope_key(site=website_id, ip=address)
+        enforce_distinct((order_lookup_limit, key, item), (order_lookup_daily_limit, key, item))
+    else:
+        key = scope_key(ip=address)
+        enforce_distinct((order_unknown_limit, key, item), (order_unknown_daily_limit, key, item))
 
 
 def get_current_rider(
@@ -1261,9 +1299,11 @@ async def track_order(
 
         if not response.data:
             logger.warning(f"[TRACK] Order not found: {order_number}")
+            count_order_lookup(request, order_number)
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
 
         order = response.data[0]
+        count_order_lookup(request, order_number, order.get("website_id"))
         order_id = order['id']
         logger.info(f"[TRACK] Order found, status: {order.get('status')}")
 
@@ -3058,16 +3098,18 @@ async def get_order_status_simple(
     try:
         order_response = await _db(supabase.table("delivery_orders").select(
             "id, order_number, status, rider_id, customer_name, total_amount, "
-            "created_at, estimated_delivery_time"
+            "created_at, estimated_delivery_time, website_id"
         ).eq("order_number", order_number))
 
         if not order_response.data:
+            count_order_lookup(request, order_number)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Order not found"
             )
 
         order = order_response.data[0]
+        count_order_lookup(request, order_number, order.get("website_id"))
 
         # Get rider info if assigned
         rider_info = None
@@ -3834,6 +3876,7 @@ async def cancel_order_by_customer(
         ).execute()
 
         if not order_response.data or len(order_response.data) == 0:
+            count_order_lookup(request, order_number)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=ORDER_NOT_FOUND
@@ -3851,11 +3894,13 @@ async def cancel_order_by_customer(
                 ).eq("user_id", user_id).execute()
                 owned = bool(owner_check.data)
             if not owned:
-                # Same answer as an unknown reference.
+                # Same answer as an unknown reference, counted the same way.
+                count_order_lookup(request, order_number)
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=ORDER_NOT_FOUND
                 )
+        count_order_lookup(request, order_number, order.get("website_id"))
 
         # 2. Check if order can be cancelled
         cancellable_statuses = ["pending", "confirmed"]

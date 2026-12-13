@@ -5,7 +5,7 @@ Supports WebSocket for instant messaging between customers, owners, and riders
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 from datetime import datetime
 import json
@@ -710,12 +710,20 @@ async def get_conversation_by_order(
 
 chat_message_limit = Limit("chat-message", cap=30, window_seconds=60)
 chat_message_daily_limit = Limit("chat-message-day", cap=600, window_seconds=86400)
+# Per address, across conversations: customers of several restaurants can
+# share one address, so this ceiling is wider than one conversation's.
+chat_message_address_limit = Limit("chat-message-address", cap=120, window_seconds=60)
+chat_message_address_daily_limit = Limit("chat-message-address-day", cap=3000, window_seconds=86400)
 
 
-def _pace_chat_message(connection) -> None:
-    """Messages from callers without a login are paced per address."""
-    key = f"ip:{client_address(connection)}"
-    enforce((chat_message_limit, key), (chat_message_daily_limit, key))
+def _pace_chat_message(connection, conversation_id: Any) -> None:
+    """Messages from callers without a login are paced per conversation,
+    under a wider ceiling per address. Callers have already checked that
+    the conversation exists."""
+    address = scope_key(ip=client_address(connection))
+    enforce((chat_message_address_limit, address), (chat_message_address_daily_limit, address))
+    conversation = scope_key(conversation=conversation_id)
+    enforce((chat_message_limit, conversation), (chat_message_daily_limit, conversation))
 
 
 def _as_customer_message(request: SendMessageRequest) -> SendMessageRequest:
@@ -739,7 +747,7 @@ async def send_message(
     """Send a message via REST API"""
     role = chat_roles.require_role(get_supabase(), current_user, request.conversation_id, request.sender_type)
     if role == chat_roles.CUSTOMER:
-        _pace_chat_message(http_request)
+        _pace_chat_message(http_request, request.conversation_id)
         request = _as_customer_message(request)
     else:
         request = request.model_copy(update={"sender_type": role})
@@ -1481,7 +1489,7 @@ async def send_chat_message(
     """
     role = chat_roles.require_role(get_supabase(), current_user, message.conversation_id, message.sender_type)
     if role == chat_roles.CUSTOMER:
-        _pace_chat_message(http_request)
+        _pace_chat_message(http_request, message.conversation_id)
     try:
         supabase = get_supabase()
 
@@ -1614,7 +1622,7 @@ async def websocket_endpoint(
                 )
                 if role == chat_roles.CUSTOMER:
                     try:
-                        _pace_chat_message(websocket)
+                        _pace_chat_message(websocket, conversation_id)
                     except HTTPException:
                         await websocket.send_json({"type": "error", "code": "slow_down"})
                         continue

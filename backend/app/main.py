@@ -5490,13 +5490,15 @@ async def get_order(order_number: str, request: Request):
             content={"success": False, "error": "Database not connected"}
         )
 
-    from app.api.v1.endpoints.delivery import pace_order_lookup
+    from fastapi import HTTPException
+    from app.api.v1.endpoints.delivery import count_order_lookup, pace_order_lookup
     from app.services import order_refs
     pace_order_lookup(request, order_number)
 
     try:
         result = supabase.table("delivery_orders").select("*").eq("order_number", order_number).execute()
 
+        count_order_lookup(request, order_number, result.data[0].get("website_id") if result.data else None)
         if result.data:
             order_row = result.data[0]
             if not order_refs.reference_shows_details(order_row.get("order_number"), order_row.get("created_at")):
@@ -5511,6 +5513,8 @@ async def get_order(order_number: str, request: Request):
                     "error_ms": "Pesanan tidak dijumpai"
                 }
             )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"❌ [Delivery] Error getting order: {e}")
         return JSONResponse(

@@ -221,6 +221,25 @@ class DistinctLimit:
             seen[item] = now
             return 0
 
+    def has(self, key: str, item: str, *, now: Optional[float] = None) -> bool:
+        """Whether ``key`` already touched ``item`` inside the window."""
+        now = time.time() if now is None else now
+        with self._lock:
+            at = self._seen.get(key, {}).get(item)
+            return at is not None and at > now - self.window
+
+    def wait(self, key: str, *, now: Optional[float] = None) -> int:
+        """Seconds until ``key`` may touch a NEW item; 0 while it still
+        has room. Nothing is recorded."""
+        if self.cap <= 0:
+            return 0
+        now = time.time() if now is None else now
+        with self._lock:
+            live = [at for at in self._seen.get(key, {}).values() if at > now - self.window]
+            if len(live) < self.cap:
+                return 0
+            return max(1, int(min(live) + self.window - now) + 1)
+
     def reset(self) -> None:
         with self._lock:
             self._seen.clear()
