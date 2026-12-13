@@ -222,8 +222,12 @@ def db(monkeypatch):
     for name in ("notify_owner_new_order", "notify_customer_order_placed", "notify_customer_status_update"):
         monkeypatch.setattr(delivery_ep, name, lambda *a, **k: True)
     for limit in (customers_ep.lookup_limit, customers_ep.lookup_daily_limit,
+                  customers_ep.lookup_address_limit, customers_ep.lookup_address_daily_limit,
                   delivery_ep.order_lookup_limit, delivery_ep.order_lookup_daily_limit,
-                  chat_ep.chat_message_limit, chat_ep.chat_message_daily_limit):
+                  delivery_ep.order_unknown_limit, delivery_ep.order_unknown_daily_limit,
+                  delivery_ep.order_lookup_address_limit, delivery_ep.order_lookup_address_daily_limit,
+                  chat_ep.chat_message_limit, chat_ep.chat_message_daily_limit,
+                  chat_ep.chat_message_address_limit, chat_ep.chat_message_address_daily_limit):
         limit.reset()
     yield fake
     app.dependency_overrides.pop(get_supabase_client, None)
@@ -232,6 +236,19 @@ def db(monkeypatch):
 @pytest.fixture
 def api(db):
     return TestClient(app)
+
+
+# Many customers can reach us from one address (a mobile carrier, the
+# restaurant's Wi-Fi). These requests arrive through the platform's proxy
+# and all carry the same caller address.
+PROXY_PEER = ("10.20.30.40", 51000)
+SHARED_ADDRESS = {"cf-connecting-ip": "203.0.113.77"}
+OTHER_ADDRESS = {"cf-connecting-ip": "198.51.100.23"}
+
+
+@pytest.fixture
+def shared(db):
+    return TestClient(app, client=PROXY_PEER, headers=SHARED_ADDRESS)
 
 
 # ---------------------------------------------------------------------------
@@ -407,11 +424,33 @@ class TestCustomerLookup:
         missing = str(uuid.uuid4())
         assert api.get(LOOKUP, params={"website_id": missing, "phone": PHONE}).status_code == 404
 
-    def test_lookups_are_paced_per_address(self, api, db):
+    def test_lookups_are_paced(self, api, db):
         codes = [api.get(LOOKUP, params={"website_id": WEBSITE_ID, "phone": f"01{i:08d}"}).status_code
                  for i in range(customers_ep.lookup_limit.cap + 1)]
         assert codes[:-1] == [200] * customers_ep.lookup_limit.cap
         assert codes[-1] == 429
+
+    def test_one_restaurants_visitors_do_not_use_up_anothers_allowance(self, shared, db):
+        def lookup(website_id, i):
+            return shared.get(LOOKUP, params={"website_id": website_id, "phone": f"01{i:08d}"}).status_code
+
+        cap = customers_ep.lookup_limit.cap
+        assert [lookup(WEBSITE_ID, i) for i in range(cap)] == [200] * cap
+        assert lookup(WEBSITE_ID, cap) == 429
+        # A customer of another restaurant, behind the same address.
+        assert lookup(OTHER_WEBSITE_ID, 1) == 200
+
+    def test_one_address_still_has_a_ceiling_across_restaurants(self, shared, db):
+        sites = [str(uuid.uuid4()) for _ in range(6)]
+        for site in sites:
+            db.tables["websites"].append({"id": site, "user_id": OWNER_ID})
+        ceiling = customers_ep.lookup_address_limit.cap
+        codes = [shared.get(LOOKUP, params={"website_id": sites[i % 6], "phone": f"01{i:08d}"}).status_code
+                 for i in range(ceiling + 1)]
+        assert codes[:-1] == [200] * ceiling and codes[-1] == 429
+        # Another address is not affected.
+        other = shared.get(LOOKUP, params={"website_id": sites[0], "phone": PHONE}, headers=OTHER_ADDRESS)
+        assert other.status_code == 200
 
 
 class TestActiveOrders:
@@ -535,12 +574,73 @@ class TestTracking:
         assert codes == {200}
 
     def test_trying_many_references_is_slowed_down(self, api, db):
-        cap = delivery_ep.order_lookup_limit.cap
+        cap = delivery_ep.order_unknown_limit.cap
         codes = [_track(api, f"BNA-20261213-{i:04d}").status_code for i in range(cap + 1)]
         assert codes[:-1] == [404] * cap
         assert codes[-1] == 429
         db.add_order("BNA-20261213-7K3QX9")
         assert _track(api, "BNA-20261213-7K3QX9").status_code == 429
+
+    def test_guessing_gets_no_further_by_finding_a_real_order_now_and_then(self, api, db):
+        cap = delivery_ep.order_unknown_limit.cap
+        for i in range(5):
+            db.add_order(f"BNA-20261213-REAL{i:02d}")
+            assert _track(api, f"BNA-20261213-REAL{i:02d}").status_code == 200
+        codes = [_track(api, f"BNA-20261213-{i:04d}").status_code for i in range(cap + 1)]
+        assert codes[:-1] == [404] * cap and codes[-1] == 429
+
+    def test_an_order_already_being_followed_stays_open(self, api, db):
+        db.add_order("BNA-20261213-7K3QX9")
+        assert _track(api, "BNA-20261213-7K3QX9").status_code == 200
+        cap = delivery_ep.order_unknown_limit.cap
+        assert [_track(api, f"BNA-20261213-{i:04d}").status_code for i in range(cap)] == [404] * cap
+        assert _track(api, "BNA-20261213-NEW001").status_code == 429
+        assert _track(api, "BNA-20261213-7K3QX9").status_code == 200
+
+    def test_customers_behind_one_address_each_follow_their_own_order(self, shared, db):
+        """More customers than one restaurant's allowance, spread over
+        several restaurants, all behind one address."""
+        cap = delivery_ep.order_lookup_limit.cap
+        sites = [WEBSITE_ID, OTHER_WEBSITE_ID, str(uuid.uuid4())]
+        numbers = []
+        for s, site in enumerate(sites):
+            for i in range(cap):
+                number = f"BNA-20261213-C{s}X{i:03d}"
+                db.add_order(number, website_id=site)
+                numbers.append(number)
+        assert len(numbers) > cap
+        assert {_track(shared, n).status_code for n in numbers} == {200}
+        # ...and each page keeps polling its order.
+        assert {_track(shared, n).status_code for n in numbers[:5] * 3} == {200}
+
+    def test_one_restaurant_and_address_has_its_own_allowance(self, shared, db):
+        cap = delivery_ep.order_lookup_limit.cap
+        for i in range(cap + 1):
+            db.add_order(f"BNA-20261213-A{i:04d}")
+        db.add_order("BNA-20261213-OTHER1", website_id=OTHER_WEBSITE_ID)
+        codes = [_track(shared, f"BNA-20261213-A{i:04d}").status_code for i in range(cap + 1)]
+        assert codes[:-1] == [200] * cap and codes[-1] == 429
+        assert _track(shared, "BNA-20261213-OTHER1").status_code == 200
+
+    def test_guessing_from_a_shared_address_is_as_limited_as_before(self, shared, db):
+        cap = delivery_ep.order_unknown_limit.cap
+        codes = [_track(shared, f"BNA-20261213-{i:04d}").status_code for i in range(cap + 1)]
+        assert codes[:-1] == [404] * cap and codes[-1] == 429
+        # Another address is not affected.
+        db.add_order("BNA-20261213-7K3QX9")
+        assert shared.get("/api/v1/delivery/orders/BNA-20261213-7K3QX9/track",
+                          headers=OTHER_ADDRESS).status_code == 200
+
+    def test_one_address_has_a_ceiling_across_restaurants(self, shared, db):
+        ceiling = delivery_ep.order_lookup_address_limit.cap
+        per_site = delivery_ep.order_lookup_limit.cap
+        numbers = []
+        for i in range(ceiling + 1):
+            number = f"BNA-20261213-W{i:05d}"
+            db.add_order(number, website_id=f"site-{i // per_site}")
+            numbers.append(number)
+        codes = [_track(shared, n).status_code for n in numbers]
+        assert codes[:-1] == [200] * ceiling and codes[-1] == 429
 
     def test_the_short_status_view_follows_the_same_rule(self, api, db):
         db.add_order("BNA-20261101-0042", age_hours=400)
@@ -595,9 +695,16 @@ class TestCancelling:
         assert self._cancel(api, "BNA-20261213-7K3QX9").status_code == 400
 
     def test_guessing_references_is_slowed_down(self, api, db):
-        cap = delivery_ep.order_lookup_limit.cap
+        cap = delivery_ep.order_unknown_limit.cap
         codes = [self._cancel(api, f"BNA-20261213-A{i:04d}").status_code for i in range(cap + 1)]
-        assert codes[-1] == 429
+        assert codes[:-1] == [404] * cap and codes[-1] == 429
+
+    def test_counted_references_that_cannot_be_cancelled_count_as_guesses(self, api, db):
+        cap = delivery_ep.order_unknown_limit.cap
+        for i in range(cap + 1):
+            db.add_order(f"BNA-20261213-{i:04d}")
+        codes = [self._cancel(api, f"BNA-20261213-{i:04d}").status_code for i in range(cap + 1)]
+        assert codes[:-1] == [404] * cap and codes[-1] == 429
 
 
 # ---------------------------------------------------------------------------
@@ -665,11 +772,39 @@ class TestChatRoles:
         _send(api, message_text="a" * 10000)
         assert len(db.messages()[0]["message_text"]) == chat_roles.MAX_MESSAGE_CHARS
 
-    def test_customer_messages_are_paced_per_address(self, api, db):
+    def test_customer_messages_are_paced_per_conversation(self, api, db):
         cap = chat_ep.chat_message_limit.cap
         codes = [_send(api).status_code for _ in range(cap + 1)]
         assert codes[:-1] == [200] * cap and codes[-1] == 429
-        assert _send(api, OWNER, sender_type="owner").status_code == 200  # a login is not paced by address
+        assert _send(api, OWNER, sender_type="owner").status_code == 200  # a login is not paced
+
+    def test_customers_behind_one_address_do_not_slow_each_other_down(self, shared, db):
+        other = str(uuid.uuid4())
+        db.tables["chat_conversations"].append(
+            {"id": other, "website_id": OTHER_WEBSITE_ID, "customer_phone": "0198887777", "status": "active"})
+        cap = chat_ep.chat_message_limit.cap
+        assert [_send(shared).status_code for _ in range(cap)] == [200] * cap
+        assert _send(shared).status_code == 429
+        # Another customer, another restaurant, the same address.
+        assert _send(shared, conversation_id=other).status_code == 200
+        url = "/api/v1/chat/messages"
+        assert shared.post(url, json={"conversation_id": other, "message_text": "Hai",
+                                      "sender_type": "customer"}).status_code == 200
+
+    def test_one_address_has_a_ceiling_across_conversations(self, shared, db):
+        ceiling = chat_ep.chat_message_address_limit.cap
+        per_conversation = chat_ep.chat_message_limit.cap
+        ids = [str(uuid.uuid4()) for _ in range(ceiling // per_conversation + 1)]
+        for conversation_id in ids:
+            db.tables["chat_conversations"].append(
+                {"id": conversation_id, "website_id": WEBSITE_ID, "customer_phone": PHONE, "status": "active"})
+        codes = [_send(shared, conversation_id=ids[i // per_conversation]).status_code for i in range(ceiling + 1)]
+        assert codes[:-1] == [200] * ceiling and codes[-1] == 429
+        assert _send(shared, headers=OTHER_ADDRESS, conversation_id=ids[-1]).status_code == 200
+
+    def test_a_made_up_conversation_gets_no_allowance(self, shared, db):
+        assert _send(shared, conversation_id=str(uuid.uuid4())).status_code == 404
+        assert db.messages() == []
 
     def test_the_simple_message_route_follows_the_same_rule(self, api, db):
         url = "/api/v1/chat/messages"

@@ -5,18 +5,19 @@ Supports WebSocket for instant messaging between customers, owners, and riders
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, UploadFile, File, Form, Depends, Request
 from fastapi.concurrency import run_in_threadpool
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 from datetime import datetime
 import json
 import uuid
 import os
+import re
 import logging
 import cloudinary
 import cloudinary.uploader
 
 from app.core import scoped_access, upload_safety
-from app.core.rate_limit import DistinctLimit, Limit, client_address, enforce, enforce_distinct
+from app.core.rate_limit import DistinctLimit, Limit, client_address, enforce, enforce_distinct, scope_key
 from app.core.security import get_current_user, get_optional_current_user
 from app.services import chat_roles
 
@@ -745,12 +746,20 @@ async def get_conversation_by_order(
 
 chat_message_limit = Limit("chat-message", cap=30, window_seconds=60)
 chat_message_daily_limit = Limit("chat-message-day", cap=600, window_seconds=86400)
+# Per address, across conversations: customers of several restaurants can
+# share one address, so this ceiling is wider than one conversation's.
+chat_message_address_limit = Limit("chat-message-address", cap=120, window_seconds=60)
+chat_message_address_daily_limit = Limit("chat-message-address-day", cap=3000, window_seconds=86400)
 
 
-def _pace_chat_message(connection) -> None:
-    """Messages from callers without a login are paced per address."""
-    key = f"ip:{client_address(connection)}"
-    enforce((chat_message_limit, key), (chat_message_daily_limit, key))
+def _pace_chat_message(connection, conversation_id: Any) -> None:
+    """Messages from callers without a login are paced per conversation,
+    under a wider ceiling per address. Callers have already checked that
+    the conversation exists."""
+    address = scope_key(ip=client_address(connection))
+    enforce((chat_message_address_limit, address), (chat_message_address_daily_limit, address))
+    conversation = scope_key(conversation=conversation_id)
+    enforce((chat_message_limit, conversation), (chat_message_daily_limit, conversation))
 
 
 def _as_customer_message(request: SendMessageRequest) -> SendMessageRequest:
@@ -776,7 +785,7 @@ async def send_message(
         get_supabase(), current_user, request.conversation_id, request.sender_type, chat_roles.passes_of(http_request)
     )
     if role == chat_roles.CUSTOMER:
-        _pace_chat_message(http_request)
+        _pace_chat_message(http_request, request.conversation_id)
         request = _as_customer_message(request)
     else:
         request = request.model_copy(update={"sender_type": role})
@@ -872,18 +881,30 @@ async def _deliver_message(request: SendMessageRequest):
 # can do is refuse anything that is not really an image: the body is read
 # under a size limit, the bytes must be a JPEG, PNG or WebP that decodes,
 # the stored name and type are chosen here (never the client's), uploads
-# are paced per address, and a file is only stored for a conversation
-# that exists.
+# are paced per conversation with a wider ceiling per address, and a file
+# is only stored for a conversation that exists.
 # ---------------------------------------------------------------------------
 
+# Per conversation: what one customer and the restaurant send each other.
 chat_upload_limit = Limit("chat-upload", cap=15, window_seconds=600)
 chat_upload_daily_limit = Limit("chat-upload-day", cap=80, window_seconds=86400)
+# Per address, across conversations: many customers can share one address
+# (a mobile carrier, the restaurant's own Wi-Fi), so this is wider.
+chat_upload_address_limit = Limit("chat-upload-address", cap=60, window_seconds=600)
+chat_upload_address_daily_limit = Limit("chat-upload-address-day", cap=400, window_seconds=86400)
+_CONVERSATION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
 UPLOAD_FAILED = "Gambar tidak dapat dimuat naik. Sila cuba lagi."
 
 
-def _pace_chat_upload(request: Request) -> None:
-    key = f"ip:{client_address(request)}"
-    enforce((chat_upload_limit, key), (chat_upload_daily_limit, key))
+def _pace_chat_upload(request: Request, conversation_id: Optional[str] = None) -> None:
+    address = scope_key(ip=client_address(request))
+    enforce((chat_upload_address_limit, address), (chat_upload_address_daily_limit, address))
+    if conversation_id and _CONVERSATION_ID_RE.match(str(conversation_id).strip()):
+        conversation = scope_key(conversation=conversation_id)
+    else:
+        # No conversation to count under: the small allowance, per address.
+        conversation = scope_key(unscoped=client_address(request))
+    enforce((chat_upload_limit, conversation), (chat_upload_daily_limit, conversation))
 
 
 async def _checked_chat_image(file: UploadFile) -> "tuple[bytes, upload_safety.ImageInfo]":
@@ -932,7 +953,7 @@ async def upload_chat_image(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        _pace_chat_upload(request)
+        _pace_chat_upload(request, conversation_id)
         sender_type = chat_roles.require_role(
             get_supabase(), current_user, conversation_id, sender_type, chat_roles.passes_of(request)
         )
@@ -1033,7 +1054,7 @@ async def upload_payment_proof(
         if not CLOUDINARY_CLOUD_NAME:
             raise HTTPException(status_code=500, detail="Cloudinary not configured")
 
-        _pace_chat_upload(request)
+        _pace_chat_upload(request, conversation_id)
         _require_conversation(conversation_id)
         chat_roles.require_role(
             get_supabase(), None, conversation_id, chat_roles.CUSTOMER, chat_roles.passes_of(request)
@@ -1550,7 +1571,7 @@ async def send_chat_message(
         get_supabase(), current_user, message.conversation_id, message.sender_type, chat_roles.passes_of(http_request)
     )
     if role == chat_roles.CUSTOMER:
-        _pace_chat_message(http_request)
+        _pace_chat_message(http_request, message.conversation_id)
     try:
         supabase = get_supabase()
 
@@ -1717,7 +1738,7 @@ async def websocket_endpoint(
                 )
                 if role == chat_roles.CUSTOMER:
                     try:
-                        _pace_chat_message(websocket)
+                        _pace_chat_message(websocket, conversation_id)
                     except HTTPException:
                         await websocket.send_json({"type": "error", "code": "slow_down"})
                         continue

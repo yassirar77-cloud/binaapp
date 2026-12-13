@@ -23,6 +23,7 @@ from app.api import chatbot, menu_designer, menu_ocr
 from app.api.v1.endpoints import chat as chat_ep
 from app.api.v1.endpoints import moderation as moderation_ep
 from app.core import outbound_safety as outbound
+from app.core import rate_limit
 from app.core.security import get_current_user
 from app.main import app
 from app.services import image_intelligence, image_roles
@@ -48,9 +49,23 @@ ALL_LIMITS = [
     menu_ocr.vision_limit, menu_ocr.vision_daily_limit,
     moderation_ep.check_limit, moderation_ep.check_daily_limit,
     chatbot.support_minute_limit, chatbot.support_hour_limit, chatbot.support_global_limit,
+    chatbot.support_address_minute_limit, chatbot.support_address_hour_limit,
     menu_designer.menu_pdf_limit, menu_designer.menu_pdf_daily_limit,
     chat_ep.chat_upload_limit, chat_ep.chat_upload_daily_limit,
+    chat_ep.chat_upload_address_limit, chat_ep.chat_upload_address_daily_limit,
 ]
+
+# Requests that arrive through the platform's proxy: the socket peer is a
+# private address and the edge names the caller in a header.
+PROXY_PEER = ("10.20.30.40", 51000)
+SHARED_ADDRESS = "203.0.113.77"   # one carrier address, many customers
+BEHIND_SHARED_ADDRESS = {"cf-connecting-ip": SHARED_ADDRESS}
+
+
+@pytest.fixture
+def proxied():
+    """A client whose requests come through a trusted proxy."""
+    return TestClient(app, client=PROXY_PEER)
 
 
 @pytest.fixture(autouse=True)
@@ -92,6 +107,72 @@ REFUSED_URLS = [
     "https://example.com/a b.png", "https://example.com/\r\nHost: evil", "", "not a url",
     "https://" + "a" * 2100 + ".com/",
 ]
+
+
+def _connection(peer, headers=None):
+    return SimpleNamespace(
+        client=SimpleNamespace(host=peer[0], port=peer[1]) if peer else None,
+        headers={k.lower(): v for k, v in (headers or {}).items()},
+    )
+
+
+class TestCallerAddress:
+    """Forwarding headers count only behind a configured proxy."""
+
+    def test_a_direct_caller_cannot_name_its_own_address(self):
+        for headers in (
+            {"CF-Connecting-IP": "198.51.100.1"},
+            {"X-Forwarded-For": "198.51.100.1"},
+            {"True-Client-IP": "198.51.100.1", "X-Real-IP": "198.51.100.1"},
+        ):
+            assert rate_limit.client_address(_connection(("203.0.113.9", 44321), headers)) == "203.0.113.9"
+
+    def test_behind_the_proxy_the_edge_header_names_the_caller(self):
+        conn = _connection(PROXY_PEER, {"CF-Connecting-IP": SHARED_ADDRESS, "X-Forwarded-For": "198.51.100.1"})
+        assert rate_limit.client_address(conn) == SHARED_ADDRESS
+
+    def test_forwarded_for_is_read_from_the_proxy_side(self):
+        # caller-supplied entries come first; our proxies append after them
+        conn = _connection(PROXY_PEER, {"X-Forwarded-For": "198.51.100.1, 203.0.113.50, 10.0.0.7"})
+        assert rate_limit.client_address(conn) == "203.0.113.50"
+
+    def test_headers_other_than_the_configured_one_are_ignored(self):
+        conn = _connection(PROXY_PEER, {"True-Client-IP": "198.51.100.1", "X-Real-IP": "198.51.100.2",
+                                         "X-Forwarded-For": "203.0.113.50"})
+        assert rate_limit.client_address(conn) == "203.0.113.50"
+
+    def test_a_peer_already_replaced_by_the_server_is_not_taken_at_its_word(self):
+        # port 0: the server put the FIRST forwarded entry (the caller's own claim) in place of the peer
+        conn = _connection(("198.51.100.1", 0), {"X-Forwarded-For": "198.51.100.1, 203.0.113.50, 10.0.0.7"})
+        assert rate_limit.client_address(conn) == "203.0.113.50"
+        conn = _connection(("198.51.100.1", 0), {"X-Forwarded-For": "198.51.100.1, 203.0.113.50",
+                                                  "CF-Connecting-IP": "203.0.113.50"})
+        assert rate_limit.client_address(conn) == "203.0.113.50"
+
+    def test_a_value_that_is_not_an_address_is_never_used_as_a_key(self):
+        conn = _connection(PROXY_PEER, {"CF-Connecting-IP": "anything|site:x", "X-Forwarded-For": "also junk"})
+        assert rate_limit.client_address(conn) == PROXY_PEER[0]
+
+    def test_ports_brackets_and_mapped_addresses_are_normalised(self):
+        assert rate_limit.client_address(_connection(PROXY_PEER, {"X-Forwarded-For": "203.0.113.50:4711"})) == "203.0.113.50"
+        assert rate_limit.client_address(_connection(PROXY_PEER, {"X-Forwarded-For": "[2001:db8::1]:443"})) == "2001:db8::1"
+        assert rate_limit.client_address(_connection(PROXY_PEER, {"CF-Connecting-IP": "::ffff:203.0.113.50"})) == "203.0.113.50"
+
+    def test_the_trusted_proxies_and_header_come_from_settings(self, monkeypatch):
+        headers = {"CF-Connecting-IP": SHARED_ADDRESS, "X-Edge-Client": "203.0.113.5"}
+        monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "none")
+        assert rate_limit.client_address(_connection(PROXY_PEER, headers)) == PROXY_PEER[0]
+        assert rate_limit.client_address(_connection(("198.51.100.1", 0), headers)) == "198.51.100.1"
+        monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "192.0.2.0/24, not-a-network")
+        assert rate_limit.client_address(_connection(PROXY_PEER, headers)) == PROXY_PEER[0]
+        assert rate_limit.client_address(_connection(("192.0.2.10", 40000), headers)) == SHARED_ADDRESS
+        monkeypatch.setenv("CLIENT_ADDRESS_HEADER", "x-edge-client")
+        assert rate_limit.client_address(_connection(("192.0.2.10", 40000), headers)) == "203.0.113.5"
+        monkeypatch.setenv("CLIENT_ADDRESS_HEADER", "")
+        assert rate_limit.client_address(_connection(("192.0.2.10", 40000), {**headers, "X-Forwarded-For": "203.0.113.6"})) == "203.0.113.6"
+
+    def test_no_peer_at_all(self):
+        assert rate_limit.client_address(_connection(None, {"CF-Connecting-IP": SHARED_ADDRESS})) == "unknown"
 
 
 class TestUrlRules:
@@ -445,6 +526,47 @@ class TestSupportChat:
         assert replies[-1] == {"reply": chatbot.BUSY_REPLY, "success": False}
         assert len(model) == chatbot.support_minute_limit.cap
 
+    # Several visitors reach the widget through one proxy address.
+    def _ask(self, client, visitor=None):
+        body = {"message": "hai", "history": []}
+        if visitor:
+            body["visitor_id"] = visitor
+        return client.post("/api/chat/support", json=body, headers=BEHIND_SHARED_ADDRESS).json()["success"]
+
+    def test_one_visitor_does_not_use_up_another_visitors_allowance(self, proxied, model):
+        cap = chatbot.support_minute_limit.cap
+        first, second = "a" * 32, "b" * 32
+        assert [self._ask(proxied, first) for _ in range(cap + 2)] == [True] * cap + [False, False]
+        assert [self._ask(proxied, second) for _ in range(cap)] == [True] * cap
+        assert self._ask(proxied, second) is False
+        assert len(model) == 2 * cap
+
+    def test_changing_ids_runs_into_the_ceiling_for_the_address(self, proxied, model):
+        ceiling = chatbot.support_address_minute_limit.cap
+        answers = [self._ask(proxied, f"{n:032d}") for n in range(ceiling + 5)]
+        assert answers == [True] * ceiling + [False] * 5
+        assert len(model) == ceiling
+        # a visitor on another address is not affected
+        other = proxied.post("/api/chat/support", json={"message": "hai", "history": [], "visitor_id": "c" * 32},
+                             headers={"cf-connecting-ip": "203.0.113.200"}).json()
+        assert other["success"] is True
+
+    def test_callers_without_an_id_share_one_small_allowance_per_address(self, proxied, model):
+        cap = chatbot.support_minute_limit.cap
+        assert [self._ask(proxied) for _ in range(cap + 1)] == [True] * cap + [False]
+        # an id that is not shaped like one counts the same way
+        assert self._ask(proxied, "x") is False
+        assert self._ask(proxied, "d" * 32) is True
+
+    def test_the_address_cannot_be_chosen_by_the_caller(self, client, model):
+        """Without the proxy in front, a forwarding header changes nothing."""
+        cap = chatbot.support_minute_limit.cap
+        answers = [client.post("/api/chat/support", json={"message": "hai", "history": []},
+                               headers={"cf-connecting-ip": f"198.51.100.{n}",
+                                        "x-forwarded-for": f"198.51.100.{n}"}).json()["success"]
+                   for n in range(cap + 2)]
+        assert answers == [True] * cap + [False, False]
+
 
 # ---------------------------------------------------------------------------
 # Menu PDF tool
@@ -637,13 +759,47 @@ class TestChatUploads:
         assert resp.status_code == 404
         assert chat.cloudinary == [] and chat.messages == []
 
-    def test_uploads_are_paced_per_address(self, client, chat):
+    def test_uploads_are_paced_per_conversation(self, client, chat):
         codes = [client.post("/api/v1/chat/messages/upload-image", data=_image_form(),
                              files={"file": ("a.png", _png(), "image/png")}).status_code
                  for _ in range(chat_ep.chat_upload_limit.cap + 1)]
         assert codes[:-1] == [200] * chat_ep.chat_upload_limit.cap
         assert codes[-1] == 429
         assert len(chat.cloudinary) == chat_ep.chat_upload_limit.cap
+
+    def _send_photo(self, client, conversation_id, path="/api/v1/chat/messages/upload-image"):
+        form = _image_form if path.endswith("image") else _payment_form
+        return client.post(path, data=form(conversation_id=conversation_id), headers=BEHIND_SHARED_ADDRESS,
+                           files={"file": ("a.png", _png(), "image/png")}).status_code
+
+    def test_customers_on_one_address_do_not_use_up_each_others_uploads(self, proxied, chat):
+        other = str(uuid.uuid4())
+        chat.db.conversations.append({"id": other})
+        cap = chat_ep.chat_upload_limit.cap
+        assert [self._send_photo(proxied, CONVERSATION_ID) for _ in range(cap + 1)] == [200] * cap + [429]
+        # the second customer, same address, different conversation, is unaffected
+        assert self._send_photo(proxied, other) == 200
+        assert self._send_photo(proxied, other, "/api/v1/chat/messages/upload-payment") == 200
+
+    def test_one_address_still_has_a_ceiling_across_conversations(self, proxied, chat):
+        ceiling = chat_ep.chat_upload_address_limit.cap
+        conversations = [str(uuid.uuid4()) for _ in range(ceiling + 1)]
+        chat.db.conversations.extend({"id": c} for c in conversations)
+        codes = [self._send_photo(proxied, c) for c in conversations]
+        assert codes == [200] * ceiling + [429]
+        # another address is not affected
+        assert proxied.post("/api/v1/chat/messages/upload-image", data=_image_form(),
+                            headers={"cf-connecting-ip": "203.0.113.200"},
+                            files={"file": ("a.png", _png(), "image/png")}).status_code == 200
+
+    def test_made_up_conversations_do_not_get_allowances_of_their_own(self, proxied, chat):
+        cap = chat_ep.chat_upload_limit.cap
+        codes = [proxied.post("/api/v1/chat/messages/upload-image", headers=BEHIND_SHARED_ADDRESS,
+                              data=_image_form(conversation_id=f"not-a-conversation-{n}"),
+                              files={"file": ("a.png", _png(), "image/png")}).status_code
+                 for n in range(cap + 1)]
+        assert codes == [404] * cap + [429]
+        assert chat.cloudinary == []
 
     def test_storage_upload_names_and_types_come_from_the_bytes(self, client, chat):
         resp = client.post("/api/v1/chat/chat/messages/upload-image",

@@ -25,7 +25,7 @@ from supabase import Client
 from loguru import logger
 
 from app.core import scoped_access
-from app.core.rate_limit import Limit, client_address, enforce
+from app.core.rate_limit import Limit, client_address, enforce, scope_key
 from app.core.supabase import get_supabase_client
 
 router = APIRouter(prefix="/customers", tags=["Customer Lookup"])
@@ -38,11 +38,19 @@ UUID_RE = re.compile(
 
 lookup_limit = Limit("customer-lookup", cap=30, window_seconds=600)
 lookup_daily_limit = Limit("customer-lookup-day", cap=200, window_seconds=86400)
+# Per address, across restaurants: the wider ceiling.
+lookup_address_limit = Limit("customer-lookup-address", cap=120, window_seconds=600)
+lookup_address_daily_limit = Limit("customer-lookup-address-day", cap=800, window_seconds=86400)
 
 
-def _pace(request: Request) -> None:
-    key = f"ip:{client_address(request)}"
-    enforce((lookup_limit, key), (lookup_daily_limit, key))
+def _pace(request: Request, website_id: str) -> None:
+    """Lookups are counted per restaurant and address together, so the
+    visitors of one restaurant do not use up another's allowance when
+    they share an address; the address alone has a wider ceiling."""
+    address = client_address(request)
+    enforce((lookup_address_limit, scope_key(ip=address)), (lookup_address_daily_limit, scope_key(ip=address)))
+    site = scope_key(site=website_id, ip=address)
+    enforce((lookup_limit, site), (lookup_daily_limit, site))
 
 
 def _proof(request: Request, website_id: str, phone: str) -> Optional[scoped_access.CustomerProof]:
@@ -99,7 +107,7 @@ async def lookup_customer(
             detail={"error": "INVALID_PHONE", "message": "phone must contain at least 9 digits"},
         )
 
-    _pace(request)
+    _pace(request, website_id.strip())
 
     try:
         website_check = (
@@ -186,7 +194,7 @@ async def get_active_orders(
             detail={"error": "INVALID_PHONE", "message": "phone must contain at least 9 digits"},
         )
 
-    _pace(request)
+    _pace(request, website_id.strip())
     proof = _proof(request, website_id.strip(), normalized)
     if proof is None:
         return {"orders": []}
