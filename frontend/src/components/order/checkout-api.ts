@@ -12,6 +12,8 @@
  * adjacent checkout/ folder for the new UI.
  */
 
+import { saveCustomerProof } from './customerProof'
+
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
 
@@ -252,6 +254,8 @@ export async function placeOrder(payload: PlaceOrderPayload): Promise<PlacedOrde
   }
 
   const raw = await res.json()
+  // Lets this browser be recognised on its next visit (see customerProof).
+  saveCustomerProof(payload.website_id, payload.customer_phone, raw.customer_token)
   return {
     id: raw.id,
     order_number: raw.order_number,

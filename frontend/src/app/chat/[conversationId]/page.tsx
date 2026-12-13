@@ -10,7 +10,7 @@ import BinaChat from '@/components/BinaChat';
  * Allows customers to chat about their order
  * Accessed from delivery widget tracking view
  *
- * Route: /chat/[conversationId]?customer={customerId}&name={customerName}
+ * Route: /chat/[conversationId]?customer={customerId}&name={customerName}&access={pass}
  */
 export default function CustomerChatPage() {
     const params = useParams();
@@ -19,6 +19,7 @@ export default function CustomerChatPage() {
     const conversationId = params?.conversationId as string;
     const customerId = searchParams?.get('customer');
     const customerName = searchParams?.get('name') || 'Pelanggan';
+    const accessPass = searchParams?.get('access') || undefined;
 
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -91,6 +92,7 @@ export default function CustomerChatPage() {
                     userType="customer"
                     userId={customerId!}
                     userName={customerName}
+                    accessPass={accessPass}
                 />
             </div>
         </div>

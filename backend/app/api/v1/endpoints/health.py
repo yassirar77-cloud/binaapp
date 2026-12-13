@@ -2,11 +2,13 @@
 Health Check API Endpoints
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from datetime import datetime
 import subprocess
 import json
 import os
+
+from app.core.admin import require_admin
 
 router = APIRouter()
 
@@ -21,7 +23,7 @@ async def health_check():
     }
 
 
-@router.get("/health/detailed")
+@router.get("/health/detailed", dependencies=[Depends(require_admin)])
 async def detailed_health_check():
     """Run full health check and return JSON results"""
     try:
@@ -52,7 +54,7 @@ async def detailed_health_check():
         return {"status": "error", "message": str(e)}
 
 
-@router.post("/health/trigger")
+@router.post("/health/trigger", dependencies=[Depends(require_admin)])
 async def trigger_health_check():
     """
     Trigger full health check with Telegram alert if critical.
@@ -90,7 +92,7 @@ async def trigger_health_check():
         }
 
 
-@router.get("/health/telegram-test")
+@router.get("/health/telegram-test", dependencies=[Depends(require_admin)])
 async def test_telegram():
     """Test Telegram connection by sending a test message"""
     import requests as req

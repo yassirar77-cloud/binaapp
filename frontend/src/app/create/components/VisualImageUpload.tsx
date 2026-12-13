@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { alertDialog } from '@/components/ui/popups'
-import { API_BASE_URL } from '@/lib/env'
+import { getApiAuthToken, getStoredToken } from '@/lib/supabase'
+import { uploadImageFile } from '@/lib/uploadImage'
 import { checkImageSafety } from '@/utils/imageModeration'
 
 interface GalleryImage {
@@ -34,22 +35,8 @@ export default function VisualImageUpload({ onImagesUploaded }: VisualImageUploa
   const [uploading, setUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState('')
 
-  const uploadImage = async (file: File): Promise<string> => {
-    const formData = new FormData()
-    formData.append('file', file)
-
-    const res = await fetch(`${API_BASE_URL}/api/upload-image`, {
-      method: 'POST',
-      body: formData
-    })
-
-    const data = await res.json()
-
-    if (data.success) {
-      return data.url
-    }
-    throw new Error('Upload failed')
-  }
+  const uploadImage = (file: File): Promise<string> =>
+    uploadImageFile(file, async () => (await getApiAuthToken()) || getStoredToken())
 
   // Notify parent of current state
   const notifyParent = (items: typeof menuItems, hero: string | null) => {

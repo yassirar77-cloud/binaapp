@@ -407,6 +407,8 @@ class OrderResponse(BaseModel):
     voucher_code: Optional[str] = None
     loyalty_points_redeemed: Optional[int] = None
     loyalty_discount: Optional[Decimal] = None
+    # Returned once, when the order is created (see app.core.scoped_access).
+    customer_token: Optional[str] = None
 
     class Config:
         from_attributes = True

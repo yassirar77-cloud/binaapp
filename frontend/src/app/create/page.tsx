@@ -17,6 +17,7 @@ import { AddonPurchaseModal } from '@/components/AddonPurchaseModal'
 import { LimitReachedModal } from '@/components/LimitReachedModal'
 import { API_BASE_URL, DIRECT_BACKEND_URL } from '@/lib/env'
 import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken } from '@/lib/supabase'
+import { uploadImageFile, UPLOAD_SIGN_IN_MESSAGE } from '@/lib/uploadImage'
 import {
   fetchHeroVideoAccess,
   fetchHeroVideoOptions,
@@ -54,6 +55,14 @@ import toast from 'react-hot-toast'
 import { burstFrom } from '@/lib/confetti'
 import { SITE_DOMAINS, DEFAULT_SITE_DOMAIN, HAS_DOMAIN_CHOICE, siteHost, siteUrl, type SiteDomain } from '@/lib/siteDomains'
 import './create.css'
+
+// The image checks run a vision model, so the backend asks who is calling.
+async function jsonHeadersWithAuth(): Promise<Record<string, string>> {
+  const token = (await getApiAuthToken()) || getStoredToken()
+  return token
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' }
+}
 
 // Form sections in on-screen order — essentials first, optional ones last.
 const CREATE_STEPS = [
@@ -610,16 +619,24 @@ export default function CreatePage() {
     return null
   }
 
-  const uploadImageToBackend = async (file: File): Promise<string> => {
-    const formData = new FormData()
-    formData.append('file', file)
-    const res = await fetch(`${API_BASE_URL}/api/upload-image`, { method: 'POST', body: formData })
-    const data = await res.json()
-    if (data.success && data.url) return data.url as string
-    throw new Error(data.error || data.detail || 'Upload failed')
+  // Photos are stored under the merchant's account, so a visitor who has
+  // not signed in is told so before the file picker opens (and before a
+  // dropped or pasted file is read). Typing the shop's details needs no
+  // account.
+  const guestBlockedFromUpload = (): boolean => {
+    if (authLoading || user) return false
+    toast.error(UPLOAD_SIGN_IN_MESSAGE, { id: 'upload-sign-in' })
+    return true
+  }
+  const guardUploadClick = (e: React.MouseEvent<HTMLInputElement>) => {
+    if (guestBlockedFromUpload()) e.preventDefault()
   }
 
+  const uploadImageToBackend = (file: File): Promise<string> =>
+    uploadImageFile(file, async () => (await getApiAuthToken()) || getStoredToken())
+
   const handleHeroFile = async (file: File) => {
+    if (guestBlockedFromUpload()) return
     const v = validateImageFile(file)
     if (v) { toast.error(v); return }
     const moderation = await checkImageSafety(file)
@@ -656,7 +673,7 @@ export default function CreatePage() {
       try {
         const res = await fetch(`${DIRECT_BACKEND_URL}/api/image/role`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: await jsonHeadersWithAuth(),
           body: JSON.stringify({ image_url: url }),
         })
         const data = await res.json()
@@ -681,6 +698,7 @@ export default function CreatePage() {
   }
 
   const handleLogoFile = async (file: File) => {
+    if (guestBlockedFromUpload()) return
     const v = validateImageFile(file)
     if (v) { toast.error(v); return }
     setUploadingLogo(true)
@@ -745,7 +763,7 @@ export default function CreatePage() {
     try {
       const res = await fetch(`${DIRECT_BACKEND_URL}/api/menu/read-image`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await jsonHeadersWithAuth(),
         body: JSON.stringify({ image_url: url }),
       })
       const data = await res.json()
@@ -826,6 +844,7 @@ export default function CreatePage() {
   }
 
   const handleMenuFile = async (idx: number, file: File) => {
+    if (guestBlockedFromUpload()) return
     const v = validateImageFile(file)
     if (v) { toast.error(v); return }
     const moderation = await checkImageSafety(file)
@@ -2396,8 +2415,8 @@ export default function CreatePage() {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg>
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Sign in to save your work</div>
-                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>Continue as guest — but save your progress with a free account.</div>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Sign in to upload photos and create your website</div>
+                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>You can fill in your shop&apos;s details without an account. Uploading photos, generating and saving need a free account.</div>
                 </div>
                 <a href="/login?redirect=/create" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(63,184,255,.3)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
                   Sign in
@@ -2758,7 +2777,7 @@ export default function CreatePage() {
                           ) : (
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>
                           )}
-                          <input id={`v3-menu-upload-${i}`} type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onChange={handleMenuInputChange(i)} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
+                          <input id={`v3-menu-upload-${i}`} type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onClick={guardUploadClick} onChange={handleMenuInputChange(i)} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
                         </div>
                         <input
                           className="cr-input"
@@ -3413,7 +3432,7 @@ export default function CreatePage() {
                       <div style={{ width: 14, height: 14, border: '1.5px solid rgba(255,255,255,.25)', borderTopColor: '#C7FF3D', borderRadius: '50%', animation: 'spin .8s linear infinite' }} />
                     </div>
                   )}
-                  <input id="v3-logo-upload" type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLogoFile(f); e.target.value = '' }} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
+                  <input id="v3-logo-upload" type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onClick={guardUploadClick} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLogoFile(f); e.target.value = '' }} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
                 </div>
                 <div style={{ flex: 1, minWidth: 160 }}>
                   <div style={{ fontSize: 13, fontWeight: 500, color: '#F5F5FA' }}>Logo kedai <span style={{ color: '#5A5A6E', fontWeight: 400 }}>(optional)</span></div>
@@ -3466,7 +3485,7 @@ export default function CreatePage() {
                       </div>
                     </>
                   )}
-                  <input id="v3-hero-upload" type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onChange={handleHeroInputChange} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
+                  <input id="v3-hero-upload" type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onClick={guardUploadClick} onChange={handleHeroInputChange} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
                 </div>
                 <div style={{ flex: '1 1 200px', minWidth: 180, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <button

@@ -3,40 +3,53 @@ Scheduled Tasks Endpoints
 For running periodic maintenance tasks
 """
 
-from fastapi import APIRouter, HTTPException, status, Header
+import hmac
+import os
+
+from fastapi import APIRouter, Depends, HTTPException, status, Header
+from fastapi.security import HTTPAuthorizationCredentials
 from typing import Optional
 from loguru import logger
 from datetime import datetime
 
+from app.core.admin import require_admin
 from app.core.config import settings
+from app.core.security import get_current_user, optional_security
 from app.services.subscription_reminder_service import subscription_reminder_service
 
 router = APIRouter()
 
 
-def verify_cron_secret(x_cron_secret: Optional[str] = Header(None)) -> bool:
-    """
-    Verify the cron job secret to prevent unauthorized access.
-    Set CRON_SECRET in environment variables for production.
-    """
-    expected_secret = getattr(settings, 'CRON_SECRET', None)
+async def require_cron_or_admin(
+    x_cron_secret: Optional[str] = Header(None),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(optional_security),
+) -> bool:
+    """Let a scheduler through on ``X-Cron-Secret``, or an admin on their
+    Bearer token. Anyone else is refused.
 
-    # If no secret configured, allow in development
-    if not expected_secret:
-        logger.warning("CRON_SECRET not configured - allowing request in development mode")
+    This used to allow every request when ``CRON_SECRET`` was unset, and it
+    read the secret from ``settings``, which has no such field, so on Render
+    (where the value is a process variable, not a ``.env`` line) it was
+    always unset: the three task routes were open to the internet. The
+    Render cron jobs do not use these routes (they run ``cron_runner.py``
+    in-process), so nothing scheduled depends on the old behaviour.
+    """
+    expected = (os.getenv("CRON_SECRET") or getattr(settings, "CRON_SECRET", None) or "").strip()
+    if expected and x_cron_secret and hmac.compare_digest(x_cron_secret.strip(), expected):
         return True
 
-    if x_cron_secret != expected_secret:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid cron secret"
-        )
+    if credentials is not None:
+        await require_admin(await get_current_user(credentials))
+        return True
 
-    return True
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Cron secret or admin login required",
+    )
 
 
-@router.post("/subscription-reminders")
-async def run_subscription_reminders(x_cron_secret: Optional[str] = Header(None)):
+@router.post("/subscription-reminders", dependencies=[Depends(require_cron_or_admin)])
+async def run_subscription_reminders():
     """
     Run daily subscription reminder checks.
 
@@ -48,10 +61,8 @@ async def run_subscription_reminders(x_cron_secret: Optional[str] = Header(None)
     - Send 1-day expiry reminders
     - Suspend expired subscriptions
 
-    Security: Requires X-Cron-Secret header in production.
+    Security: X-Cron-Secret header (CRON_SECRET) or an admin login.
     """
-    verify_cron_secret(x_cron_secret)
-
     try:
         logger.info("Starting scheduled subscription reminder checks...")
 
@@ -81,16 +92,14 @@ async def run_subscription_reminders(x_cron_secret: Optional[str] = Header(None)
         )
 
 
-@router.post("/cleanup-expired-addons")
-async def cleanup_expired_addons(x_cron_secret: Optional[str] = Header(None)):
+@router.post("/cleanup-expired-addons", dependencies=[Depends(require_cron_or_admin)])
+async def cleanup_expired_addons():
     """
     Clean up expired addon purchases.
 
     This endpoint marks addons that have expired as 'expired'.
     Should be run daily.
     """
-    verify_cron_secret(x_cron_secret)
-
     try:
         from app.core.config import settings
         import httpx
@@ -131,8 +140,8 @@ async def cleanup_expired_addons(x_cron_secret: Optional[str] = Header(None)):
         )
 
 
-@router.post("/reset-monthly-usage")
-async def reset_monthly_usage(x_cron_secret: Optional[str] = Header(None)):
+@router.post("/reset-monthly-usage", dependencies=[Depends(require_cron_or_admin)])
+async def reset_monthly_usage():
     """
     Reset monthly usage counters.
 
@@ -140,8 +149,6 @@ async def reset_monthly_usage(x_cron_secret: Optional[str] = Header(None)):
     Note: The system uses billing_period column, so old records are preserved.
     This endpoint is mainly for cleanup of very old records.
     """
-    verify_cron_secret(x_cron_secret)
-
     try:
         logger.info("Monthly usage reset is handled automatically via billing_period")
 

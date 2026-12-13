@@ -26,7 +26,7 @@ from app.services.ai_service import AIService
 from app.models.schemas import WebsiteGenerationRequest, Language
 from app.services.business_types import normalize_business_type
 from app.services.menu_validator import is_valid_menu_item_name
-from app.api.upload import router as upload_router
+from app.api.upload import router as upload_router, early_refusal as upload_early_refusal
 from app.api.v1.endpoints.menu_delivery import router as menu_delivery_router
 from app.api.v1.endpoints.health import router as health_router
 from app.api.v1.router import api_router as v1_router
@@ -36,6 +36,7 @@ from app.api.menu_ocr import router as menu_ocr_router
 from app.services.templates import template_service
 from app.services.edit_guards import apply_edit_guards
 from app.core.security import get_current_user
+from app.core.admin import require_admin
 from app.core.config import settings
 
 # DeepSeek chat-tier model for the inline generation helpers below. Read from
@@ -141,7 +142,7 @@ app.include_router(menu_ocr_router, prefix="/api", tags=["Menu OCR"])  # POST /a
 
 # V2 component-recipe pipeline (Phase 1 — test endpoint only)
 from app.api.v2.generate_test import router as v2_generate_test_router
-app.include_router(v2_generate_test_router)
+app.include_router(v2_generate_test_router, dependencies=[Depends(require_admin)])
 
 # MCP server: build and publish a BinaApp website from Claude. Flag-gated
 # (MCP_ENABLED, default off → none of its routes exist). The import is
@@ -218,6 +219,20 @@ app.add_middleware(
     expose_headers=["Content-Length", "X-Email-Verification-Required"],
     max_age=3600,
 )
+
+# Upload guard: refuses an upload with no Bearer token, or a declared body
+# over the cap, BEFORE the multipart body is parsed (FastAPI parses the body
+# ahead of a route's dependencies, so the route's own auth check comes too
+# late to stop an anonymous caller spooling a huge file to disk). Registered
+# here, ahead of add_cors_headers below, so that middleware wraps it and the
+# browser can read the refusal.
+@app.middleware("http")
+async def upload_guard(request: Request, call_next):
+    refusal = upload_early_refusal(request.method, request.url.path, request.headers)
+    if refusal:
+        status_code, message = refusal
+        return JSONResponse(status_code=status_code, content={"detail": message})
+    return await call_next(request)
 
 # Subscription lock check middleware
 # Checks if user's subscription is locked and blocks protected routes
@@ -506,7 +521,7 @@ async def options_handler(path: str):
     )
 
 
-@app.get("/api/keys")
+@app.get("/api/keys", dependencies=[Depends(require_admin)])
 async def check_keys():
     return {
         "deepseek": bool(DEEPSEEK_API_KEY),
@@ -516,7 +531,7 @@ async def check_keys():
     }
 
 
-@app.get("/api/usage")
+@app.get("/api/usage", dependencies=[Depends(require_admin)])
 async def get_usage(user_id: str = "anonymous"):
     """Get user's current usage"""
     return check_rate_limit(user_id)
@@ -3797,7 +3812,7 @@ MANDATORY REQUIREMENTS:
     }
 
 
-@app.get("/api/test-ai")
+@app.get("/api/test-ai", dependencies=[Depends(require_admin)])
 async def test_ai():
     """Test all services"""
     return {
@@ -5085,7 +5100,7 @@ async def publish_website(
 
 @app.post("/api/v1/admin/republish-websites")
 async def admin_republish_websites(
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_admin)
 ):
     """
     Republish all existing websites to inject the chat widget script tag.
@@ -5588,7 +5603,7 @@ async def create_delivery_order(request: Request):
 
 
 @app.get("/api/orders/{order_number}")
-async def get_order(order_number: str):
+async def get_order(order_number: str, request: Request):
     """Get order details by order number"""
     if not supabase:
         return JSONResponse(
@@ -5596,11 +5611,20 @@ async def get_order(order_number: str):
             content={"success": False, "error": "Database not connected"}
         )
 
+    from fastapi import HTTPException
+    from app.api.v1.endpoints.delivery import count_order_lookup, pace_order_lookup
+    from app.services import order_refs
+    pace_order_lookup(request, order_number)
+
     try:
         result = supabase.table("delivery_orders").select("*").eq("order_number", order_number).execute()
 
+        count_order_lookup(request, order_number, result.data[0].get("website_id") if result.data else None)
         if result.data:
-            return {"success": True, "order": result.data[0]}
+            order_row = result.data[0]
+            if not order_refs.reference_shows_details(order_row.get("order_number"), order_row.get("created_at")):
+                order_row = order_refs.without_personal_details(order_row)
+            return {"success": True, "order": order_row}
         else:
             return JSONResponse(
                 status_code=404,
@@ -5610,6 +5634,8 @@ async def get_order(order_number: str):
                     "error_ms": "Pesanan tidak dijumpai"
                 }
             )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"❌ [Delivery] Error getting order: {e}")
         return JSONResponse(
@@ -5618,14 +5644,52 @@ async def get_order(order_number: str):
         )
 
 
+def _owns_website(user: dict, website_id) -> bool:
+    """True when the signed-in user owns ``website_id``. Fails closed."""
+    user_id = user.get("sub") or user.get("id")
+    if not user_id or not website_id or not supabase:
+        return False
+    try:
+        owned = (
+            supabase.table("websites")
+            .select("id")
+            .eq("id", str(website_id))
+            .eq("user_id", str(user_id))
+            .limit(1)
+            .execute()
+        )
+        return bool(owned.data)
+    except Exception as e:
+        logger.warning(f"🔒 Ownership check failed for website {website_id}: {type(e).__name__}")
+        return False
+
+
 @app.put("/api/orders/{order_number}/status")
-async def update_order_status(order_number: str, request: Request):
-    """Update order status"""
+async def update_order_status(
+    order_number: str,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update order status. Only the owner of the order's website may.
+
+    This route took no credentials at all: anyone holding an order number
+    could mark any restaurant's order delivered or cancelled.
+    """
     if not supabase:
         return JSONResponse(
             status_code=500,
             content={"success": False, "error": "Database not connected"}
         )
+
+    try:
+        existing = supabase.table("delivery_orders").select("id, website_id").eq("order_number", order_number).limit(1).execute()
+    except Exception as e:
+        logger.error(f"❌ [Delivery] Error loading order for status update: {type(e).__name__}")
+        return JSONResponse(status_code=500, content={"success": False, "error": "Could not load order"})
+    if not existing.data:
+        return JSONResponse(status_code=404, content={"success": False, "error": "Order not found"})
+    if not _owns_website(current_user, existing.data[0].get("website_id")):
+        return JSONResponse(status_code=403, content={"success": False, "error": "Bukan pesanan kedai anda"})
 
     try:
         body = await request.json()
@@ -5670,6 +5734,12 @@ async def create_chat_conversation(request: Request):
     preventing the "customer_id column not found" error.
     """
     logger.info("💬 [Chat] Creating new conversation...")
+    from app.api.v1.endpoints.chat import _pace_conversation_start
+    try:
+        requested_site = (await request.json()).get("website_id")
+    except Exception:
+        requested_site = None
+    _pace_conversation_start(request, requested_site)
 
     if not supabase:
         logger.error("❌ [Chat] Supabase not connected")
@@ -5762,10 +5832,12 @@ async def create_chat_conversation(request: Request):
                 supabase.table("chat_messages").insert(message_data).execute()
                 logger.info("✅ [Chat] Initial message added")
 
+            from app.core import scoped_access
             return {
                 "success": True,
                 "conversation_id": conversation_id,
                 "customer_id": customer_id,
+                "conversation_token": scoped_access.issue_conversation_pass(conversation_id),
                 "message": "Conversation created successfully",
                 "message_ms": "Perbualan berjaya dibuat"
             }
@@ -5794,13 +5866,31 @@ async def create_chat_conversation(request: Request):
         )
 
 
+async def _chat_caller(request: Request):
+    """Login (if any) and conversation passes (if any) behind a chat request."""
+    from app.services import chat_roles
+    authorization = (request.headers.get("authorization") or "").split(None, 1)
+    bearer = len(authorization) == 2 and authorization[0].lower() == "bearer"
+    caller = await chat_roles.user_from_token(authorization[1]) if bearer else None
+    return caller, chat_roles.passes_of(request)
+
+
 @app.get("/api/chat/conversations/{conversation_id}")
-async def get_conversation(conversation_id: str):
+async def get_conversation(conversation_id: str, request: Request):
     """Get conversation with messages"""
     if not supabase:
         return JSONResponse(
             status_code=500,
             content={"success": False, "error": "Database not connected"}
+        )
+
+    from app.services import chat_roles
+    caller, passes = await _chat_caller(request)
+    conversation = chat_roles.find_conversation(supabase, conversation_id)
+    if conversation is None or not chat_roles.may_read(supabase, caller, conversation, passes):
+        return JSONResponse(
+            status_code=404,
+            content={"success": False, "error": "Conversation not found"}
         )
 
     try:
@@ -5859,6 +5949,19 @@ async def send_message(conversation_id: str, request: Request):
                 content={"success": False, "error": "Message is required"}
             )
 
+        # The role in the body is only a request (see chat_roles).
+        from app.services import chat_roles
+        caller, passes = await _chat_caller(request)
+        conversation = chat_roles.find_conversation(supabase, conversation_id)
+        sender_type = chat_roles.claimed_role(sender_type)
+        if conversation is None or (
+            sender_type == chat_roles.CUSTOMER and not chat_roles.customer_admitted(conversation_id, passes)
+        ):
+            return JSONResponse(status_code=404, content={"success": False, "error": "Conversation not found"})
+        if not sender_type or not chat_roles.may_act_as(supabase, caller, conversation, sender_type, passes):
+            return JSONResponse(status_code=403, content={"success": False, "error": "Not allowed"})
+        message_text = message_text[:chat_roles.MAX_MESSAGE_CHARS]
+
         message_data = {
             "conversation_id": conversation_id,
             "sender_type": sender_type,
@@ -5891,13 +5994,20 @@ async def send_message(conversation_id: str, request: Request):
 
 
 @app.get("/api/chat/website/{website_id}/conversations")
-async def list_website_conversations(website_id: str):
-    """List all conversations for a website"""
+async def list_website_conversations(
+    website_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """List all conversations for a website. Owner only: the list carries
+    customer names and phone numbers, and used to be readable by anyone
+    who knew a website id (ids are printed in every published page)."""
     if not supabase:
         return JSONResponse(
             status_code=500,
             content={"success": False, "error": "Database not connected"}
         )
+    if not _owns_website(current_user, website_id):
+        return JSONResponse(status_code=403, content={"success": False, "error": "Bukan website anda"})
 
     try:
         result = supabase.table("chat_conversations").select("*").eq("website_id", website_id).order("updated_at", desc=True).execute()
@@ -5916,7 +6026,7 @@ async def list_website_conversations(website_id: str):
 
 # ==================== ADMIN/DEBUG ENDPOINT ====================
 
-@app.get("/api/admin/migration-sql")
+@app.get("/api/admin/migration-sql", dependencies=[Depends(require_admin)])
 async def get_migration_sql():
     """Return SQL to create required tables (for manual execution in Supabase)"""
     return {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isSignedIn } from '@/lib/serverAuth';
 
 export const maxDuration = 120;
 export const dynamic = 'force-dynamic';
@@ -359,15 +360,11 @@ Output ONLY the complete HTML code.`;
 
 // ==================== API ENDPOINT ====================
 export async function POST(request: NextRequest) {
-  console.log('');
-  console.log('═'.repeat(50));
-  console.log('🚀 /api/generate called');
-  console.log('Keys:', {
-    deepseek: !!DEEPSEEK_API_KEY,
-    qwen: !!QWEN_API_KEY,
-    stability: !!STABILITY_API_KEY
-  });
-  console.log('═'.repeat(50));
+  // This route spends on AI providers. No page calls it without a
+  // session, so it answers signed-in accounts only.
+  if (!(await isSignedIn(request.headers.get('authorization')))) {
+    return NextResponse.json({ error: 'Unauthorized', success: false }, { status: 401 });
+  }
 
   try {
     const body = await request.json();
@@ -403,12 +400,5 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET() {
-  return NextResponse.json({
-    status: 'ok',
-    keys: {
-      deepseek: !!DEEPSEEK_API_KEY,
-      qwen: !!QWEN_API_KEY,
-      stability: !!STABILITY_API_KEY
-    }
-  });
+  return NextResponse.json({ status: 'ok' });
 }

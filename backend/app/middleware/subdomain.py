@@ -834,6 +834,47 @@ _CONTACT_SLOT_FALLBACK_SCRIPT = '''
 '''
 
 
+_CHAT_ACCESS_FILE = Path(__file__).resolve().parents[2] / "static" / "widgets" / "chat-access.js"
+_CHAT_ACCESS_TAG_RE = re.compile(r'<script id="binaapp-chat-access"[^>]*>.*?</script>\s*', re.DOTALL)
+_chat_access_source: Optional[str] = None
+
+
+def _chat_access_script() -> str:
+    """The helper's source, read once and stripped of comments and indentation."""
+    global _chat_access_source
+    if _chat_access_source is None:
+        raw = _CHAT_ACCESS_FILE.read_text(encoding="utf-8")
+        raw = re.sub(r"/\*.*?\*/", "", raw, count=1, flags=re.DOTALL)
+        lines = [line.strip() for line in raw.splitlines()]
+        source = "\n".join(line for line in lines if line and not line.startswith("//"))
+        if "</script" in source.lower():
+            raise ValueError("chat access helper cannot be inlined")
+        _chat_access_source = source
+    return _chat_access_source
+
+
+def _inject_chat_access(html_content: str) -> str:
+    """Put the chat access helper first in a page that carries its own chat.
+
+    Pages whose chat is the served widget do not need it (the widget does
+    this itself). Idempotent: an earlier copy is replaced.
+    """
+    html_content = _CHAT_ACCESS_TAG_RE.sub("", html_content)
+    if "/chat/conversations" not in html_content and "/chat/ws/" not in html_content:
+        return html_content
+    tag = (
+        f'<script id="binaapp-chat-access" data-api="{settings.BACKEND_URL}">'
+        f"{_chat_access_script()}</script>\n"
+    )
+    head = re.search(r"<head[^>]*>", html_content, flags=re.IGNORECASE)
+    if head:
+        return html_content[:head.end()] + tag + html_content[head.end():]
+    first_script = re.search(r"<script\b", html_content, flags=re.IGNORECASE)
+    if first_script:
+        return html_content[:first_script.start()] + tag + html_content[first_script.start():]
+    return tag + html_content
+
+
 def _inject_widgets(html_content: str, website_id: str, business_type: str = "food", language: str = "ms", subdomain: str = "") -> str:
     """
     Remove old widget scripts and inject correct ones with the proper website_id.
@@ -1034,6 +1075,14 @@ def _inject_widgets(html_content: str, website_id: str, business_type: str = "fo
         html_content = template_service.apply_layout_safety_guard(html_content)
     except Exception as e:
         logger.warning(f"[Subdomain] Layout safety guard injection failed: {e}")
+
+    # Chat access helper: lets the chat built into a page keep and show the
+    # conversation pass the API hands out. Added at serve time so pages
+    # published at any time get it without being published again.
+    try:
+        html_content = _inject_chat_access(html_content)
+    except Exception as e:
+        logger.warning(f"[Subdomain] Chat access helper injection failed: {e}")
 
     return html_content
 

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getConversation, uploadChatImage, type ChatMessage as ApiChatMessage } from '@/lib/chatApi';
+import { conversationPassHeaders } from '@/lib/conversationPass';
 import { getApiAuthToken } from '@/lib/supabase';
 import { checkImageSafety } from '@/utils/imageModeration';
 import toast from 'react-hot-toast';
@@ -79,6 +80,8 @@ interface BinaChatProps {
     mapVisibility?: 'always' | 'in-transit-only' | 'never';
     orderStatus?: string;
     onVerifyPayment?: (messageId: string) => void;
+    /** Customer side only: the pass issued for this conversation. */
+    accessPass?: string;
 }
 
 const getMessageText = (msg: Message): string =>
@@ -109,8 +112,10 @@ export default function BinaChat({
     hideHeader = false,
     mapVisibility = 'always',
     orderStatus,
-    onVerifyPayment
+    onVerifyPayment,
+    accessPass
 }: BinaChatProps) {
+    const customerPass = userType === 'customer' ? accessPass : undefined;
     // State
     const [messages, setMessages] = useState<Message[]>([]);
     const [inputText, setInputText] = useState('');
@@ -146,7 +151,7 @@ export default function BinaChat({
         try {
             setIsLoading(true);
             // Use chatApi with proper authentication
-            const data = await getConversation(conversationId);
+            const data = await getConversation(conversationId, customerPass);
             const normalizedMessages = (data.messages || []).map(normalizeMessage);
             setMessages(normalizedMessages);
             setParticipants(data.participants || []);
@@ -161,7 +166,7 @@ export default function BinaChat({
         } finally {
             setIsLoading(false);
         }
-    }, [conversationId]);
+    }, [conversationId, customerPass]);
 
     // =====================================================
     // WEBSOCKET CONNECTION
@@ -176,6 +181,19 @@ export default function BinaChat({
             console.log('[BinaChat] Connected');
             setIsConnected(true);
             setError(null);
+            // The restaurant and rider sides prove who they are before the
+            // server accepts their messages; customers need no login.
+            if (userType !== 'customer') {
+                getApiAuthToken()
+                    .then((token) => {
+                        if (token && ws.readyState === WebSocket.OPEN) {
+                            ws.send(JSON.stringify({ type: 'auth', token }));
+                        }
+                    })
+                    .catch(() => undefined);
+            } else if (customerPass) {
+                ws.send(JSON.stringify({ type: 'auth', access: customerPass }));
+            }
         };
 
         ws.onmessage = (event) => {
@@ -259,7 +277,7 @@ export default function BinaChat({
         };
 
         wsRef.current = ws;
-    }, [WS_URL, conversationId, userType, userId, loadMessages]);
+    }, [WS_URL, conversationId, userType, userId, loadMessages, customerPass]);
 
     // =====================================================
     // MAP INITIALIZATION
@@ -483,8 +501,8 @@ export default function BinaChat({
 
         try {
             // Get auth token for upload request
-            const token = await getApiAuthToken();
-            const headers: Record<string, string> = {};
+            const token = customerPass ? null : await getApiAuthToken();
+            const headers: Record<string, string> = { ...conversationPassHeaders(customerPass) };
             if (token) {
                 headers['Authorization'] = `Bearer ${token}`;
             }
@@ -495,7 +513,13 @@ export default function BinaChat({
                 body: formData
             });
 
-            if (!res.ok) throw new Error('Upload failed');
+            if (!res.ok) {
+                // The server says why (for example the accepted formats).
+                const body = await res.json().catch(() => null);
+                const reason = typeof body?.detail === 'string' ? body.detail.slice(0, 200) : '';
+                setError(reason || 'Gagal memuat naik. Sila cuba lagi.');
+                return;
+            }
 
             setShowAttachments(false);
         } catch (err) {

@@ -1,6 +1,6 @@
 """Bug 5: overlay hardcoded dark/0.45 — unreadable over a bright clip."""
 import io
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from PIL import Image
@@ -46,22 +46,20 @@ class TestMeasurement:
 class TestAuto:
     @pytest.mark.asyncio
     async def test_bright_poster_yields_heavy_overlay(self):
-        resp = MagicMock(status_code=200, content=_png(240))
-        client = MagicMock()
-        client.__aenter__ = AsyncMock(return_value=client)
-        client.__aexit__ = AsyncMock(return_value=False)
-        client.get = AsyncMock(return_value=resp)
-        with patch("app.services.hero_luminance.httpx.AsyncClient", return_value=client):
+        fetch = AsyncMock(return_value=(200, {}, _png(240)))
+        with patch("app.core.outbound_safety.safe_get", fetch):
             assert await auto_overlay_opacity("https://res.cloudinary.com/x/poster.jpg") == 0.70
 
     @pytest.mark.asyncio
     async def test_fetch_failure_falls_back_never_raises(self):
-        client = MagicMock()
-        client.__aenter__ = AsyncMock(return_value=client)
-        client.__aexit__ = AsyncMock(return_value=False)
-        client.get = AsyncMock(side_effect=RuntimeError("boom"))
-        with patch("app.services.hero_luminance.httpx.AsyncClient", return_value=client):
+        fetch = AsyncMock(side_effect=RuntimeError("boom"))
+        with patch("app.core.outbound_safety.safe_get", fetch):
             assert await auto_overlay_opacity("https://x/p.jpg") == FALLBACK_OPACITY
+
+    @pytest.mark.asyncio
+    async def test_an_internal_address_is_never_fetched(self):
+        assert await auto_overlay_opacity("http://169.254.169.254/latest/meta-data/") == FALLBACK_OPACITY
+        assert await auto_overlay_opacity("http://localhost:8000/health") == FALLBACK_OPACITY
 
     @pytest.mark.asyncio
     async def test_no_poster_falls_back(self):

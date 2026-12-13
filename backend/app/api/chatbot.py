@@ -3,11 +3,17 @@ Customer Support Chatbot using DeepSeek AI
 Provides instant customer support for BinaApp users
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from typing import List
+from typing import Any, Dict, List, Optional
+import fastapi
+from app.core.rate_limit import Limit, caller_key, client_address, scope_key
+from app.core.security import get_optional_current_user
 import httpx
 import os
+import re
+
+from app.core.admin import require_admin
 
 router = APIRouter()
 
@@ -107,6 +113,9 @@ class ChatRequest(BaseModel):
     """Request for chat completion"""
     message: str
     history: List[ChatMessage] = []
+    # A random id the page keeps for the visit; it only separates this
+    # visitor's allowance from other visitors', it identifies nobody.
+    visitor_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -115,8 +124,41 @@ class ChatResponse(BaseModel):
     success: bool
 
 
+# The widget is on the public site, so visitors without an account must be
+# able to use it. Every message costs a model call, so it is paced and the
+# input is bounded. The widget reaches us through the site's own proxy, so
+# many visitors arrive from the same few addresses: each visitor has an
+# allowance of their own (their account, or the id their page keeps for
+# the visit), and the address carries a second, wider ceiling that an
+# abuser who keeps changing ids still runs into. A caller that sends no id
+# shares one small allowance with the other id-less callers on its
+# address. On top of that there is a daily cap across all callers.
+# About the input: a long message is cut, and only the visitor's and the
+# assistant's own turns are replayed (a "system" turn from the browser
+# would let a caller rewrite the assistant's instructions).
+MAX_MESSAGE_CHARS = 2000
+MAX_HISTORY_TURNS = 6
+ALLOWED_HISTORY_ROLES = {"user", "assistant"}
+
+VISITOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+support_minute_limit = Limit("support-chat-minute", cap=8, window_seconds=60)
+support_hour_limit = Limit("support-chat-hour", cap=60, window_seconds=3600)
+support_address_minute_limit = Limit("support-chat-address-minute", cap=40, window_seconds=60)
+support_address_hour_limit = Limit("support-chat-address-hour", cap=400, window_seconds=3600)
+support_global_limit = Limit(
+    "support-chat-all", cap=int(os.getenv("SUPPORT_CHAT_DAILY_CAP", "3000") or 0), window_seconds=86400
+)
+
+BUSY_REPLY = "Maaf, terlalu banyak mesej. Sila cuba sebentar lagi atau hubungi WhatsApp support. 🙏"
+
+
 @router.post("/api/chat/support", response_model=ChatResponse)
-async def customer_support_chat(request: ChatRequest):
+async def customer_support_chat(
+    request: ChatRequest,
+    http_request: fastapi.Request,
+    current_user: Optional[Dict[str, Any]] = fastapi.Depends(get_optional_current_user),
+):
     """
     Customer support chatbot endpoint using DeepSeek AI
 
@@ -127,8 +169,26 @@ async def customer_support_chat(request: ChatRequest):
         ChatResponse with AI-generated reply
     """
 
-    # Debug: Show API key configuration status (boolean only, never the value)
-    print(f"🔑 API Key configured: {bool(DEEPSEEK_API_KEY)}")
+    message = (request.message or "").strip()[:MAX_MESSAGE_CHARS]
+    if not message:
+        return ChatResponse(reply="Sila taip soalan anda. 🙂", success=False)
+
+    address = client_address(http_request)
+    visitor_id = (request.visitor_id or "").strip()
+    if current_user:
+        visitor = caller_key(http_request, current_user)
+    elif VISITOR_ID_RE.match(visitor_id):
+        visitor = scope_key(visitor=visitor_id)
+    else:
+        visitor = scope_key(anonymous=address)
+    if (
+        support_address_minute_limit.take(address)
+        or support_address_hour_limit.take(address)
+        or support_minute_limit.take(visitor)
+        or support_hour_limit.take(visitor)
+        or support_global_limit.take("all")
+    ):
+        return ChatResponse(reply=BUSY_REPLY, success=False)
 
     if not DEEPSEEK_API_KEY:
         print("❌ ERROR: No DEEPSEEK_API_KEY found in environment")
@@ -142,13 +202,13 @@ async def customer_support_chat(request: ChatRequest):
         messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
         # Add conversation history (last 6 messages for context)
-        for msg in request.history[-6:]:
-            messages.append({"role": msg.role, "content": msg.content})
+        for msg in request.history[-MAX_HISTORY_TURNS:]:
+            if msg.role not in ALLOWED_HISTORY_ROLES:
+                continue
+            messages.append({"role": msg.role, "content": (msg.content or "")[:MAX_MESSAGE_CHARS]})
 
         # Add current user message
-        messages.append({"role": "user", "content": request.message})
-
-        print(f"📨 Chat request: {request.message[:50]}...")
+        messages.append({"role": "user", "content": message})
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
@@ -170,10 +230,9 @@ async def customer_support_chat(request: ChatRequest):
             if response.status_code == 200:
                 data = response.json()
                 reply = data["choices"][0]["message"]["content"]
-                print(f"✅ Reply: {reply[:50]}...")
                 return ChatResponse(reply=reply.strip(), success=True)
             else:
-                print(f"❌ DeepSeek error: {response.status_code} - {response.text[:200]}")
+                print(f"❌ DeepSeek error: {response.status_code}")
                 return ChatResponse(
                     reply="Maaf, sistem sibuk. Cuba lagi sebentar. 🙏",
                     success=False
@@ -208,7 +267,7 @@ async def chat_health():
     }
 
 
-@router.get("/api/chat/test")
+@router.get("/api/chat/test", dependencies=[Depends(require_admin)])
 async def chat_test():
     """
     Test DeepSeek API directly for debugging

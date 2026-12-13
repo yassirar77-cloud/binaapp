@@ -2,6 +2,16 @@ import { createMiddlewareClient } from '@supabase/auth-helpers-nextjs'
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
+// NOTE: Next.js does not load this file. The app lives under `src/`, so
+// middleware is only picked up from `src/middleware.ts`; the production
+// build's middleware manifest is empty and none of the logic below runs.
+// In particular the `founder_access` cookie is NOT a security control: it is
+// a plain "true" that anyone can set by hand, and nothing sets it any more
+// (the founder page now asks the backend, GET /api/v1/me/admin). Access to
+// admin data is enforced by the backend on every request. Do not move this
+// file into `src/` as it stands: it would put the whole site behind the
+// coming-soon page.
+
 // Token key must match the one in supabase.ts
 const TOKEN_KEY = 'binaapp_auth_token'
 

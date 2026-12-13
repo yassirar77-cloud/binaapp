@@ -11,6 +11,28 @@ interface Message {
 // Routes where BinaBot should NOT appear (customer-facing pages with their own chat)
 const HIDDEN_ROUTES = ['/delivery', '/tempah/'];
 
+/**
+ * A random id kept for this browser tab. The support chat counts its
+ * per-visitor allowance under it, so visitors who reach the backend
+ * through the same proxy address do not use up each other's. It names
+ * nobody and is gone when the tab closes.
+ */
+export function supportVisitorId(): string | undefined {
+    try {
+        const key = 'binaapp_support_visitor';
+        let id = window.sessionStorage.getItem(key);
+        if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+            const bytes = new Uint8Array(16);
+            window.crypto.getRandomValues(bytes);
+            id = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+            window.sessionStorage.setItem(key, id);
+        }
+        return id;
+    } catch {
+        return undefined;
+    }
+}
+
 export default function ChatWidget() {
     const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
@@ -62,7 +84,8 @@ export default function ChatWidget() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     message: userMessage,
-                    history: messages.slice(-10) // Last 10 messages
+                    history: messages.slice(-10), // Last 10 messages
+                    visitor_id: supportVisitorId()
                 })
             });
 

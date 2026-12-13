@@ -7,13 +7,37 @@ review the rows before generating. Returns {"success", "is_menu", "items",
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Any, Dict
+
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.core.outbound_safety import UnsafeUrl, check_url
+from app.core.rate_limit import Limit, caller_key, enforce
+from app.core.security import get_current_user
 from app.services.menu_ocr import read_menu_from_image
 
 router = APIRouter()
+
+# Both routes run a vision model on the caller's behalf, so they belong to
+# a signed-in merchant (the create page, which calls them, already is one)
+# and are paced per account.
+vision_limit = Limit("menu-vision", cap=30, window_seconds=600)
+vision_daily_limit = Limit("menu-vision-day", cap=200, window_seconds=86400)
+
+
+def _checked_image_url(raw: str):
+    """The URL, or a 400 response when it is not a plain public web
+    address. The same wording as before for a non-http(s) value."""
+    url = raw.strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return None, JSONResponse(status_code=400, content={"success": False, "error": "image_url must be an http(s) URL"})
+    try:
+        check_url(url)
+    except UnsafeUrl:
+        return None, JSONResponse(status_code=400, content={"success": False, "error": "image_url is not allowed"})
+    return url, None
 
 
 class ReadMenuImageRequest(BaseModel):
@@ -21,12 +45,18 @@ class ReadMenuImageRequest(BaseModel):
 
 
 @router.post("/menu/read-image")
-async def read_menu_image(body: ReadMenuImageRequest):
+async def read_menu_image(
+    body: ReadMenuImageRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     from app.services.ai_service import ai_service
 
-    url = body.image_url.strip()
-    if not url.lower().startswith(("http://", "https://")):
-        return JSONResponse(status_code=400, content={"success": False, "error": "image_url must be an http(s) URL"})
+    url, refusal = _checked_image_url(body.image_url)
+    if refusal is not None:
+        return refusal
+    key = caller_key(request, current_user)
+    enforce((vision_limit, key), (vision_daily_limit, key))
     if not (ai_service.qwen_api_key or ai_service.zai_api_key):
         return JSONResponse(status_code=200, content={"success": True, "available": False, "is_menu": False, "items": []})
     result = await read_menu_from_image(url, call_model=ai_service._call_image_check_model)
@@ -38,7 +68,11 @@ class ImageRoleRequest(BaseModel):
 
 
 @router.post("/image/role")
-async def image_role(body: ImageRoleRequest):
+async def image_role(
+    body: ImageRoleRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
     """POST /api/image/role — is this upload a poster / menu board?
 
     The create page asks right after a hero upload: a portrait image, or
@@ -51,9 +85,11 @@ async def image_role(body: ImageRoleRequest):
     from app.services import image_roles
     from app.services.ai_service import ai_service
 
-    url = body.image_url.strip()
-    if not url.lower().startswith(("http://", "https://")):
-        return JSONResponse(status_code=400, content={"success": False, "error": "image_url must be an http(s) URL"})
+    url, refusal = _checked_image_url(body.image_url)
+    if refusal is not None:
+        return refusal
+    key = caller_key(request, current_user)
+    enforce((vision_limit, key), (vision_daily_limit, key))
     shape = await image_roles.probe_shape(url)
     text_checked = False
     if not shape.portrait and (ai_service.qwen_api_key or ai_service.zai_api_key):

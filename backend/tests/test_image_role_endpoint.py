@@ -11,8 +11,16 @@ from app.services import image_roles
 
 @pytest.fixture
 def client():
+    # The route answers signed-in accounts (the create page is one).
+    from app.api import menu_ocr
+    from app.core.security import get_current_user
     from app.main import app
-    return TestClient(app)
+
+    app.dependency_overrides[get_current_user] = lambda: {"sub": "merchant-1", "email": "kedai@example.com"}
+    menu_ocr.vision_limit.reset()
+    menu_ocr.vision_daily_limit.reset()
+    yield TestClient(app)
+    app.dependency_overrides.pop(get_current_user, None)
 
 
 def _shape(w, h, text=False):

@@ -130,6 +130,7 @@
     try {
       localStorage.removeItem('binaapp_conv_' + invalidId);
       localStorage.removeItem('binaapp_customer_id_' + invalidId);
+      localStorage.removeItem('binaapp_conv_pass_' + invalidId);
       console.log('[BinaApp Chat] Cleared cache for invalid ID:', invalidId);
     } catch (e) {
       // localStorage might not be available
@@ -150,9 +151,13 @@
   const STORAGE_NAME_KEY = 'binaapp_customer_name';
   const STORAGE_PHONE_KEY = 'binaapp_customer_phone';
   let STORAGE_CUSTOMER_ID_KEY = null;
+  let STORAGE_PASS_KEY = null;
 
   // State - will be loaded AFTER validation succeeds
   let conversationId = null;
+  // Pass the server hands this browser for its conversation; sent back
+  // with every chat request.
+  let conversationPass = '';
   let customerName = localStorage.getItem(STORAGE_NAME_KEY) || '';
   let customerPhone = localStorage.getItem(STORAGE_PHONE_KEY) || '';
   let customerId = '';
@@ -167,16 +172,36 @@
   function initStorageKeys(validatedId) {
     STORAGE_CONV_KEY = 'binaapp_conv_' + validatedId;
     STORAGE_CUSTOMER_ID_KEY = 'binaapp_customer_id_' + validatedId;
+    STORAGE_PASS_KEY = 'binaapp_conv_pass_' + validatedId;
 
     // Now load cached values with validated keys
     try {
       conversationId = localStorage.getItem(STORAGE_CONV_KEY);
       customerId = localStorage.getItem(STORAGE_CUSTOMER_ID_KEY) || '';
+      conversationPass = localStorage.getItem(STORAGE_PASS_KEY) || '';
     } catch (e) {
       // localStorage might not be available
       conversationId = null;
       customerId = '';
+      conversationPass = '';
     }
+  }
+
+  function rememberPass(token) {
+    if (!token || typeof token !== 'string') return;
+    conversationPass = token;
+    try { localStorage.setItem(STORAGE_PASS_KEY, token); } catch (e) {}
+  }
+
+  function forgetPass() {
+    conversationPass = '';
+    try { localStorage.removeItem(STORAGE_PASS_KEY); } catch (e) {}
+  }
+
+  function withPass(headers) {
+    headers = headers || {};
+    if (conversationPass) headers['Authorization'] = 'Conversation ' + conversationPass;
+    return headers;
   }
 
   // =====================================================
@@ -846,7 +871,7 @@
 
     const response = await fetch(API_URL + '/api/v1/chat/messages/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: withPass({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         conversation_id: conversationId,
         sender_type: 'customer',
@@ -868,7 +893,9 @@
     if (!conversationId) return [];
 
     try {
-      const response = await fetch(API_URL + '/api/v1/chat/conversations/' + conversationId);
+      const response = await fetch(API_URL + '/api/v1/chat/conversations/' + conversationId, {
+        headers: withPass({})
+      });
 
       if (!response.ok) {
         // Conversation might not exist anymore
@@ -876,6 +903,7 @@
           // Clear stored conversation
           localStorage.removeItem(STORAGE_CONV_KEY);
           localStorage.removeItem(STORAGE_CUSTOMER_ID_KEY);
+          forgetPass();
           conversationId = null;
           customerId = '';
           showNameForm();
@@ -885,6 +913,7 @@
       }
 
       const data = await response.json();
+      rememberPass(data.conversation_token);
       return data.messages || [];
     } catch (err) {
       console.error('[BinaApp Chat] Failed to load messages:', err);
@@ -1098,6 +1127,8 @@
       customerId = result.customer_id;
       customerName = name;
       customerPhone = phone;
+      forgetPass();
+      rememberPass(result.conversation_token);
 
       // Store in localStorage
       localStorage.setItem(STORAGE_CONV_KEY, conversationId);
