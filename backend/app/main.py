@@ -4299,6 +4299,7 @@ async def publish_website(
     # two rows server-side (ownership, the draft's HTML re-pointed at the
     # live row, its menu and business fields); the client's own fields are
     # ignored. See app/services/draft_replace.py.
+    draft_replaces_other_site = False
     if body.get("draft_id") and body.get("replace_website_id"):
         if not supabase:
             return JSONResponse(status_code=500, content={"success": False, "error": "Database not configured"})
@@ -4308,6 +4309,8 @@ async def publish_website(
         )
         if _refusal:
             return JSONResponse(status_code=_refusal[0], content=_refusal[1])
+        # Decided from the two rows, never taken from the client.
+        draft_replaces_other_site = bool(_fields.pop("replaces_other_site", False))
         body = {k: v for k, v in body.items() if k not in ("html_content", "html_code", "html")}
         body.update(_fields)
         html_content = body["html_content"]
@@ -4462,7 +4465,10 @@ async def publish_website(
         # overwritten by Gerai Burger Malam Adik, same row, same created_at).
         # A different site on an occupied subdomain is refused unless the
         # merchant has said, in so many words, to replace what is there.
-        replacing_live_site = False
+        # A draft published over a different business's page ("Terbitkan ke
+        # subdomain") names the row itself, so the subdomain check below
+        # never runs for it: the replacement is known from the draft step.
+        replacing_live_site = draft_replaces_other_site
         replace_existing = bool(body.get("replace_existing"))
         if is_new_website and supabase and subdomain:
             try:
@@ -4876,6 +4882,20 @@ async def publish_website(
                     supabase.table("websites").upsert(
                         upsert_payload, on_conflict="id"
                     ).execute()
+                if replacing_live_site:
+                    # The row's hero-video columns say which clip the page
+                    # carries. A page that replaced another business's has
+                    # that business's clip there unless it brought its own.
+                    try:
+                        from app.services.hero_video_patcher import detect_hero_video
+                        if not detect_hero_video(html_content):
+                            supabase.table("websites").update({
+                                "hero_video_url": None,
+                                "hero_video_poster_url": None,
+                                "hero_video_settings": None,
+                            }).eq("id", website_id).execute()
+                    except Exception as _video_err:
+                        logger.warning(f"🎬 [PUBLISH] hero video columns not cleared: {_video_err}")
                 _publish_mode = (
                     "promote-draft" if is_promotion
                     else "insert-new" if is_new_website

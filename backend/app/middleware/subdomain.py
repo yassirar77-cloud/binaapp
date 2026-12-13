@@ -564,6 +564,14 @@ _OPEN_BADGE_SCRIPT = '''
       }
     }
 
+    // Open around the clock and the page says so in its own words: a
+    // floating badge that never changes only repeats it, on top of content.
+    if (open && always) {
+      var said = '';
+      try { said = (document.body.innerText || document.body.textContent || ''); } catch (e) {}
+      if (/24\\s*(?:jam|hours|hrs?)\\b/i.test(said)) return;
+    }
+
     var lang = (document.documentElement.lang || 'ms').toLowerCase();
     var ms = lang.indexOf('en') !== 0;
     var label, dotColor;
@@ -875,6 +883,37 @@ def _inject_chat_access(html_content: str) -> str:
     return tag + html_content
 
 
+_THEME_COLOR_RE = re.compile(
+    r"""<meta\b[^>]*\bname\s*=\s*["']theme-color["'][^>]*>""", re.IGNORECASE)
+_HEX_CONTENT_RE = re.compile(r"""\bcontent\s*=\s*["'](#[0-9a-fA-F]{6})["']""", re.IGNORECASE)
+#: The chat's header and button set white text and icons on its colour.
+_CHAT_MIN_CONTRAST = 4.5
+
+
+def _chat_colour_css(html_content: str) -> str:
+    """The chat button in the site's own colour.
+
+    The widget reads ``--binaapp-chat-primary`` and falls back to navy. A
+    page that already sets it is left alone; otherwise the page's
+    ``theme-color`` is used when white text is readable on it."""
+    if "--binaapp-chat-primary" in html_content:
+        return ""
+    tag = _THEME_COLOR_RE.search(html_content[:20000])
+    if not tag:
+        return ""
+    found = _HEX_CONTENT_RE.search(tag.group(0))
+    if not found:
+        return ""
+    colour = found.group(1)
+    try:
+        from app.services.theme_patcher import contrast_ratio
+        if contrast_ratio("#FFFFFF", colour) < _CHAT_MIN_CONTRAST:
+            return ""
+    except Exception:
+        return ""
+    return f":root{{--binaapp-chat-primary:{colour}}}\n"
+
+
 def _inject_widgets(html_content: str, website_id: str, business_type: str = "food", language: str = "ms", subdomain: str = "") -> str:
     """
     Remove old widget scripts and inject correct ones with the proper website_id.
@@ -1010,14 +1049,20 @@ def _inject_widgets(html_content: str, website_id: str, business_type: str = "fo
     # phones so the footer's QR can scroll clear of every float. The open
     # badge stays bottom-left, out of the stack.
     _wa_bottom = 168 if (has_delivery and chat_script_html) else (96 if chat_script_html else 24)
+    # A composed page's footer is the last thing on the page and has its own
+    # room under the QR, in the footer's colour: body padding there shows as
+    # a strip of the page colour below the footer. Only a page with an order
+    # button stacked above the chat needs more room than the footer has.
+    _footer_room = "body > footer.bs-footer{padding-bottom:10.5rem!important}" if has_delivery else ""
+    _chat_colour = _chat_colour_css(html_content)
     float_stack_css = f'''
 <style id="binaapp-float-stack">
 #whatsapp-button,a[href*="wa.me"][style*="position:fixed"],a[href*="wa.me"][style*="position: fixed"]{{bottom:{_wa_bottom}px!important;right:24px!important}}
 #binaapp-chat-btn{{bottom:24px!important;right:24px!important}}
 .binaapp-order-button{{bottom:96px!important;right:24px!important}}
 #binaapp-open-badge{{left:16px!important;right:auto!important;max-width:calc(100vw - 140px)}}
-@media (max-width:640px){{body{{padding-bottom:132px!important}}#binaapp-chat-window{{max-width:calc(100vw - 32px)!important}}}}
-</style>'''
+@media (max-width:640px){{body{{padding-bottom:132px!important}}body:has(> footer.bs-footer){{padding-bottom:0!important}}{_footer_room}#binaapp-chat-window{{max-width:calc(100vw - 32px)!important}}}}
+{_chat_colour}</style>'''
     widget_injection = f'''
 <!-- BinaApp Widgets - Auto-injected with correct website_id -->
 {float_stack_css}

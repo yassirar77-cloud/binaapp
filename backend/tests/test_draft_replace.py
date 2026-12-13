@@ -223,3 +223,81 @@ class TestHeroVideoCarriedOver:
         from app.services.draft_replace import carry_hero_video
         with patch("app.services.hero_video_patcher.detect_hero_video", side_effect=RuntimeError("boom")):
             assert carry_hero_video("<html>", self.HERO_PAGE) == self.HERO_PAGE
+
+
+class TestDraftOverADifferentBusiness:
+    """A draft for one shop published over the live page of another: the old
+    shop's clip, address and other details stay behind."""
+
+    def _rows(self, **live):
+        base = {"business_name": "Kopi Senja", "name": "kopi-senja",
+                "html_content": TestHeroVideoCarriedOver()._live_with_clip()}
+        base.update(live)
+        return _rows(draft={"html_content": TestHeroVideoCarriedOver.HERO_PAGE, "location_address": None}, live=base)
+
+    def test_the_other_shops_clip_is_not_carried(self):
+        with patch("app.services.menu_persistence.load_menu_items", return_value=[]):
+            fields, err = resolve_replace_request(_Supa(self._rows()), USER, DRAFT_ID, LIVE_ID)
+        assert err is None
+        assert "binaapp:hero-video" not in fields["html_content"] and "agp.mp4" not in fields["html_content"]
+        assert fields["replaces_other_site"] is True
+        assert fields["address"] == ""  # states "no address now", so the old street is cleared
+
+    def test_the_same_shop_keeps_its_clip_and_is_not_a_replacement(self):
+        rows = self._rows(business_name="ayam gepuk panglima")
+        with patch("app.services.menu_persistence.load_menu_items", return_value=[]):
+            fields, _ = resolve_replace_request(_Supa(rows), USER, DRAFT_ID, LIVE_ID)
+        assert "agp.mp4" in fields["html_content"]
+        assert fields["replaces_other_site"] is False and "address" not in fields
+
+    def test_a_draft_with_its_own_address_keeps_it(self):
+        rows = self._rows()
+        rows[DRAFT_ID]["location_address"] = "12 Jalan Baru, Klang"
+        with patch("app.services.menu_persistence.load_menu_items", return_value=[]):
+            fields, _ = resolve_replace_request(_Supa(rows), USER, DRAFT_ID, LIVE_ID)
+        assert fields["address"] == "12 Jalan Baru, Klang"
+
+
+def _publish_with(client, auth_headers, test_user_id, resolved_flag, extra_body=None):
+    supa, http = _publish_mocks(test_user_id)
+    html = DRAFT_HTML.replace(DRAFT_ID, LIVE_ID)
+    fields = {"html_content": html, "subdomain": "agp", "website_id": LIVE_ID, "project_name": "Restoran Mamak Ceria",
+              "business_name": "Restoran Mamak Ceria", "description": None, "business_type": None,
+              "hero_image_prompt": None, "menu_items": [], "replace_existing": True, "address": "",
+              "replaces_other_site": resolved_flag}
+    with (
+        patch("app.main.supabase", supa),
+        patch("app.services.draft_replace.resolve_replace_request", return_value=(fields, None)),
+        patch("app.main.sub_service.check_limit", new=AsyncMock(return_value={"allowed": True})),
+        patch("app.main.sub_service.increment_usage", new=AsyncMock(return_value=True)),
+        patch("app.services.plan_features.can_publish_subdomain", new=AsyncMock(return_value=True)),
+        patch("app.main.supabase_service.is_email_verified", new=AsyncMock(return_value=True)),
+        patch("app.main.httpx.AsyncClient", return_value=http),
+    ):
+        resp = client.post("/api/publish", headers=auth_headers, json={
+            "draft_id": DRAFT_ID, "replace_website_id": LIVE_ID, **(extra_body or {}),
+        })
+    assert resp.status_code == 200, resp.text
+    table = supa.table.return_value
+    upserts = [c.args[0] for c in table.upsert.call_args_list if c.args and isinstance(c.args[0], dict)]
+    row = next(u for u in upserts if u.get("subdomain"))
+    updates = [c.args[0] for c in table.update.call_args_list if c.args and isinstance(c.args[0], dict)]
+    return row, updates
+
+
+def test_endpoint_clears_the_previous_business_from_the_row(client, auth_headers, test_user_id):
+    row, updates = _publish_with(client, auth_headers, test_user_id, True)
+    assert "replaces_other_site" not in row
+    for column in ("description", "business_type", "hero_image_prompt", "location_address", "lat", "lng"):
+        assert column in row and row[column] is None, column
+    cleared = [u for u in updates if "hero_video_url" in u]
+    assert cleared == [{"hero_video_url": None, "hero_video_poster_url": None, "hero_video_settings": None}]
+
+
+def test_endpoint_keeps_the_row_for_the_same_business(client, auth_headers, test_user_id):
+    # The flag comes from the two rows; a client that sends it is ignored.
+    row, updates = _publish_with(client, auth_headers, test_user_id, False, {"replaces_other_site": True})
+    assert "replaces_other_site" not in row
+    for column in ("description", "business_type", "hero_image_prompt"):
+        assert column not in row, column
+    assert not [u for u in updates if "hero_video_url" in u]

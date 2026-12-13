@@ -49,6 +49,7 @@ ICONS: Dict[str, str] = {
     "chevron": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.6 5.3 8.9l1.4-1.4L12 12.8l5.3-5.3 1.4 1.4z"/></svg>',
     "instagram": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 2h9A5.5 5.5 0 0 1 22 7.5v9a5.5 5.5 0 0 1-5.5 5.5h-9A5.5 5.5 0 0 1 2 16.5v-9A5.5 5.5 0 0 1 7.5 2zm0 2A3.5 3.5 0 0 0 4 7.5v9A3.5 3.5 0 0 0 7.5 20h9a3.5 3.5 0 0 0 3.5-3.5v-9A3.5 3.5 0 0 0 16.5 4h-9zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm5.3-2.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z"/></svg>',
     "facebook": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 22v-8h2.7l.4-3.2h-3.1V8.8c0-.9.3-1.6 1.6-1.6h1.7V4.4c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.4V14h2.8v8h3.3z"/></svg>',
+    "chat": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v9h2v1.8L8.3 15H20V6H4z"/></svg>',
     "tiktok": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 2c.3 2.3 1.6 3.7 3.9 3.9v3.3c-1.4 0-2.7-.4-3.9-1.2v6.6a5.9 5.9 0 1 1-5-5.8v3.4a2.5 2.5 0 1 0 1.7 2.4V2h3.3z"/></svg>',
 }
 
@@ -70,6 +71,20 @@ DRAWER_SCRIPT = (
     'if(cur)mark(cur);else for(var k in links)links[k].removeAttribute("aria-current")}'
     'var q=0;window.addEventListener("scroll",function(){if(q)return;q=1;requestAnimationFrame(function(){q=0;update()})},{passive:true});update()})();'
     '</script>'
+)
+
+
+#: The contact band's chat button: shown once the page's chat is there to
+#: open, and a click on it is a click on the chat's own button. The inline
+#: chat button's id is spelled in two halves on purpose: the serving and
+#: publishing steps read that id anywhere in the page as "this page already
+#: has a chat" and would then not add one.
+CHAT_OPEN_SCRIPT = (
+    '<script id="binaapp-chatopen-js">(function(){var b=document.querySelector(".bs-chat-open");if(!b)return;'
+    'function chat(){return document.getElementById("binaapp-chat-btn")||document.getElementById("binaapp-inline"+"-chat-btn")}'
+    'function show(){if(chat()){b.hidden=false;return true}return false}'
+    'b.addEventListener("click",function(e){e.preventDefault();e.stopPropagation();var c=chat();if(c)c.click()});'
+    'if(show())return;var n=0,t=setInterval(function(){if(show()||++n>40)clearInterval(t)},500)})();</script>'
 )
 
 
@@ -649,12 +664,21 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
         f'<a class="bs-btn bs-btn-ghost" href="{esc(url)}" target="_blank" rel="noopener">{icon(name)}{esc(name.title())}</a>'
         for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
     )
-    info = "" if spec.address else f'<div class="bs-info-card">{_info_rows(spec)}</div>'
+    # No WhatsApp number: the page's chat is the way to reach the business,
+    # so the closing band carries a button that opens it. The button stays
+    # hidden until the chat is on the page (a preview has none).
+    chat = ""
+    if not spec.wa_digits:
+        label = "Chat with us" if spec.lang == "en" else "Chat dengan kami"
+        chat = (f'<button type="button" class="bs-btn bs-btn-primary bs-chat-open" hidden>'
+                f'{icon("chat")}{esc(label)}</button>')
+    rows = _info_rows(spec)
+    info = "" if (spec.address or not rows) else f'<div class="bs-info-card">{rows}</div>'
     form_slot = f'<div id="{CONTACT_SLOT_ID}"></div>' if spec.include_contact_form else ""
-    row = f'<div class="bs-cta-row">{"".join(ctas)}{socials}</div>' if (ctas or socials) else ""
+    row = f'<div class="bs-cta-row">{chat}{"".join(ctas)}{socials}</div>' if (chat or ctas or socials) else ""
     return (
         f'<section class="bs-section bs-contact" id="contact"><div class="bs-wrap">{_head(s["heading_contact"], copy.contact_lead)}'
-        f"{row}{info}{form_slot}</div></section>"
+        f"{row}{info}{form_slot}</div></section>{CHAT_OPEN_SCRIPT if chat else ''}"
     )
 
 
@@ -691,10 +715,14 @@ def render_footer(spec: SiteSpec, copy: Copy) -> str:
     import datetime as _dt
     year = _dt.date.today().year
     links_title = s["nav_menu"] if spec.is_food else ("Explore" if spec.lang == "en" else "Pautan")
+    # A heading over an empty list is a broken column: with no number, email
+    # or address the footer has two columns. (The opening hours are not put
+    # there instead: the contact band right above already shows them.)
+    contact_col = f'<div><h4>{esc(s["heading_contact"])}</h4><ul>{"".join(contact)}</ul></div>' if contact else ""
     return (
         '<footer class="bs-footer" id="footer"><div class="bs-wrap bs-footer-grid">'
         f'<div><a class="bs-brand" href="#top">{brand}</a>{tagline}{pay}{social_html}</div>'
         f'<div><h4>{esc(links_title)}</h4><ul>{links}</ul></div>'
-        f'<div><h4>{esc(s["heading_contact"])}</h4><ul>{"".join(contact)}</ul></div>'
+        f'{contact_col}'
         f'</div><div class="bs-wrap bs-footer-end"><p class="bs-footer-bottom">© {year} {esc(spec.business_name)}. {esc(s["footer_rights"])}.</p></div></footer>'
     )

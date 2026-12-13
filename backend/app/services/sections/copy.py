@@ -207,6 +207,35 @@ def suspicious(text: str, spec: SiteSpec) -> Optional[str]:
     return None
 
 
+_WHATSAPP_RE = re.compile(r"\bwhats\s*app\b|\bwasap\b|\bwassap\b", re.IGNORECASE)
+_CALL_RE = re.compile(
+    r"\b(?:telefon|call us|give us a call|phone us|ring us|hubungi kami di talian|buat panggilan)\b", re.IGNORECASE)
+
+
+def missing_channel(text: str, spec: SiteSpec) -> Optional[str]:
+    """Why ``text`` may not be shown on a page with no WhatsApp number: it
+    sends the reader to WhatsApp or to a phone call, and the page has no
+    button, link or number for either."""
+    if not text or spec.wa_digits:
+        return None
+    if _WHATSAPP_RE.search(text):
+        return "whatsapp without a number"
+    if _CALL_RE.search(text):
+        return "phone call without a number"
+    return None
+
+
+def contact_lead_for(spec: SiteSpec) -> str:
+    """The line above the contact buttons, for the channels this page has."""
+    en = spec.lang == "en"
+    if spec.wa_digits:
+        return "Message or call us, we reply fast." if en else "Hantar mesej atau telefon, kami balas segera."
+    if spec.email:
+        return "Send us an email, we reply fast." if en else "Hantar e-mel kepada kami, kami balas segera."
+    return ("Send us a message with the chat button on this page." if en
+            else "Hantar mesej melalui butang chat di halaman ini.")
+
+
 def unsupported_claim(text: str, spec: SiteSpec) -> Optional[str]:
     """The first claim in ``text`` (see ``_CLAIM_GROUPS``) that the merchant's
     brief, item names and item descriptions do not back up, else None."""
@@ -230,7 +259,7 @@ def drop_unsupported_sentences(text: str, spec: SiteSpec) -> Tuple[str, List[str
     the labels of what was dropped. The rest of the paragraph is kept."""
     kept, dropped = [], []
     for sentence in _sentences(text):
-        why = unsupported_claim(sentence, spec)
+        why = unsupported_claim(sentence, spec) or missing_channel(sentence, spec)
         if why:
             dropped.append(why)
         else:
@@ -290,11 +319,15 @@ def fallback_copy(spec: SiteSpec) -> Copy:
         kicker=fit_label(kicker, LIMITS["kicker"]),
         headline=clean_text(spec.business_name, LIMITS["headline"]),
         subheadline=sub,
-        menu_lead=("Prices as listed, order straight on WhatsApp." if lang == "en" else "Harga seperti tertera, pesan terus di WhatsApp.") if spec.is_food else "",
+        menu_lead=(
+            (("Prices as listed, order straight on WhatsApp." if lang == "en" else "Harga seperti tertera, pesan terus di WhatsApp.")
+             if spec.wa_digits else ("Prices as listed." if lang == "en" else "Harga seperti tertera."))
+            if spec.is_food else ""
+        ),
         about_title=("About us" if lang == "en" else "Tentang Kami"),
         about_paragraphs=paragraphs,
         tagline=fit_sentence(sub, LIMITS["tagline"]),
-        contact_lead=("Message or call us, we reply fast." if lang == "en" else "Hantar mesej atau telefon, kami balas segera."),
+        contact_lead=contact_lead_for(spec),
         source="fallback",
     )
 
@@ -348,6 +381,7 @@ def build_copy_prompt(spec: SiteSpec) -> str:
         f"Language: {lang_name}.\n"
         f"Business: {spec.business_name} ({spec.vertical}).\n"
         f"Town/address: {spec.address or '(not given)'}.\n"
+        f"WhatsApp/phone number: {'given' if spec.wa_digits else 'NOT given: never mention WhatsApp, phoning or calling in any field'}.\n"
         f"Menu/products (names only): {items}.\n"
         f"Merchant's brief (the only source of facts):\n\"\"\"\n{spec.description.strip()[:3000]}\n\"\"\"\n\n"
         + COPY_CRAFT_RULES + "\n\n"
@@ -389,7 +423,7 @@ def parse_copy(raw: Optional[str], spec: SiteSpec) -> Copy:
                 value = ""
         else:
             value = clean_text(data.get(key, ""), LIMITS[limit_key])
-        why = suspicious(value, spec) or unsupported_claim(value, spec)
+        why = suspicious(value, spec) or unsupported_claim(value, spec) or missing_channel(value, spec)
         if why:
             out.rejected.append(f"{key}: {why}")
             value = ""

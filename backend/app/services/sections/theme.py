@@ -690,6 +690,8 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 /* items without a photo: a typographic price list, two columns on desktop */
 #menu .binaapp-menu-block .bmf-grid.bmf-list{grid-template-columns:minmax(0,1fr);gap:0 clamp(2rem,5vw,4.5rem)}
 #menu .binaapp-menu-block .bmf-grid + .bmf-grid.bmf-list{margin-top:1.25rem}
+/* one or two photos and a price list in the same category: on a wide page the list sits beside the photos */
+@media (min-width:1024px){#menu .binaapp-menu-block .bmf-mixed{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(1rem,2vw,1.5rem);align-items:start}#menu .binaapp-menu-block .bmf-mixed > .bmf-grid{grid-template-columns:minmax(0,1fr)}#menu .binaapp-menu-block .bmf-mixed-2 > .bmf-grid:not(.bmf-list){grid-column:span 2;grid-template-columns:repeat(2,minmax(0,1fr))}#menu .binaapp-menu-block .bmf-mixed-1 > .bmf-grid.bmf-list{grid-column:span 2}#menu .binaapp-menu-block .bmf-mixed > .bmf-grid.bmf-list{margin-top:0;grid-template-columns:minmax(0,1fr)}#menu .binaapp-menu-block .bmf-mixed > .bmf-grid.bmf-list .bmf-card:first-child .bmf-body{padding-top:0}}
 @media (min-width:880px){#menu .binaapp-menu-block .bmf-grid.bmf-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #menu .binaapp-menu-block .bmf-list .bmf-card,#menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;overflow:visible}
 #menu .binaapp-menu-block .bmf-list .bmf-card{position:relative}
@@ -830,7 +832,8 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-contact .bs-rule{background:var(--band-rule)}
 .bs-contact .bs-lead{color:var(--band-muted)}
 .bs-contact .bs-cta-row{justify-content:center;margin-top:2rem}
-.bs-contact .bs-btn-wa{background:var(--band-btn-bg);color:var(--band-btn-fg);border-color:var(--band-btn-bg);box-shadow:0 14px 30px -16px rgba(0,0,0,.45)}
+.bs-contact .bs-btn-wa,.bs-contact .bs-chat-open{background:var(--band-btn-bg);color:var(--band-btn-fg);border-color:var(--band-btn-bg);box-shadow:0 14px 30px -16px rgba(0,0,0,.45)}
+.bs-chat-open[hidden]{display:none}
 .bs-contact .bs-btn-ghost{color:var(--band-fg);border-color:var(--band-line)}
 @media (hover:hover){.bs-contact .bs-btn-ghost:hover{border-color:var(--band-fg)}}
 .bs-contact .bs-info-card{max-width:38rem;margin:2.5rem auto 0;background:var(--bg-color);color:var(--text-color);text-align:left}
@@ -921,7 +924,7 @@ h1,h2,h3,h4{text-transform:uppercase}
 .bs-quote-initial,.bs-faq-item summary svg{border:2px solid var(--text-color)}
 .bs-faq-list{border-top:2px solid var(--text-color)}
 .bs-faq-item{border-bottom:2px solid var(--text-color)}
-.bs-contact .bs-btn-wa,.bs-contact .bs-btn-ghost{border-color:var(--band-fg);box-shadow:4px 4px 0 var(--band-fg)}
+.bs-contact .bs-btn-wa,.bs-contact .bs-chat-open,.bs-contact .bs-btn-ghost{border-color:var(--band-fg);box-shadow:4px 4px 0 var(--band-fg)}
 .bs-contact .bs-btn-ghost{background:transparent}
 @media (hover:hover){.bs-btn:hover{transform:translate(-2px,-2px)}}
 """

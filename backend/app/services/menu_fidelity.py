@@ -337,8 +337,15 @@ def attach_item_images(
 # ---------------------------------------------------------------------------
 
 #: ``layout="smart"``: more photo items than this and the photo grids are
-#: marked ``bmf-compact`` (the page lays them out as rows on a phone).
-COMPACT_PHOTO_MENU_FROM = 6
+#: marked ``bmf-compact`` (the page lays them out as rows on a phone). A
+#: full-width photo card is most of a phone screen: four of them already put
+#: the rest of the menu four screens down.
+COMPACT_PHOTO_MENU_FROM = 3
+#: ``layout="smart"``: a category with photo items AND text items is wrapped
+#: in ``bmf-mixed bmf-mixed-N`` (N = its photo items, at most this many), so
+#: a wide page can set the price list beside one or two photo cards instead
+#: of under them with the rest of the row empty.
+MIXED_BESIDE_MAX_PHOTOS = 2
 #: An item name this long is set one step smaller on composed pages, so it
 #: keeps to two lines on a 375px phone instead of three.
 LONG_NAME_FROM = 34
@@ -431,8 +438,9 @@ def render_menu_block(
     grid and the items WITHOUT one in a second list (``bmf-grid
     bmf-list``) that the page styles as a typographic price list: a card
     with no photo stretched to the height of its photo neighbours is an
-    empty box. A menu with many photos marks its photo grids
-    ``bmf-compact``. Category headings also get ``id="menu-cat-N"`` so the page
+    empty box. A category that has both, with only one or two photos, is
+    wrapped in ``bmf-mixed`` so a wide page can set the list beside the
+    photos. A menu with many photos marks its photo grids ``bmf-compact``. Category headings also get ``id="menu-cat-N"`` so the page
     can link to them. Every item is still rendered exactly once."""
     if not items:
         return ""
@@ -460,10 +468,15 @@ def render_menu_block(
             continue
         with_photo = [it for it in members if it.image_url]
         without = [it for it in members if not it.image_url]
+        beside = bool(with_photo and without and len(with_photo) <= MIXED_BESIDE_MAX_PHOTOS)
+        if beside:
+            runs.append((f'<div class="bmf-mixed bmf-mixed-{len(with_photo)}">', []))
         if with_photo:
             runs.append((f'<ul class="bmf-grid{compact}">', with_photo))
         if without:
             runs.append(('<ul class="bmf-grid bmf-list">', without))
+        if beside:
+            runs.append(("</div>", []))
     for opener, members in runs:
         parts.append(opener)
         if not opener.startswith("<ul"):
