@@ -215,7 +215,13 @@ def test_stylesheet_has_no_colour_the_gate_cannot_measure(key):
     css = render_css(theme_from_plan(_plan(key)))
     for banned in ("color-mix(", "oklch(", "oklab(", "lab(", "from var("):
         assert banned not in css
-    assert "opacity:0;" not in css.replace(" ", ""), "nothing may start invisible: the gate reads the first paint"
+    # Nothing may start invisible: the gate reads the first paint. The one
+    # exception is a studio look's arrival animation, whose hidden state
+    # exists only under a class its own script sets (never under reduced
+    # motion, which is how the gate renders).
+    flat = css.replace(" ", "")
+    for rule in re.finditer(r"([^{}]+)\{[^{}]*opacity:0[;}]", flat):
+        assert rule.group(1).strip().startswith("html.bs-m"), f"starts invisible without the script: {rule.group(1)}"
 
 
 def test_a_visible_brand_colour_is_kept_for_fills_when_text_needs_a_darker_one():

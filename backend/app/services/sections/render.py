@@ -387,7 +387,7 @@ def _hero_card(spec: SiteSpec) -> str:
     )
 
 
-def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover") -> str:
+def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "") -> str:
     """Three compositions from one set of parts:
 
     * a photo and ``hero="cover"``: the photo fills the section under a
@@ -396,6 +396,10 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover") -> str:
       framed beside it (under it on a phone);
     * no photo: the solid hero, with up to three of the merchant's own
       items in a card beside the copy when there is a menu.
+
+    ``seal`` is the atelier look's round seal (``studio.render_seal``): it
+    sits on the corner of the framed photo, or of the section when the
+    photo fills it or there is none.
     """
     has_photo = bool(spec.hero_url)
     split = has_photo and hero == "split"
@@ -414,7 +418,7 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover") -> str:
     if not has_photo:
         card = _hero_card(spec)
         wrap_cls = "bs-wrap bs-has-card" if card else "bs-wrap"
-        return f'<section class="bs-hero bs-hero-solid" id="home"><div class="{wrap_cls}">{text}{card}</div></section>'
+        return f'<section class="bs-hero bs-hero-solid" id="home"><div class="{wrap_cls}">{text}{card}</div>{seal}</section>'
     label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>' if spec.hero_illustrative else ""
     media = (
         f'<div class="bs-hero-media"><img src="{esc(spec.hero_url)}" alt="{esc(spec.business_name)}" '
@@ -423,9 +427,9 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover") -> str:
     if split:
         return (
             f'<section class="bs-hero" id="home" data-hero="split"><div class="bs-wrap">{text}'
-            f'<div class="bs-hero-figure">{media}</div></div></section>'
+            f'<div class="bs-hero-figure">{media}{seal}</div></div></section>'
         )
-    return f'<section class="bs-hero" id="home">{media}<div class="bs-hero-scrim"></div><div class="bs-wrap">{text}</div></section>'
+    return f'<section class="bs-hero" id="home">{media}<div class="bs-hero-scrim"></div><div class="bs-wrap">{text}</div>{seal}</section>'
 
 
 def render_options_strip(spec: SiteSpec) -> str:
@@ -682,8 +686,9 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
     )
 
 
-def render_footer(spec: SiteSpec, copy: Copy) -> str:
-    """Brand + tagline, page links, contact details, then a closing row.
+def render_footer(spec: SiteSpec, copy: Copy, wordmark: str = "") -> str:
+    """Brand + tagline, page links, contact details, the studio looks'
+    wordmark, then a closing row.
     The closing row is the footer's LAST container on purpose: the
     payment QR is inserted before the footer's last ``</div>`` and so
     lands beside the copyright line."""
@@ -724,5 +729,5 @@ def render_footer(spec: SiteSpec, copy: Copy) -> str:
         f'<div><a class="bs-brand" href="#top">{brand}</a>{tagline}{pay}{social_html}</div>'
         f'<div><h4>{esc(links_title)}</h4><ul>{links}</ul></div>'
         f'{contact_col}'
-        f'</div><div class="bs-wrap bs-footer-end"><p class="bs-footer-bottom">© {year} {esc(spec.business_name)}. {esc(s["footer_rights"])}.</p></div></footer>'
+        f'</div>{wordmark}<div class="bs-wrap bs-footer-end"><p class="bs-footer-bottom">© {year} {esc(spec.business_name)}. {esc(s["footer_rights"])}.</p></div></footer>'
     )

@@ -459,7 +459,7 @@ _PLAN_JSON_SHAPE = """{
   "hero_treatment": "photo-full-bleed | photo-split | typographic | pattern | menu-first",
   "signature_element": "the ONE memorable thing on this page, described concretely (what, where, which colour, how big)",
   "layout_notes": "alignment, grid, card vs. no-card, section rhythm",
-  "layout": {"align": "left | center", "tone": "bold | quiet", "surface": "soft | outline | editorial"},
+  "layout": {"align": "left | center", "tone": "bold | quiet", "surface": "soft | outline | editorial | grand | atelier | lab | console | index"},
   "motion": "one page-load moment, described; nothing else",
   "avoid": ["default tells this plan deliberately does not use"]
 }"""
@@ -471,6 +471,7 @@ def _direction_row(d: dd.Direction) -> str:
         f"- {d.key} — \"{d.name}\" ({d.feel}). For: {d.audience}. Styles: {', '.join(dd.STYLE_LABELS_MS[s] for s in d.styles)}. "
         f"Palette family: bg {p['bg']}, text {p['text']}, accent {p['accent']}, accent_2 {p['accent_2']}. "
         f"Type: {d.type['display']} + {d.type['body']}. Hero: {d.hero_treatment}. Signature: {d.signature_element}"
+        + (f" (look: {d.look})" if d.look else "")
     )
 
 
@@ -576,7 +577,7 @@ RULES:
 - The cream + serif + gold/terracotta combination is the default everything converges on: use it ONLY if the direction is Dapur Keluarga / Warisan Malam and say why.
 - {fonts_line}
 - hero_treatment decides the first screen when there is a hero photo: photo-full-bleed = the photo fills the screen with the headline over it (only for a photo strong enough to carry the page); any other treatment = the headline on the page colour with the photo framed beside it.
-- layout.align: left = section headings flush left with the intro beside them (confident, editorial); center = headings centred over their content (warm, classic). layout.tone: bold = the closing contact band is filled with the accent colour; quiet = a soft tinted band. layout.surface: soft = rounded cards with soft shadows; outline = square corners, ink borders and hard offset shadows; editorial = hairline rules and no card chrome. Choose what THIS business calls for; the three must agree with the type and palette you chose.
+- layout.align: left = section headings flush left with the intro beside them (confident, editorial); center = headings centred over their content (warm, classic). layout.tone: bold = the closing contact band is filled with the accent colour; quiet = a soft tinted band. layout.surface: soft = rounded cards with soft shadows; outline = square corners, ink borders and hard offset shadows; editorial = hairline rules and no card chrome. The studio looks dress the whole page and each belongs to the candidate directions that name it (look: ...): grand = poster-scale capitals, full-colour bands and a band of the shop's own words; atelier = display serif, arched photographs and a turning seal; lab = calm sentence-case display on a soft colour wash with hairline panels; console = a label face, a ruled grid and bracketed section numbers; index = oversized grotesk, numbered sections and a wordmark band. Choose what THIS business calls for; the three must agree with the type and palette you chose.
 - One signature element. One motion moment. Headlines set whole — no italic word, no recoloured word, no ALL-CAPS eyebrow above every heading.
 - Cards only where content is a set of equal items (menu/products). About, location and story use open layouts.
 - Do not invent business facts (years, awards, ratings, hours, prices) — facts come only from the description and the merchant's data.
@@ -782,7 +783,7 @@ def _validate_hero(raw: Any, direction: dd.Direction, brief: PlanBrief, adjustme
 
 LAYOUT_ALIGN = ("left", "center")
 LAYOUT_TONE = ("bold", "quiet")
-LAYOUT_SURFACE = ("soft", "outline", "editorial")
+LAYOUT_SURFACE = ("soft", "outline", "editorial") + dd.LOOKS
 
 
 def _validate_layout(raw: Any, direction: dd.Direction, brief: PlanBrief, layout_notes: str, adjustments: List[str]) -> Dict[str, str]:

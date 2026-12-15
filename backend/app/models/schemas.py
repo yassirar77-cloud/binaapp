@@ -161,7 +161,7 @@ class WebsiteGenerationRequest(BaseModel):
         max_length=20,
         description=(
             "Explicit design-style pick from the create-page picker "
-            "('doodle', 'elegant', 'minimal', 'playful', 'bold', 'classic'). "
+            "('doodle', 'elegant', 'minimal', 'playful', 'bold', 'classic', 'studio'). "
             "None = let the design system choose."
         ),
     )

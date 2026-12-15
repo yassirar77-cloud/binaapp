@@ -202,7 +202,7 @@ def check_site(browser, name: str, html_path: Path, out_dir: Path, *, chat_stack
     site: Dict[str, Any] = {"site": name, "viewports": {}, "failures": []}
     for vp_name, w, h in VIEWPORTS:
         ctx = browser.new_context(viewport={"width": w, "height": h}, device_scale_factor=1,
-                                  is_mobile=w < 800, has_touch=w < 800)
+                                  is_mobile=w < 800, has_touch=w < 800, reduced_motion="reduce")
         page = ctx.new_page()
         page.goto(html_path.resolve().as_uri(), wait_until="load")
         try:

@@ -52,7 +52,7 @@ are made at https://www.binaapp.my, not here.
 """
 
 BUSINESS_TYPES = ("food", "bakery", "clothing", "salon", "services", "general")
-DESIGN_STYLES = ("elegant", "minimal", "playful", "bold", "classic", "doodle")
+DESIGN_STYLES = ("elegant", "minimal", "playful", "bold", "classic", "doodle", "studio")
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
@@ -327,8 +327,8 @@ async def start_website_generation(
         description="The look the merchant wants in free text, e.g. 'gelap & mewah, aksen emas'. Steers design only, never facts.",
     )] = None,
     design_style: Annotated[
-        Optional[Literal["elegant", "minimal", "playful", "bold", "classic", "doodle"]],
-        Field(description="A preset look. Omit to let the designer choose."),
+        Optional[Literal["elegant", "minimal", "playful", "bold", "classic", "doodle", "studio"]],
+        Field(description="A preset look. 'studio' is the agency-grade set (big type, floating nav, motion). Omit to let the designer choose."),
     ] = None,
     color_mode: Literal["light", "dark"] = "light",
     images: Annotated[Literal["ai", "none"], Field(

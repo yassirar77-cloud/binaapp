@@ -43,7 +43,7 @@ create form ──► PlanBrief (§0 mapping) ──► Pass 1: design plan (JSO
 
 | Module | Role |
 |---|---|
-| `backend/app/services/design_directions.py` | The direction library (26 directions with `styles` tags, bright/dark theme, palette family, type pairing, hero treatment, signature device), the curated font allowlist and pairing rule, per-vertical section sets. |
+| `backend/app/services/design_directions.py` | The direction library (46 directions: 26 house directions and 20 studio directions that each carry a `look`, all with `styles` tags, bright/dark theme, palette family, type pairing, hero treatment, signature device), the curated font allowlist and pairing rule, per-vertical section sets. |
 | `backend/app/services/design_plan.py` | Pass 1: `PlanBrief` (the create form mapped), the plan prompt, `parse_plans` validation/repair, `fallback_plan`, completeness + listening questions, the Pass 2 binding-spec block. |
 | `backend/app/services/design_plan_store.py` | Rolling direction history per category (last 3) and the learning-loop rows (migration 057). Best-effort; mirrors history in-process. |
 | `backend/app/services/designer_prompt_blocks.py` | Pass 2 blocks: anti-template rules (§2), typography contract (§4), Malaysian F&B section standards + feature rules (§0/§5), quality floor rules (§8), HEAD contract without AOS. |
@@ -64,7 +64,7 @@ The wiring lives in `AIService.generate_website` (`_plan_brief_for`,
 |---|---|---|
 | Bahasa website | `language` | `<html lang>`, string table, copy language |
 | Color theme Cerah / Gelap | `color_mode` | Cerah → bright directions only; Gelap → dark only. The written brief overrides the toggle and the plan's notes say so. |
-| Gaya design | `design_style` | Auto → whole library; a pick → directions tagged with that style |
+| Gaya design | `design_style` | Auto → whole library; a pick → directions tagged with that style. **Studio Premium** (`studio`) → the 20 studio directions (see "Studio looks" in `QUALITY_SYSTEM.md`) |
 | Arahan untuk designer AI | `design_brief` | Highest priority; the plan quotes the sentences it honoured in `brief_quotes` and `why` |
 | Designer bebas / Ikut sistem | `design_freedom` | bebas → custom direction allowed; ikut sistem → library only |
 | Apa jenis kedai | `business_type` | Section set + direction subset; Auto → classifier on name + story |

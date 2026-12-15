@@ -317,6 +317,9 @@ _MEASURE_JS = r"""
     const t = ownText(node);
     if (!t) continue;
     if (!visible(node)) continue;
+    // The composer's word band is a decorative strip (aria-hidden, repeats the
+    // business name and category names) that runs off both edges by design.
+    if (node.closest('.bs-marquee[aria-hidden="true"]')) continue;
     out.textCount++;
     const cs = getComputedStyle(node);
     const r = node.getBoundingClientRect();
@@ -421,6 +424,9 @@ _DESIGN_JS = r"""
   let node;
   while ((node = walker.nextNode())) {
     if (SKIP.includes(node.tagName) || node.closest('svg')) continue;
+    // The decorative word band clips its own text (overflow hidden), so it
+    // cannot print over a neighbour whatever its line boxes say.
+    if (node.closest('.bs-marquee[aria-hidden="true"]')) continue;
     const t = ownText(node);
     if (!t || !shown(node)) continue;
     const r = node.getBoundingClientRect();
@@ -852,7 +858,10 @@ async def render(html: str, *, timeout: float = RENDER_TIMEOUT_SECONDS,
                 browser = await pw.chromium.launch(**kwargs)
                 try:
                     for name, (w, h) in (("mobile", MOBILE), ("desktop", DESKTOP)):
-                        page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+                        # Studio looks animate in as the page is scrolled; the gate measures
+                        # the settled page, which is what a reduced-motion visitor gets.
+                        page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1,
+                                                      reduced_motion="reduce")
                         await page.set_content(html, wait_until="domcontentloaded", timeout=int(timeout * 1000))
                         try:
                             await page.wait_for_load_state("networkidle", timeout=NETWORK_IDLE_MS)
