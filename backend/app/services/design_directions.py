@@ -69,6 +69,18 @@ DISPLAY_FONTS: Dict[str, Dict[str, str]] = {
     # land. Emoji are never a substitute for a rounded display face.
     "Fredoka": {"class": "rounded", "weights": "400;500;600;700"},
     "Baloo 2": {"class": "rounded", "weights": "400;500;600;700;800"},
+    # The studio looks (see ``Direction.look``). Condensed faces carry the
+    # poster-scale uppercase headlines; the three serifs are the light,
+    # high-contrast display serifs; the two grotesks are the quiet
+    # sentence-case display faces.
+    "Oswald": {"class": "condensed", "weights": "400;500;600;700"},
+    "Barlow Condensed": {"class": "condensed", "weights": "500;600;700;800"},
+    "Anton": {"class": "condensed", "weights": "400"},
+    "Cormorant Garamond": {"class": "serif", "weights": "400;500;600;700"},
+    "Newsreader": {"class": "serif", "weights": "300;400;500;600"},
+    "Bodoni Moda": {"class": "serif", "weights": "400;500;600;700"},
+    "Space Grotesk": {"class": "grotesk", "weights": "400;500;600;700"},
+    "Geist": {"class": "grotesk", "weights": "400;500;600;700"},
 }
 
 BODY_FONTS: Dict[str, Dict[str, str]] = {
@@ -78,6 +90,16 @@ BODY_FONTS: Dict[str, Dict[str, str]] = {
     "IBM Plex Sans": {"class": "grotesk", "weights": "400;500;600;700"},
     "Source Sans 3": {"class": "humanist", "weights": "400;500;600;700"},
     "Nunito": {"class": "rounded", "weights": "400;500;600;700"},
+    "Hanken Grotesk": {"class": "grotesk", "weights": "400;500;600;700"},
+    "Geist": {"class": "grotesk", "weights": "400;500;600;700"},
+    "Figtree": {"class": "humanist", "weights": "400;500;600;700"},
+}
+
+#: The small label face of the ``console`` and ``index`` looks (section
+#: numbers, meta rows). Never a display or body face, so it is not in the
+#: allowlist a plan chooses from.
+LABEL_FONTS: Dict[str, Dict[str, str]] = {
+    "JetBrains Mono": {"class": "mono", "weights": "400;500"},
 }
 
 ALLOWED_FONTS: Dict[str, Dict[str, str]] = {**DISPLAY_FONTS, **BODY_FONTS}
@@ -97,6 +119,7 @@ FONT_FALLBACKS_FOR: Dict[str, str] = {
     "grotesk": "system-ui, -apple-system, Segoe UI, sans-serif",
     "humanist": "system-ui, -apple-system, Segoe UI, sans-serif",
     "rounded": "Trebuchet MS, system-ui, sans-serif",
+    "condensed": "Arial Narrow, Roboto Condensed, Impact, system-ui, sans-serif",
 }
 _FONT_LOOKUP = {name.lower(): name for name in ALLOWED_FONTS}
 
@@ -167,7 +190,7 @@ def nearest_type_scale(value) -> str:
 HERO_TREATMENTS = ("photo-full-bleed", "photo-split", "typographic", "pattern", "menu-first")
 
 #: The picker's wire values (schemas.py design_style) and their labels.
-STYLE_TAGS = ("doodle", "elegant", "minimal", "playful", "bold", "classic")
+STYLE_TAGS = ("doodle", "elegant", "minimal", "playful", "bold", "classic", "studio")
 STYLE_LABELS_MS = {
     "doodle": "Doodle Kartun",
     "elegant": "Mewah",
@@ -175,7 +198,19 @@ STYLE_LABELS_MS = {
     "playful": "Ceria",
     "bold": "Berani",
     "classic": "Klasik",
+    "studio": "Studio Premium",
 }
+
+#: The studio looks: five complete page dressings (navigation, type scale,
+#: hero composition, section furniture, motion) the composer renders on top
+#: of the same sections. A direction names the one it is drawn for.
+#:   grand   – poster-scale condensed capitals, floating pill navigation,
+#:             full-colour bands, a word band under the hero
+#:   atelier – display serif, arched photographs, a turning seal, ornaments
+#:   lab     – calm sentence-case display, soft colour wash, hairline panels
+#:   console – label face, ruled grid, bracketed section numbers, sharp corners
+#:   index   – oversized grotesk, numbered sections, a wordmark band, no chrome
+LOOKS = ("grand", "atelier", "lab", "console", "index")
 
 THEMES = ("bright", "dark")
 
@@ -206,6 +241,10 @@ class Direction:
     cream_allowed: bool = False
     #: Category-specific dish/service image cue used when images are generated.
     image_cue: str = ""
+    #: The studio look this direction is drawn for (one of ``LOOKS``), or
+    #: empty for the house dressings (soft / outline / editorial), which
+    #: follow the merchant's style chip.
+    look: str = ""
 
     def as_dict(self) -> Dict:
         return {
@@ -224,6 +263,7 @@ class Direction:
             "motion": self.motion,
             "avoid": list(self.avoid),
             "cream_allowed": self.cream_allowed,
+            "look": self.look,
         }
 
 
@@ -693,7 +733,416 @@ DIRECTIONS: Tuple[Direction, ...] = (
     ),
 )
 
+
+# ============================================================================
+# STUDIO DIRECTIONS
+#
+# Twenty directions drawn for the five studio looks (``LOOKS``). They are
+# the library's answer to "make it look like an agency built it": type at
+# poster scale, one confident colour idea per page, a navigation pill
+# instead of a bar, numbered sections, a band of the merchant's own words
+# moving under the hero, a wordmark closing the footer. Each one also
+# carries the house style tags it suits, so the six older picker styles
+# can reach it too; the *Studio Premium* pick narrows the library to
+# exactly these.
+#
+# The house rule "one load moment, nothing else moves" is deliberately
+# relaxed here: these pages reveal their sections as they are scrolled to.
+# Every moving part stops under ``prefers-reduced-motion``.
+# ============================================================================
+
+_STUDIO_AVOID = (
+    "italic or recoloured word inside a headline",
+    "identical rounded cards with the same grey shadow on every section",
+    "a drop shadow on anything",
+    "more than one accent colour doing the same job",
+    "middle-dot meta strings (A · B · C)",
+    "centred text over a busy part of the photo",
+)
+
+
+def _s(**kw) -> Direction:
+    kw.setdefault("avoid", _STUDIO_AVOID)
+    return Direction(**kw)
+
+
+STUDIO_DIRECTIONS: Tuple[Direction, ...] = (
+    # ------------------------------------------------------------------ grand
+    _s(
+        key="gudang_sangai",
+        look="grand",
+        name="Gudang Sangai",
+        feel="heritage roastery, poster-scale, warm",
+        audience="coffee roasters, kopitiam brands, heritage food makers with a story to tell",
+        verticals=("food", "bakery"),
+        styles=("studio", "bold", "classic"),
+        theme="bright",
+        palette={"bg": "#FBF1E6", "surface": "#F3DFCB", "text": "#2B1B14", "muted": "#6B5446", "accent": "#C8201A", "accent_2": "#1F3A26"},
+        type={"display": "Oswald", "body": "Hanken Grotesk", "scale": "1.618 golden ratio", "display_weight": 700},
+        hero_treatment="photo-full-bleed",
+        signature_element="condensed capitals at poster scale (the headline fills the width of the screen) over a full-screen photograph, with a band of the shop's own words running across the page right under it in the brand red",
+        layout_notes="left-aligned; a floating navigation pill; pill buttons with a round arrow; sections change colour completely (cream, sand, one deep forest-green band) instead of sitting in cards; a wordmark the width of the page closes the footer",
+        motion="the headline rises word by word on load and the hero photo drifts slower than the page; sections rise into place as they are reached",
+        keywords=("kopi", "coffee", "roastery", "roaster", "sangai", "biji kopi", "kopitiam", "warisan", "sejak", "heritage"),
+        image_cue="sacks of coffee beans and a roasting drum in warm low light, close-up",
+    ),
+    _s(
+        key="piza_poster",
+        look="grand",
+        name="Piza Poster",
+        feel="loud, appetising, street-poster",
+        audience="pizza, burgers, pasta, fried chicken and western kitchens with a young crowd",
+        verticals=("food",),
+        styles=("studio", "bold", "playful"),
+        theme="bright",
+        palette={"bg": "#FFF8EC", "surface": "#FFE9C7", "text": "#1A1512", "muted": "#5E5247", "accent": "#CB291E", "accent_2": "#1E6B3A"},
+        type={"display": "Anton", "body": "Figtree", "scale": "1.618 golden ratio", "display_weight": 400},
+        hero_treatment="photo-split",
+        signature_element="a headline in tomato-red poster capitals across the whole first screen with the photo set wide underneath it, and a red word band (the menu's own categories) crossing the page",
+        layout_notes="left-aligned; headline first and full width, photo under it; menu tiles with large prices; one basil-green band for the story; floating navigation pill; footer wordmark",
+        motion="the headline rises word by word on load; the word band never stops; menu tiles rise as they are reached",
+        keywords=("pizza", "piza", "pasta", "burger", "western", "italian", "wood fired", "fried chicken", "ayam goreng", "wings"),
+        image_cue="a whole pizza on a wooden peel, overhead, hard daylight, bold shadows",
+    ),
+    _s(
+        key="ais_ceria",
+        look="grand",
+        name="Ais Ceria",
+        feel="sweet, colour-blocked, bouncy",
+        audience="ice cream, gelato, froyo, waffles, bingsu and dessert kiosks",
+        verticals=("food", "bakery"),
+        styles=("studio", "playful"),
+        theme="bright",
+        palette={"bg": "#FFF7EC", "surface": "#FFE0EA", "text": "#1D1A39", "muted": "#5A5674", "accent": "#D81F5E", "accent_2": "#19A79A"},
+        type={"display": "Bricolage Grotesque", "body": "Figtree", "scale": "1.5 perfect fifth", "display_weight": 800},
+        hero_treatment="photo-split",
+        signature_element="whole sections in flat sweet colours (vanilla, strawberry pink, mint) with a very large rounded headline in deep indigo and a band of the flavours' names sliding across the page",
+        layout_notes="left-aligned; headline first and full width, photo under it with large rounded corners; pill buttons; flavours as photo tiles with the price large; floating navigation pill",
+        motion="the headline rises word by word on load; the flavour band never stops; tiles rise as they are reached",
+        keywords=("ais krim", "aiskrim", "ice cream", "gelato", "froyo", "waffle", "bingsu", "smoothie", "dessert", "manisan"),
+        image_cue="scoops of ice cream in a cup against a plain pastel backdrop, bright even light",
+    ),
+    _s(
+        key="sangai_malam",
+        look="grand",
+        name="Sangai Malam",
+        feel="espresso-dark, cinematic, warm",
+        audience="roasteries, steak and smoke houses, night cafés that asked for a dark page",
+        verticals=("food",),
+        styles=("studio", "bold", "classic"),
+        theme="dark",
+        palette={"bg": "#2B1B14", "surface": "#35221A", "text": "#F1DCCB", "muted": "#C9AE9B", "accent": "#F26B4F", "accent_2": "#EDD1BD"},
+        type={"display": "Oswald", "body": "Hanken Grotesk", "scale": "1.618 golden ratio", "display_weight": 700},
+        hero_treatment="photo-full-bleed",
+        signature_element="cream condensed capitals at poster scale over a full-screen photograph on an espresso-brown page (never black), with a band of the shop's own words crossing under it",
+        layout_notes="left-aligned; floating navigation pill; pill buttons with a round arrow; sections alternate espresso and a slightly lighter roast; a wordmark the width of the page closes the footer",
+        motion="the headline rises word by word on load and the hero photo drifts slower than the page; sections rise as they are reached",
+        keywords=("kopi", "coffee", "roastery", "steak", "grill", "smokehouse", "bbq", "malam", "night", "brisket"),
+        image_cue="an espresso being pulled in a dark café, warm rim light, steam",
+    ),
+    _s(
+        key="dagang_hitam",
+        look="grand",
+        name="Dagang Hitam",
+        feel="black, athletic, direct",
+        audience="online shops, gyms, car detailing, printing and other product or performance brands that asked for a dark page",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "bold"),
+        theme="dark",
+        palette={"bg": "#0D0D0D", "surface": "#181818", "text": "#EDEAE7", "muted": "#A8A5A1", "accent": "#34D399", "accent_2": "#EDEAE7"},
+        type={"display": "Barlow Condensed", "body": "Figtree", "scale": "1.618 golden ratio", "display_weight": 700},
+        hero_treatment="typographic",
+        signature_element="one statement in white condensed capitals filling the first screen on near-black, the single green accent kept for the order button and the prices",
+        layout_notes="left-aligned; floating navigation pill; products as dark panels with hairline borders; a word band of the product ranges; a wordmark the width of the page closes the footer",
+        motion="the headline rises word by word on load; panels rise as they are reached",
+        keywords=("e-dagang", "ecommerce", "online shop", "kedai online", "gym", "fitness", "detailing", "automotive", "percetakan", "printing", "3d"),
+        image_cue="the product alone on a black surface, one hard side light",
+    ),
+    # ------------------------------------------------------------------ atelier
+    _s(
+        key="balang_kebun",
+        look="atelier",
+        name="Balang Kebun",
+        feel="artisan, sun-warm, hand-made",
+        audience="jams, sambal, kuih, kerepek, honey, cordials: small producers selling their own jars and packs",
+        verticals=("food", "bakery", "general"),
+        styles=("studio", "elegant", "classic"),
+        theme="bright",
+        palette={"bg": "#FDF3EB", "surface": "#FFFFFF", "text": "#5E1B26", "muted": "#8A4A52", "accent": "#C54119", "accent_2": "#6E2430"},
+        type={"display": "Cormorant Garamond", "body": "Figtree", "scale": "1.5 perfect fifth", "display_weight": 600},
+        hero_treatment="photo-split",
+        signature_element="the product photographed inside a tall arch on warm peach paper, with a round seal of the maker's own name turning slowly at its corner; maroon type, one orange accent",
+        layout_notes="centred headings with a small ornament; arched photographs; outlined pill buttons; products as tiles on white; the story set large in the display serif; no shadows anywhere",
+        motion="the seal turns continuously; the headline rises word by word on load; photographs unveil from the bottom as they are reached",
+        keywords=("jem", "jam", "sambal", "kuih", "kerepek", "balang", "botol", "homemade", "buatan sendiri", "madu", "kordial", "rempah", "produk kampung"),
+        image_cue="glass jars of preserves on a plain warm backdrop, soft daylight, slightly tilted",
+    ),
+    _s(
+        key="roti_tepung",
+        look="atelier",
+        name="Roti Tepung",
+        feel="rustic, floury, quiet craft",
+        audience="artisan bakeries, sourdough, croissants, old-style ovens",
+        verticals=("bakery", "food"),
+        styles=("studio", "classic", "elegant"),
+        theme="bright",
+        palette={"bg": "#FAF6EF", "surface": "#F1E8DA", "text": "#2E211A", "muted": "#6B5A4D", "accent": "#A6502B", "accent_2": "#C9A45C"},
+        type={"display": "Bodoni Moda", "body": "Hanken Grotesk", "scale": "1.5 perfect fifth", "display_weight": 500},
+        hero_treatment="photo-split",
+        signature_element="a loaf photographed inside a tall arch on flour-white paper, a round seal of the bakery's name at its corner, and the day's bakes as a ruled list in a high-contrast serif",
+        layout_notes="centred headings with a small ornament; arched photographs; the menu as a ruled list with prices, tiles only for photographed bakes; flour and wheat tones, one crust-brown accent",
+        motion="the seal turns continuously; the headline rises word by word on load; photographs unveil from the bottom as they are reached",
+        keywords=("roti", "sourdough", "bakeri", "bakery", "artisan", "pastri", "croissant", "bagel", "focaccia", "oven", "tepung"),
+        image_cue="a crusty sourdough loaf on a floured wooden board, raking daylight",
+    ),
+    _s(
+        key="salon_seri",
+        look="atelier",
+        name="Salon Seri",
+        feel="graceful, rosy, unhurried",
+        audience="salons, bridal, makeup, facial, nail and lash studios, and soft feminine boutiques (tudung, modest wear)",
+        verticals=("salon", "clothing"),
+        styles=("studio", "elegant", "playful"),
+        theme="bright",
+        palette={"bg": "#FBF5F1", "surface": "#FFFFFF", "text": "#3A2228", "muted": "#7A5D63", "accent": "#A8455E", "accent_2": "#C9A27A"},
+        type={"display": "Cormorant Garamond", "body": "Figtree", "scale": "1.5 perfect fifth", "display_weight": 500},
+        hero_treatment="photo-split",
+        signature_element="the studio photographed inside a tall arch, a round seal of the salon's name turning at its corner, and the services as a ruled price list in the display serif",
+        layout_notes="centred headings with a small ornament; arched photographs; outlined pill buttons; 'Servis & Harga' as a ruled list; the booking band in rose",
+        motion="the seal turns continuously; the headline rises word by word on load; photographs unveil from the bottom as they are reached",
+        keywords=("salon", "spa", "kecantikan", "beauty", "bridal", "pengantin", "makeup", "facial", "kuku", "nail", "lash", "rambut"),
+        image_cue="a calm treatment room with fresh flowers, soft window light",
+    ),
+    _s(
+        key="botol_malam",
+        look="atelier",
+        name="Botol Malam",
+        feel="midnight, champagne, ceremonial",
+        audience="premium chocolates, gift sets, dessert bars, cordials, fine dining and spas that asked for a dark page",
+        verticals=("food", "bakery", "general", "salon"),
+        styles=("studio", "elegant"),
+        theme="dark",
+        palette={"bg": "#151311", "surface": "#1F1C19", "text": "#F3EBDD", "muted": "#B9AE9C", "accent": "#D8B67A", "accent_2": "#8C5A3C"},
+        type={"display": "Cormorant Garamond", "body": "Hanken Grotesk", "scale": "1.5 perfect fifth", "display_weight": 500},
+        hero_treatment="photo-split",
+        signature_element="the product inside a tall arch on a warm near-black page, a champagne-gold seal of the maker's name turning at its corner; the gold appears on the seal, the prices and one button only",
+        layout_notes="centred headings with a small ornament; arched photographs; outlined pill buttons; products as a ruled list or dark tiles with a hairline; generous empty space",
+        motion="the seal turns continuously; the headline rises word by word on load; photographs unveil from the bottom as they are reached",
+        keywords=("premium", "mewah", "coklat", "chocolate", "dessert bar", "fine dining", "omakase", "mocktail", "hadiah", "gift", "hamper"),
+        image_cue="a single bottle or box on dark stone, one warm spotlight, deep shadow",
+    ),
+    _s(
+        key="koko_pistachio",
+        look="atelier",
+        name="Koko Pistachio",
+        feel="indulgent, cocoa-dark, playful luxury",
+        audience="chocolatiers, kunafa and pistachio desserts, brownies and viral sweet brands that asked for a dark page",
+        verticals=("bakery", "food"),
+        styles=("studio", "playful", "elegant"),
+        theme="dark",
+        palette={"bg": "#2A1710", "surface": "#371F16", "text": "#F7EBDD", "muted": "#D0B9A6", "accent": "#B9D26A", "accent_2": "#E8A0B4"},
+        type={"display": "Bodoni Moda", "body": "Figtree", "scale": "1.5 perfect fifth", "display_weight": 600},
+        hero_treatment="photo-split",
+        signature_element="a broken chocolate bar inside a tall arch on a cocoa-brown page, with pistachio green as the single accent and a seal of the brand's name turning at the corner",
+        layout_notes="centred headings with a small ornament; arched photographs; products as tiles with a hairline; one pink detail (the seal's centre) and nothing else pink",
+        motion="the seal turns continuously; the headline rises word by word on load; photographs unveil from the bottom as they are reached",
+        keywords=("coklat", "chocolate", "pistachio", "kunafa", "dubai", "brownies", "dessert", "viral", "cookies"),
+        image_cue="a chocolate bar snapped in half showing its filling, dark backdrop, soft top light",
+    ),
+    # ------------------------------------------------------------------ lab
+    _s(
+        key="klinik_tenang",
+        look="lab",
+        name="Klinik Tenang",
+        feel="clinical calm, precise, reassuring",
+        audience="clinics, dental, pharmacy, physiotherapy, wellness and care services",
+        verticals=("services", "salon", "general"),
+        styles=("studio", "minimal", "elegant"),
+        theme="bright",
+        palette={"bg": "#FFFFFF", "surface": "#E6EFEF", "text": "#063B3A", "muted": "#4A6665", "accent": "#0B6B68", "accent_2": "#F2545B"},
+        type={"display": "Newsreader", "body": "Hanken Grotesk", "scale": "1.414 augmented fourth", "display_weight": 400},
+        hero_treatment="typographic",
+        signature_element="a light display serif at large size in deep teal over a soft teal wash with two large translucent circles, and one coral button; services as hairline rows, each a small label over a clear line",
+        layout_notes="left-aligned; a navigation pill with the contact button in coral; panels with large radius and no shadow; services and facts as ruled rows; small dot labels number the sections",
+        motion="the headline rises word by word on load; the circles drift a few pixels with the page; panels rise as they are reached",
+        keywords=("klinik", "clinic", "pergigian", "dental", "farmasi", "pharmacy", "kesihatan", "health", "fisioterapi", "wellness", "doktor", "rawatan"),
+        image_cue="a bright, empty treatment room with clean equipment, soft daylight",
+    ),
+    _s(
+        key="firma_jelas",
+        look="lab",
+        name="Firma Jelas",
+        feel="clear, confident, modern office",
+        audience="consultants, accountants, lawyers, trainers, agencies, insurance and property advisers",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "classic"),
+        theme="bright",
+        palette={"bg": "#F4F4F5", "surface": "#FFFFFF", "text": "#09090B", "muted": "#52525B", "accent": "#1D4ED8", "accent_2": "#09090B"},
+        type={"display": "Geist", "body": "Geist", "scale": "1.414 augmented fourth", "display_weight": 500},
+        hero_treatment="typographic",
+        signature_element="one plain sentence in a tight medium grotesk at large size on a pale zinc page, white panels with large radius for everything else, and blue used only for the one action",
+        layout_notes="left-aligned; a navigation pill; white panels on zinc; services as ruled rows with small dot labels; a single family at two weights",
+        motion="the headline rises word by word on load; panels rise as they are reached",
+        keywords=("perunding", "consultant", "akaun", "accounting", "audit", "guaman", "legal", "latihan", "training", "agensi", "agency", "insurans", "takaful", "hartanah"),
+        image_cue="a tidy meeting table with documents and a laptop, even daylight",
+    ),
+    _s(
+        key="klinik_dalam",
+        look="lab",
+        name="Klinik Dalam",
+        feel="deep teal, hushed, premium care",
+        audience="aesthetic clinics, wellness and spa brands that asked for a dark page",
+        verticals=("services", "salon", "general"),
+        styles=("studio", "elegant", "minimal"),
+        theme="dark",
+        palette={"bg": "#052E2D", "surface": "#0B3B3A", "text": "#EAF6F5", "muted": "#A9CBC8", "accent": "#86E3D8", "accent_2": "#FF8B7B"},
+        type={"display": "Newsreader", "body": "Hanken Grotesk", "scale": "1.414 augmented fourth", "display_weight": 400},
+        hero_treatment="typographic",
+        signature_element="a light display serif in pale aqua on a deep teal page with two large translucent circles behind it, one coral button, services as hairline rows",
+        layout_notes="left-aligned; a navigation pill; panels a shade lighter than the page with large radius; ruled rows; small dot labels number the sections",
+        motion="the headline rises word by word on load; the circles drift a few pixels with the page; panels rise as they are reached",
+        keywords=("klinik", "estetik", "aesthetic", "wellness", "spa", "rawatan", "kesihatan", "malam"),
+        image_cue="a dim treatment room with a single lit lamp and clean towels",
+    ),
+    # ------------------------------------------------------------------ console
+    _s(
+        key="jentera_presisi",
+        look="console",
+        name="Jentera Presisi",
+        feel="engineered, exact, industrial",
+        audience="engineering, fabrication, machining, logistics, automation and industrial suppliers",
+        verticals=("services", "general"),
+        styles=("studio", "bold"),
+        theme="bright",
+        palette={"bg": "#F3F4F2", "surface": "#FFFFFF", "text": "#10161A", "muted": "#4D585F", "accent": "#BC3E0C", "accent_2": "#10161A"},
+        type={"display": "Space Grotesk", "body": "Figtree", "scale": "1.414 augmented fourth", "display_weight": 600},
+        hero_treatment="typographic",
+        signature_element="a drawing-sheet page: a fine ruled grid behind the first screen, bracketed section numbers in a label face, registration marks at the corners of every panel, and signal orange for the one action",
+        layout_notes="left-aligned; a full-width ruled navigation bar; square panels with 1px borders; services as numbered rows; labels in the mono face, everything else in the grotesk",
+        motion="the headline rises word by word on load; panels rise as they are reached",
+        keywords=("kejuruteraan", "engineering", "mesin", "machine", "kilang", "factory", "fabrikasi", "logistik", "automasi", "cnc", "kimpalan", "industri"),
+        image_cue="a precision machined metal part on a clean bench, cool even light",
+    ),
+    _s(
+        key="siber_neon",
+        look="console",
+        name="Siber Neon",
+        feel="terminal-dark, sharp, alive",
+        audience="IT services, cyber security, software, computer and gadget shops, CCTV and networking",
+        verticals=("services", "general"),
+        styles=("studio", "bold", "minimal"),
+        theme="dark",
+        palette={"bg": "#0B191B", "surface": "#102427", "text": "#E6F4F1", "muted": "#9DBAB7", "accent": "#5EFF88", "accent_2": "#CDE4E7"},
+        type={"display": "Space Grotesk", "body": "Figtree", "scale": "1.414 augmented fourth", "display_weight": 500},
+        hero_treatment="typographic",
+        signature_element="a terminal page: blue-black with a fine ruled grid, one neon-green accent, bracketed section numbers in a label face and registration marks at the corners of every panel",
+        layout_notes="left-aligned; a full-width ruled navigation bar; square panels with 1px borders; services as numbered rows; a slim ticker of the service names",
+        motion="the headline rises word by word on load; the ticker never stops; panels rise as they are reached",
+        keywords=("it", "siber", "cyber", "software", "komputer", "laptop", "gadget", "gaming", "rangkaian", "cctv", "website", "aplikasi", "ai"),
+        image_cue="a laptop showing code on a dark desk, a green glow from the screen",
+    ),
+    _s(
+        key="rangkaian_ungu",
+        look="console",
+        name="Rangkaian Ungu",
+        feel="night-violet, digital, youthful",
+        audience="fintech and digital start-ups, creators, e-sports, streaming and media studios",
+        verticals=("services", "general", "clothing"),
+        styles=("studio", "playful", "bold"),
+        theme="dark",
+        palette={"bg": "#0D0B1A", "surface": "#17132B", "text": "#F1EEFF", "muted": "#B5AEDA", "accent": "#B9A5FF", "accent_2": "#C6FF4D"},
+        type={"display": "Geist", "body": "Geist", "scale": "1.414 augmented fourth", "display_weight": 600},
+        hero_treatment="typographic",
+        signature_element="a deep violet page with a fine ruled grid, soft violet for the type accents and one lime detail (the ticker's separators), bracketed section numbers in a label face",
+        layout_notes="left-aligned; a full-width ruled navigation bar; square panels with 1px borders; offers as numbered rows; a slim ticker of the offer names",
+        motion="the headline rises word by word on load; the ticker never stops; panels rise as they are reached",
+        keywords=("kripto", "crypto", "web3", "fintech", "digital", "startup", "esports", "streaming", "kreator", "media", "podcast"),
+        image_cue="an abstract glowing network of lines on a dark violet backdrop",
+    ),
+    # ------------------------------------------------------------------ index
+    _s(
+        key="teh_zen",
+        look="index",
+        name="Teh Zen",
+        feel="still, pared-back, exact",
+        audience="tea rooms, matcha bars, Japanese kitchens and minimalist cafés",
+        verticals=("food", "bakery"),
+        styles=("studio", "minimal"),
+        theme="bright",
+        palette={"bg": "#FFFFFF", "surface": "#F3F3EF", "text": "#141414", "muted": "#5C5C57", "accent": "#3F5B45", "accent_2": "#141414"},
+        type={"display": "Geist", "body": "Geist", "scale": "1.5 perfect fifth", "display_weight": 500},
+        hero_treatment="typographic",
+        signature_element="one sentence in a tight medium grotesk across the whole first screen on white, numbered sections, and the menu as a plain ruled list with one moss-green accent on the prices",
+        layout_notes="left-aligned; headline first and full width, the photo wide and square-cornered under it; numbered section headings; no cards, no shadows; a wordmark band of the shop's name",
+        motion="the headline rises word by word on load; the wordmark band slides slowly; photographs unveil as they are reached",
+        keywords=("teh", "tea", "matcha", "jepun", "japanese", "zen", "sushi", "ramen", "omakase", "minimalis"),
+        image_cue="a bowl of whisked matcha on a pale wooden counter, soft even daylight",
+    ),
+    _s(
+        key="arkitek_grid",
+        look="index",
+        name="Arkitek Grid",
+        feel="measured, architectural, exact",
+        audience="architects, interior designers, contractors, landscape and furniture makers",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"),
+        theme="bright",
+        palette={"bg": "#F2F1ED", "surface": "#FFFFFF", "text": "#111111", "muted": "#5A5A55", "accent": "#BA331B", "accent_2": "#111111"},
+        type={"display": "Space Grotesk", "body": "Figtree", "scale": "1.5 perfect fifth", "display_weight": 500},
+        hero_treatment="photo-split",
+        signature_element="the firm's statement set large and tight across the first screen on warm grey paper with the project photograph wide beneath it, sections numbered like drawing sheets, one brick-red accent",
+        layout_notes="left-aligned; headline first and full width, the photo wide and square-cornered under it; numbered section headings; work as large square-cornered photographs; a wordmark band of the firm's name",
+        motion="the headline rises word by word on load; the wordmark band slides slowly; photographs unveil as they are reached",
+        keywords=("arkitek", "architect", "interior", "hiasan dalaman", "reka bentuk", "kontraktor", "renovation", "pembinaan", "landskap", "perabot"),
+        image_cue="a finished interior with strong geometry, daylight, no people",
+    ),
+    _s(
+        key="butik_indeks",
+        look="index",
+        name="Butik Indeks",
+        feel="gallery-grey, curated, current",
+        audience="boutiques, streetwear, sneakers, bags and accessories, limited drops",
+        verticals=("clothing", "general"),
+        styles=("studio", "minimal", "elegant"),
+        theme="bright",
+        palette={"bg": "#E8E6E1", "surface": "#F4F3EF", "text": "#1B1B1D", "muted": "#5B5A57", "accent": "#0C6B50", "accent_2": "#1B1B1D"},
+        type={"display": "Geist", "body": "Geist", "scale": "1.5 perfect fifth", "display_weight": 600},
+        hero_treatment="photo-split",
+        signature_element="the label's name sliding across the page as an oversized wordmark band on gallery grey, the collection as numbered square-cornered photographs, one emerald accent on the prices",
+        layout_notes="left-aligned; headline first and full width, the photo wide under it; numbered section headings; collection grid with small captions; no cards, no shadows",
+        motion="the headline rises word by word on load; the wordmark band slides slowly; photographs unveil as they are reached",
+        keywords=("butik", "streetwear", "fesyen", "fashion", "koleksi", "drop", "kasut", "sneakers", "beg", "aksesori", "limited"),
+        image_cue="the garment on a hanger against a plain grey wall, soft even light",
+    ),
+    _s(
+        key="studio_arang",
+        look="index",
+        name="Studio Arang",
+        feel="charcoal, considered, editorial",
+        audience="branding and creative studios, photographers, advisers and barber or grooming studios that asked for a dark page",
+        verticals=("services", "general", "salon"),
+        styles=("studio", "elegant", "minimal"),
+        theme="dark",
+        palette={"bg": "#111110", "surface": "#1C1C1A", "text": "#F4F2EC", "muted": "#AFACA3", "accent": "#F4F2EC", "accent_2": "#C8B48A"},
+        type={"display": "Newsreader", "body": "Hanken Grotesk", "scale": "1.5 perfect fifth", "display_weight": 400},
+        hero_treatment="photo-split",
+        signature_element="a light display serif at large size in warm white on charcoal, numbered sections, work as square-cornered photographs and one sand-coloured hairline as the only colour",
+        layout_notes="left-aligned; headline first and full width, the photo wide under it; numbered section headings; services as ruled rows; a wordmark band of the studio's name",
+        motion="the headline rises word by word on load; the wordmark band slides slowly; photographs unveil as they are reached",
+        keywords=("agensi", "branding", "jenama", "studio", "fotografi", "perunding", "kreatif", "design", "malam"),
+        image_cue="a designer's desk with printed proofs under a single lamp",
+    ),
+)
+
+DIRECTIONS = DIRECTIONS + STUDIO_DIRECTIONS
+
 DIRECTION_BY_KEY: Dict[str, Direction] = {d.key: d for d in DIRECTIONS}
+
+
+def look_of(direction: Optional[str]) -> str:
+    """The studio look a direction key is drawn for, or ``""``."""
+    d = DIRECTION_BY_KEY.get(str(direction or "").strip().lower())
+    return d.look if d else ""
 
 
 # ============================================================================

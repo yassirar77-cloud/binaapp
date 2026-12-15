@@ -1,0 +1,318 @@
+"""Studio looks: five complete page dressings on top of the composer.
+
+``grand``, ``atelier``, ``lab``, ``console`` and ``index`` give a composed
+page the furniture of an agency-built site: display type at poster scale, a
+floating navigation pill, a band of the merchant's own words, a seal, a
+wordmark that closes the footer, and motion as the page is scrolled. These
+tests pin what must stay true of them:
+
+* every look is reachable (by direction, by the "Studio Premium" style, by
+  the plan's ``surface``) and every style x theme still has two directions;
+* the furniture is built from the merchant's own data only: the band and
+  the seal never print a word the merchant did not give, and never repeat
+  an item name (the item-integrity check counts those);
+* motion is an enhancement: nothing is hidden unless the page's own script
+  has started, and never for a visitor who asked for reduced motion;
+* a page that is not a studio look is byte-for-byte what it was.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from golden_run import FIXTURES_DIR, load_fixture  # noqa: E402
+
+from app.models.schemas import WebsiteGenerationRequest  # noqa: E402
+from app.services import design_directions as dd  # noqa: E402
+from app.services import design_plan as dp  # noqa: E402
+from app.services.sections import build_spec, compose_page, fallback_copy, theme_from_plan  # noqa: E402
+from app.services.sections import studio  # noqa: E402
+from app.services.sections.compose import section_order  # noqa: E402
+from app.services.sections.theme import (  # noqa: E402
+    AA_TEXT, HOUSE_VARIANTS, VARIANTS, align_for, derived_colours, render_css, served_weights, tone_for, variant_for,
+)
+from app.services.theme_patcher import contrast_ratio  # noqa: E402
+
+HERO = "https://res.cloudinary.com/x/image/upload/hero.jpg"
+STUDIO_KEYS = sorted(d.key for d in dd.STUDIO_DIRECTIONS)
+FIXTURE_FOR = {"food": "mamak", "bakery": "kek", "salon": "salon", "services": "kedai_telefon", "general": "kedai_telefon",
+               "clothing": "kedai_telefon"}
+
+
+def _req(name: str) -> WebsiteGenerationRequest:
+    return WebsiteGenerationRequest(**load_fixture(FIXTURES_DIR / f"{name}.json")["request"])
+
+
+def _plan(key: str, **over) -> dict:
+    d = dd.DIRECTION_BY_KEY[key]
+    plan = {"direction": d.key, "palette": dict(d.palette), "type": dict(d.type), "hero_treatment": d.hero_treatment,
+            "layout_notes": d.layout_notes, "theme": d.theme}
+    plan.update(over)
+    return plan
+
+
+def _theme(key: str, style=None, **over):
+    d = dd.DIRECTION_BY_KEY[key]
+    return theme_from_plan(_plan(key, **over), color_mode="dark" if d.theme == "dark" else "light", design_style=style)
+
+
+def _page(key: str, fixture: str = "", *, hero: bool = True, style=None):
+    d = dd.DIRECTION_BY_KEY[key]
+    spec = build_spec(_req(fixture or FIXTURE_FOR[d.verticals[0]]), image_urls={"hero": HERO} if hero else None)
+    theme = _theme(key, style)
+    return spec, theme, compose_page(spec, theme, fallback_copy(spec))
+
+
+# ---------------------------------------------------------------------------
+# The library
+# ---------------------------------------------------------------------------
+
+def test_studio_directions_are_complete_and_distinct():
+    assert len(dd.STUDIO_DIRECTIONS) == 20 and len(set(STUDIO_KEYS)) == 20
+    assert {d.look for d in dd.STUDIO_DIRECTIONS} == set(dd.LOOKS) == set(studio.STUDIO_VARIANTS)
+    for d in dd.STUDIO_DIRECTIONS:
+        assert d.look in dd.LOOKS and "studio" in d.styles, d.key
+        assert dd.DIRECTION_BY_KEY[d.key] is d and dd.look_of(d.key) == d.look
+        assert d.theme in ("bright", "dark") and d.verticals and d.keywords and d.image_cue, d.key
+        assert d.type["display"] in dd.DISPLAY_FONTS and d.type["body"] in dd.BODY_FONTS, d.key
+        assert int(d.type["display_weight"]) in served_weights(d.type["display"]), d.key
+    # Every look can be had on a bright page; the dark ones cover every look too.
+    for theme in ("bright", "dark"):
+        assert {d.look for d in dd.STUDIO_DIRECTIONS if d.theme == theme} == set(dd.LOOKS), theme
+    # A house direction never claims a look.
+    assert all(not d.look for d in dd.DIRECTIONS if d.key not in STUDIO_KEYS)
+
+
+def test_studio_style_is_a_picker_style_with_two_directions_everywhere():
+    assert "studio" in dd.STYLE_TAGS and dd.STYLE_LABELS_MS["studio"] == "Studio Premium"
+    for theme in ("bright", "dark"):
+        for vertical in ("food", "bakery", "clothing", "salon", "services", "general"):
+            pool = dd.candidate_directions(vertical, theme=theme, style="studio")
+            assert len(pool) >= 2, (theme, vertical)
+            assert all("studio" in d.styles and d.theme == theme for d in pool)
+
+
+@pytest.mark.parametrize("key", STUDIO_KEYS)
+def test_studio_palette_reads_at_aa(key):
+    theme = _theme(key)
+    cols = derived_colours(theme)
+    for bg in (theme.bg, theme.surface, cols["tint"]):
+        assert contrast_ratio(theme.text, bg) >= AA_TEXT, (key, "text", bg)
+        assert contrast_ratio(theme.primary, bg) >= AA_TEXT, (key, "primary", bg)
+    assert contrast_ratio(theme.muted, theme.bg) >= AA_TEXT
+    # Not sitting on the limit: a rounded pixel must not tip it under.
+    assert contrast_ratio(theme.primary, cols["tint"]) >= AA_TEXT + 0.1, key
+
+
+def test_studio_palettes_stay_clear_of_the_cream_serif_gold_default():
+    for d in dd.STUDIO_DIRECTIONS:
+        assert not d.cream_allowed and not dp.uses_cream_serif_gold(d.palette, d.type["display"]), d.key
+
+
+# ---------------------------------------------------------------------------
+# Reaching a look
+# ---------------------------------------------------------------------------
+
+def test_a_look_is_chosen_by_direction_then_style_then_surface():
+    for d in dd.STUDIO_DIRECTIONS:
+        # The direction carries its look whatever style chip was pressed.
+        assert variant_for(d.key) == variant_for(d.key, "bold", "soft") == d.look
+    # "Studio Premium" with a house direction: the plan's surface, else index.
+    assert variant_for("warung_cerah", "studio", "atelier") == "atelier"
+    assert variant_for("warung_cerah", "studio", "soft") == "index"
+    assert variant_for("", "studio") == "index"
+    # Nothing changed for the house variants.
+    assert variant_for("", None, None) == "soft"
+    assert variant_for("mewah_cerah", "doodle", "editorial") == "outline"
+    assert variant_for("warung_cerah", None, "editorial") == "editorial"
+    assert set(HOUSE_VARIANTS) == {"soft", "outline", "editorial"} and set(VARIANTS) == set(HOUSE_VARIANTS) | set(dd.LOOKS)
+
+
+def test_a_look_fixes_its_own_alignment_and_tone():
+    for look in dd.LOOKS:
+        assert align_for(look, "center") == align_for(look, "left") == studio.LOOK_ALIGN[look]
+        assert tone_for(look, "tinted", "playful") == studio.LOOK_TONE[look]
+
+
+def test_the_plan_may_name_a_look_as_its_surface():
+    assert set(dd.LOOKS) <= set(dp.LAYOUT_SURFACE)
+    theme = _theme("warung_cerah", "studio", layout={"surface": "lab", "align": "center", "tone": "bold"})
+    assert theme.variant == "lab" and theme.align == "left" and theme.tone == "quiet"
+
+
+def test_design_style_reaches_the_api_and_the_connector():
+    from app.mcp_server import server as mcp_server
+
+    assert "studio" in mcp_server.DESIGN_STYLES
+    assert WebsiteGenerationRequest(**{**load_fixture(FIXTURES_DIR / "kek.json")["request"], "design_style": "studio"}).design_style == "studio"
+
+
+# ---------------------------------------------------------------------------
+# The page
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("key", STUDIO_KEYS)
+def test_studio_page_carries_its_furniture(key):
+    spec, theme, html = _page(key)
+    look = dd.look_of(key)
+    assert theme.variant == look and f'data-variant="{look}"' in html
+    body = html[html.index("<body"):]
+    # the wordmark closes the footer, ahead of its last row (QR codes are
+    # put into that row later, so it must stay the footer's last child)
+    footer = body[body.index("<footer"):body.index("</footer>")]
+    assert footer.count('class="bs-footer-word"') == 1
+    assert footer.index("bs-footer-word") < footer.rindex("bs-footer-end")
+    # the script runs last, once
+    assert body.count('id="binaapp-studio-js"') == 1 and body.index("binaapp-studio-js") > body.index("</footer>")
+    # the band sits right under the hero (lab has none)
+    assert body.count('class="bs-marquee"') == (0 if look == "lab" else 1)
+    if look != "lab":
+        hero_end = body.index("</section>")
+        assert body.index('class="bs-marquee"') > hero_end
+        assert body.index('class="bs-marquee"') < body.index("<section", hero_end)
+    assert body.count('class="bs-seal"') == (1 if look == "atelier" else 0)
+    assert "{{" not in html and "undefined" not in html
+
+
+@pytest.mark.parametrize("fixture", ["agp", "kedai_telefon", "kek", "mamak", "salon"])
+def test_band_and_seal_print_only_the_merchants_words(fixture):
+    spec = build_spec(_req(fixture))
+    words = studio.band_words(spec)
+    allowed = {spec.business_name} | {c for c in (it.category for it in spec.items) if c}
+    assert words and words[0] == spec.business_name and set(words) <= allowed
+    item_names = {it.name for it in spec.items}
+    assert not (set(words) & item_names), "an item name in the band would be counted as a second copy of the item"
+    for look in ("grand", "atelier", "console", "index"):
+        band = studio.render_band(spec, look)
+        assert 'aria-hidden="true"' in band and "data-binaapp-not-item" in band
+        shown = set(re.findall(r"<span>([^<]+)</span>", band))
+        assert shown and {s.replace("&amp;", "&").replace("&#x27;", "'").replace("&#39;", "'") for s in shown} <= allowed
+    assert studio.render_band(spec, "lab") == ""
+    assert set(re.findall(r"<span>([^<]+)</span>", studio.render_band(spec, "index"))) == {studio._esc(spec.business_name)}
+    seal = studio.render_seal(spec)
+    assert 'aria-hidden="true"' in seal
+    ring = studio.seal_text(spec)
+    assert spec.business_name.upper() in ring.upper()
+    for token in re.split(r"[^A-Za-z0-9]+", ring):
+        assert not token or token.lower() in f"{spec.business_name} {spec.address or ''}".lower(), token
+
+
+def test_item_names_appear_no_more_often_than_on_a_house_page():
+    """The furniture adds no copy of any item: per-item counts match the
+    same page composed in a house variant."""
+    spec, _theme_, studio_html = _page("gudang_sangai", "agp")
+    house_html = compose_page(spec, theme_from_plan(_plan("warung_cerah")), fallback_copy(spec))
+    for it in spec.items:
+        assert studio_html.count(it.name) == house_html.count(it.name), it.name
+
+
+def test_a_house_page_is_untouched():
+    for name in ("agp", "kek"):
+        spec = build_spec(_req(name), image_urls={"hero": HERO})
+        html = compose_page(spec, theme_from_plan(_plan("warung_cerah")), fallback_copy(spec))
+        for mark in ("bs-marquee", "bs-seal", "bs-footer-word", "binaapp-studio-js", "bs-m ", "--h-spill", "--font-label", "JetBrains"):
+            assert mark not in html, mark
+        assert html.rstrip().endswith("</script>\n</body>\n</html>")
+    assert section_order(build_spec(_req("agp")))[:3] == ["nav", "hero", "options"]
+
+
+# ---------------------------------------------------------------------------
+# Type
+# ---------------------------------------------------------------------------
+
+def test_label_font_is_loaded_only_where_it_is_used():
+    for key in STUDIO_KEYS:
+        theme = _theme(key)
+        mono = theme.variant in ("console", "index")
+        assert bool(theme.label_font) == mono
+        assert ("JetBrains+Mono" in theme.fonts_href) == mono, key
+        css = render_css(theme)
+        assert ("JetBrains Mono" in css) == mono
+    assert "JetBrains" not in theme_from_plan(_plan("warung_cerah")).fonts_href
+
+
+def test_condensed_display_faces_are_set_in_capitals_and_larger():
+    grand_condensed = studio.root_tokens("grand", "condensed", "x", "Oswald")
+    grand_round = studio.root_tokens("grand", "grotesk", "x", "Bricolage Grotesque")
+    assert grand_condensed["--h-case"] == "uppercase" and grand_round["--h-case"] == "none"
+    assert grand_condensed["--h1"] != grand_round["--h1"]
+    for look in dd.LOOKS:
+        tokens = studio.root_tokens(look, "serif", "x", "Newsreader")
+        assert {"--h1", "--h2", "--track", "--h1-lh", "--h-case", "--h1-long", "--font-label", "--section", "--h-spill"} <= set(tokens)
+        # ':root{}' is re-read by splitting on ';' and the first ':'
+        assert all(";" not in v and "}" not in v for v in tokens.values())
+
+
+def test_every_display_face_has_a_measured_height_and_headings_clear_their_spill():
+    assert set(dd.DISPLAY_FONTS) <= set(studio.CONTENT_HEIGHT)
+    assert studio.heading_spill("Oswald", 0.92) == pytest.approx(0.29, abs=0.01)
+    assert studio.heading_spill("Newsreader", 1.03) == 0.0
+    assert studio.heading_spill("A face nobody measured", 1.0) > 0.15
+    css = render_css(_theme("gudang_sangai"))
+    assert "--h-spill:0.29em" in css
+    assert ".bs-hero .bs-h1{margin-top:max(0px,calc(var(--h-spill) - .8rem));margin-bottom:var(--h-spill)}" in css
+
+
+# ---------------------------------------------------------------------------
+# Motion is an enhancement
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("look", dd.LOOKS)
+def test_nothing_is_hidden_until_the_script_has_started(look):
+    css = studio.css_for(look).replace(" ", "")
+    hidden = re.findall(r"([^{}]+)\{[^{}]*(?:opacity:0[;}]|clip-path:inset\(00100%0\)|translate3d\(0,112%,0\))", css)
+    assert hidden, "the arrival states are expected in the stylesheet"
+    for selector in hidden:
+        sel = selector.strip()
+        # bs-m is put on <html> by the script; bs-w wraps words the script itself made
+        assert sel.startswith("html.bs-m") or sel.startswith(".bs-w"), sel
+    motion = css[css.index("@media(prefers-reduced-motion:no-preference){"):]
+    for selector in hidden:
+        assert selector.strip() in motion, "arrival states sit inside the reduced-motion guard"
+    assert "html.bs-m" not in css[:css.index("@media(prefers-reduced-motion:no-preference){")]
+
+
+def test_the_script_fails_open():
+    js = studio.STUDIO_SCRIPT
+    assert js.startswith('<script id="binaapp-studio-js">') and js.endswith("</script>")
+    # no motion for a visitor who asked for none, or a browser that cannot observe
+    assert 'prefers-reduced-motion: reduce' in js and '"IntersectionObserver" in w' in js
+    assert js.index("prefers-reduced-motion") < js.index('classList.add("bs-m")')
+    # any error, a print, or a page shorter than the screen shows everything
+    assert "catch(err){showAll()}" in js and '"beforeprint",showAll' in js
+    # the observed box is never the clipped one: a fully clipped box never
+    # intersects, and the photo would stay hidden for good
+    css = studio.css_for("grand").replace(" ", "")
+    assert "html.bs-m.bs-rc{overflow:hidden}" in css and "html.bs-m.bs-rcimg{clip-path:inset(00100%0)" in css
+    # the headline is given back as plain text once it has arrived
+    assert "h.textContent=full" in js
+    assert "</script" not in js[len('<script id="binaapp-studio-js">'):-len("</script>")]
+
+
+def test_the_gate_measures_the_settled_page():
+    import inspect
+
+    from app.services import design_critique, visual_gate
+
+    assert 'reduced_motion="reduce"' in inspect.getsource(visual_gate.render)
+    assert 'reduced_motion="reduce"' in inspect.getsource(design_critique)
+    # the decorative band is skipped by both text walkers, and only when it
+    # really is decorative
+    assert inspect.getsource(visual_gate).count("""node.closest('.bs-marquee[aria-hidden="true"]')""") == 2
+
+
+def test_long_names_get_a_smaller_wordmark():
+    short = dataclasses.replace(build_spec(_req("kek")), business_name="Kek Mak Teh")
+    long = dataclasses.replace(build_spec(_req("kek")), business_name="Restoran Nasi Kandar Bismillah Maju Jaya")
+
+    def size(spec):
+        return float(re.search(r"--fw:([\d.]+)vw", studio.render_wordmark(spec, "grotesk")).group(1))
+
+    assert size(long) < size(short) <= 30
+    assert 'aria-hidden="true"' in studio.render_wordmark(short, "serif")

@@ -79,7 +79,7 @@ that exact look.
 | `design_brief` | string ≤ 1500 | Free-text design direction. Trimmed, whitespace-collapsed; blank = none |
 | `design_freedom` | `"designer"` \| `"guided"` | Override of the server default. Unknown values mean "server default" (never a 422) |
 
-`design_style` (doodle / elegant / minimal / playful / bold / classic) still
+`design_style` (doodle / elegant / minimal / playful / bold / classic / studio) still
 works and is passed to the concept step as a constraint.
 
 ## Environment

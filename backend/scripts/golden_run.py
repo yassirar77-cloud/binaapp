@@ -132,6 +132,15 @@ async def build_site(fixture: Dict[str, Any], *, mode: str, service=None) -> Tup
 # Structural checks
 # ---------------------------------------------------------------------------
 
+def _luminance(hex6: str) -> float:
+    """WCAG relative luminance of ``RRGGBB``."""
+    def lin(c: int) -> float:
+        v = c / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex6[i:i + 2], 16) for i in (0, 2, 4))
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+
+
 def structural_checks(html: str, fixture: Dict[str, Any]) -> Dict[str, Any]:
     req, expect = fixture["request"], fixture.get("expect", {})
     text = _visible(html)
@@ -170,7 +179,10 @@ def structural_checks(html: str, fixture: Dict[str, Any]) -> Dict[str, Any]:
     if expect.get("socials"):
         checks["social_links"] = sum(1 for k in ("instagram.com", "tiktok.com", "facebook.com") if k in html) >= int(expect["socials"])
     if expect.get("dark"):
-        checks["dark_background"] = bool(re.search(r"--bg-color:#(0|1)[0-9A-Fa-f]{5}", html))
+        # Dark by luminance, not by the first hex digit: a plum or espresso
+        # page (#2A1B2E) is as dark as a charcoal one.
+        m = re.search(r"--bg-color:#([0-9A-Fa-f]{6})", html)
+        checks["dark_background"] = bool(m) and _luminance(m.group(1)) < 0.08
     # Optional sections: present when the fixture supplies the material,
     # word for word, and never present when it does not.
     quotes = req.get("testimonials") or []

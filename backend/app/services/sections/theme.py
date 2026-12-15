@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from app.services.sections import studio
 from app.services.theme_patcher import contrast_ratio, normalize_hex, relative_luminance
 
 AA_TEXT = 4.5
@@ -31,7 +32,10 @@ AA_TEXT = 4.5
 #:   soft      – rounded cards, soft shadows (default)
 #:   outline   – square corners, ink borders, hard offset shadows
 #:   editorial – hairline rules, serif-friendly, no card chrome
-VARIANTS = ("soft", "outline", "editorial")
+#: and the five studio looks (``sections/studio.py``): complete page
+#: dressings a studio direction is drawn for.
+HOUSE_VARIANTS = ("soft", "outline", "editorial")
+VARIANTS = HOUSE_VARIANTS + studio.STUDIO_VARIANTS
 
 #: What a hero WITH a photo looks like. ``cover`` = full-bleed photo under
 #: a scrim, copy bottom-left. ``split`` = copy on the page colour beside a
@@ -51,6 +55,8 @@ _FALLBACK_LIGHT = {"bg": "#FFFBF5", "surface": "#FFFFFF", "text": "#1C1917", "mu
 _FALLBACK_DARK = {"bg": "#141210", "surface": "#1F1B17", "text": "#F5F0E8", "muted": "#C7BFB3", "accent": "#F59E0B", "accent_2": "#F5F0E8"}
 
 _SYSTEM_FALLBACK = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+_CONDENSED_FALLBACK = "'Arial Narrow', 'Roboto Condensed', Impact, system-ui, sans-serif"
+_MONO_FALLBACK = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 _SERIF_FALLBACK = "Georgia, 'Times New Roman', serif"
 _ROUNDED_FALLBACK = "'Trebuchet MS', system-ui, -apple-system, 'Segoe UI', sans-serif"
 
@@ -63,8 +69,8 @@ _BODY_WEIGHTS = (400, 500, 600, 700)
 
 def _font_meta(name: str) -> Optional[Dict[str, str]]:
     try:
-        from app.services.design_directions import ALLOWED_FONTS
-        return ALLOWED_FONTS.get(name)
+        from app.services.design_directions import ALLOWED_FONTS, LABEL_FONTS
+        return ALLOWED_FONTS.get(name) or LABEL_FONTS.get(name)
     except Exception:
         return None
 
@@ -127,6 +133,12 @@ class Theme:
     accent_fill: str = ""
 
     @property
+    def label_font(self) -> str:
+        """The small label face of the look (section numbers, meta rows),
+        or ``""`` when the look sets its labels in the body face."""
+        return studio.label_font_for(self.variant)
+
+    @property
     def fonts_href(self) -> str:
         display_weights = sorted({self.display_weight, nearest_weight(self.display_font, 700)})
         families: Dict[str, List[int]] = {}
@@ -135,6 +147,8 @@ class Theme:
         if self.body_font:
             body = [w for w in _BODY_WEIGHTS if w in served_weights(self.body_font)] or served_weights(self.body_font)[:1]
             families[self.body_font] = sorted(set(families.get(self.body_font, [])) | set(body))
+        if self.label_font:
+            families.setdefault(self.label_font, list(studio.LABEL_FONT_WEIGHTS))
         parts = [f"family={name.replace(' ', '+')}:wght@{';'.join(str(w) for w in weights)}" for name, weights in families.items()]
         return "https://fonts.googleapis.com/css2?" + "&".join(parts) + "&display=swap"
 
@@ -326,10 +340,23 @@ def derived_colours(theme: Theme) -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def variant_for(direction: str = "", design_style: Optional[str] = None, surface: Optional[str] = None) -> str:
-    """The merchant's style chip decides first, then the direction's own
+    """A studio direction is drawn for one look and always gets it (the
+    picker only offers it under the styles it is tagged with). Otherwise
+    the merchant's style chip decides first, then the direction's own
     look, then the plan's ``layout.surface`` (a custom direction has no
-    entry in the lists), then soft."""
+    entry in the lists), then soft. The *Studio Premium* chip on a custom
+    direction takes the studio look the plan asked for."""
+    wanted = (surface or "").strip().lower()
+    try:
+        from app.services.design_directions import look_of
+        look = look_of(direction)
+    except Exception:
+        look = ""
+    if look in studio.STUDIO_VARIANTS:
+        return look
     style = (design_style or "").strip().lower()
+    if style == "studio":
+        return wanted if wanted in studio.STUDIO_VARIANTS else "index"
     if style in ("bold", "doodle", "playful"):
         return "outline"
     if style in ("elegant", "classic"):
@@ -354,6 +381,8 @@ def hero_for(treatment: Optional[str]) -> str:
 
 
 def align_for(variant: str, wanted: Optional[str] = None, layout_notes: str = "") -> str:
+    if variant in studio.LOOK_ALIGN:
+        return studio.LOOK_ALIGN[variant]
     key = (wanted or "").strip().lower()
     if key in ("centre", "centered", "centred"):
         key = "center"
@@ -368,6 +397,8 @@ def align_for(variant: str, wanted: Optional[str] = None, layout_notes: str = ""
 
 
 def tone_for(variant: str, wanted: Optional[str] = None, design_style: Optional[str] = None) -> str:
+    if variant in studio.LOOK_TONE:
+        return studio.LOOK_TONE[variant]
     key = (wanted or "").strip().lower()
     if key in TONES:
         return key
@@ -460,7 +491,9 @@ def theme_from_plan(plan: Any, *, color_mode: str = "light", design_style: Optio
 
 def _font_stack(name: str) -> str:
     safe = name.replace("'", "")
-    fallback = {"serif": _SERIF_FALLBACK, "rounded": _ROUNDED_FALLBACK}.get(font_class(name), _SYSTEM_FALLBACK)
+    fallback = {
+        "serif": _SERIF_FALLBACK, "rounded": _ROUNDED_FALLBACK, "condensed": _CONDENSED_FALLBACK, "mono": _MONO_FALLBACK,
+    }.get(font_class(name), _SYSTEM_FALLBACK)
     return f"'{safe}', {fallback}"
 
 
@@ -1031,8 +1064,8 @@ def render_css(theme: Theme) -> str:
     exceed the viewport (every row wraps, every image is max-width:100%,
     every grid track is minmax(0,…), long words break). The variant, the
     alignment and the tone only add rules on top of the same layout."""
-    variant = theme.variant if theme.variant in _VARIANT_TOKENS else "soft"
-    vt = _VARIANT_TOKENS[variant]
+    variant = theme.variant if theme.variant in VARIANTS else "soft"
+    vt = studio.VARIANT_TOKENS.get(variant) or _VARIANT_TOKENS[variant]
     tt = _type_tokens(theme)
     root = {
         **colour_tokens(theme),
@@ -1043,6 +1076,9 @@ def render_css(theme: Theme) -> str:
         "--card-shadow-hover": vt["card_shadow_hover"],
         "--gutter": "clamp(1.25rem,4.5vw,2.5rem)", "--section": "clamp(3.75rem,8.5vw,7rem)",
     }
+    if studio.is_studio(variant):
+        label = _font_stack(theme.label_font) if theme.label_font else "var(--font-body)"
+        root.update(studio.root_tokens(variant, font_class(theme.display_font), label, theme.display_font))
     css = ":root{" + "".join(f"{k}:{v};" for k, v in root.items()) + "}" + _BASE_CSS
     if theme.align == "left":
         css += _ALIGN_LEFT_CSS
@@ -1050,6 +1086,7 @@ def render_css(theme: Theme) -> str:
         css += _OUTLINE_CSS
     elif variant == "editorial":
         css += _EDITORIAL_CSS
+    css += studio.css_for(variant)
     return f'<style id="binaapp-sections-css">\n{css.strip()}\n</style>'
 
 

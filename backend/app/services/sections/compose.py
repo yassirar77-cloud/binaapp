@@ -10,8 +10,9 @@ from app.services.sections.render import (
     render_gallery, render_hero, render_location, render_menu_section, render_nav, render_options_strip, render_promo,
     render_testimonials,
 )
+from app.services.sections import studio
 from app.services.sections.spec import SiteSpec
-from app.services.sections.theme import Theme, esc, render_css
+from app.services.sections.theme import Theme, esc, font_class, render_css
 
 COMPOSER_MARKER = "binaapp-composer"
 COMPOSER_VERSION = "2"
@@ -53,9 +54,15 @@ def section_bands(spec: SiteSpec) -> Dict[str, bool]:
 
 def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optional[str] = None) -> str:
     bands = section_bands(spec)
+    # A studio look adds its own furniture to the same sections: a seal on
+    # the hero (atelier), a band of the merchant's words under it, a
+    # wordmark in the footer, and the script that sets the page in motion.
+    look = theme.variant if studio.is_studio(theme.variant) else ""
+    seal = studio.render_seal(spec) if look == "atelier" else ""
+    wordmark = studio.render_wordmark(spec, font_class(theme.display_font)) if look else ""
     renderers = {
         "nav": lambda: render_nav(spec),
-        "hero": lambda: render_hero(spec, copy, theme.hero),
+        "hero": lambda: render_hero(spec, copy, theme.hero, seal),
         "options": lambda: render_options_strip(spec),
         "promo": lambda: render_promo(spec),
         "banners": lambda: render_banners(spec),
@@ -67,9 +74,13 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
         "faq": lambda: render_faq(spec, alt=bands.get("faq", False)),
         "location": lambda: render_location(spec, alt=bands.get("location", False)),
         "contact": lambda: render_contact(spec, copy),
-        "footer": lambda: render_footer(spec, copy),
+        "footer": lambda: render_footer(spec, copy, wordmark),
     }
-    parts = [renderers[name]() for name in section_order(spec)]
+    parts = []
+    for name in section_order(spec):
+        parts.append(renderers[name]())
+        if name == "hero" and look:
+            parts.append(studio.render_band(spec, look))
     body = "\n".join(p for p in parts if p)
     # Ends at a sentence or a whole word, never mid-word ("...Biji kop").
     from app.services.seo_metadata import meta_description as _meta_description
@@ -86,7 +97,8 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
         '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
         '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
         f'<link href="{esc(theme.fonts_href)}" rel="stylesheet">\n'
-        f"{FONT_AWESOME}\n{render_css(theme)}\n</head>\n<body>\n{body}\n{render_order_bar(spec)}\n{DRAWER_SCRIPT}\n</body>\n</html>\n"
+        f"{FONT_AWESOME}\n{render_css(theme)}\n</head>\n<body>\n{body}\n{render_order_bar(spec)}\n{DRAWER_SCRIPT}\n"
+        f"{studio.STUDIO_SCRIPT + chr(10) if look else ''}</body>\n</html>\n"
     )
 
 

@@ -2024,6 +2024,7 @@ STYLE_LABELS = {
     "bold": ("Berani", "Bold"),
     "classic": ("Klasik", "Classic"),
     "doodle": ("Doodle Kartun", "Doodle Cartoon"),
+    "studio": ("Studio Premium", "Premium Studio"),
 }
 
 

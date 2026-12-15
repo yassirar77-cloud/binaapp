@@ -228,7 +228,8 @@ async def render_screenshots(html: str, *, timeout: float = SCREENSHOT_TIMEOUT_S
                 browser = await pw.chromium.launch(**launch_kwargs)
                 try:
                     for name, (w, h) in (("desktop", DESKTOP), ("mobile", MOBILE)):
-                        page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1)
+                        page = await browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=1,
+                                                      reduced_motion="reduce")
                         # External fonts/CDN may be unreachable in the sandbox;
                         # the layout still renders with fallbacks.
                         await page.route("**/*", lambda route: route.continue_())

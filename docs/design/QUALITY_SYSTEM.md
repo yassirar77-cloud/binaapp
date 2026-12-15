@@ -85,6 +85,52 @@ calibration page (`scripts/gate_calibration.py`) is now built by the
 composer with real photo slots instead of being patched together.
 Pinned by `tests/test_composer_v2.py`.
 
+**Studio looks (2026-12).** Five complete page dressings on top of the
+same sections (`sections/studio.py`), for the feel of an agency-built
+site: display type at poster scale, a floating navigation pill, pill
+buttons with a round arrow, numbered sections, whole-colour bands, a band
+of the merchant's words under the hero, a wordmark the width of the page
+in the footer, and motion as the page is scrolled.
+
+| Look | Feel | Furniture of its own |
+|---|---|---|
+| `grand` | heritage roastery, poster | condensed capitals, cover photo that drifts slower than the page, brand-colour word band, about band in the second colour |
+| `atelier` | orchard, patisserie, salon | centred display serif, arched photos, a turning seal with the shop's initial |
+| `lab` | clinic, firm | light serif or grotesk, a soft wash with two rings, panels instead of cards, no word band |
+| `console` | security, industry, tech | ruled grid, mono labels, bracketed numbers, registration marks, a mono ticker |
+| `index` | studio, gallery, boutique | grey paper, hairlines, tiny mono labels, the name alone as a giant running band |
+
+- *How a page gets one.* 20 studio directions (`STUDIO_DIRECTIONS`, each
+  with a `look`) join the library, so Auto can pick them and they answer
+  to the existing style chips through their tags. The new **Studio
+  Premium** chip (`design_style: "studio"`) narrows the plan to them. A
+  plan may also name a look as its `layout.surface`. `variant_for`:
+  the direction's look, else (under Studio Premium) the plan's surface,
+  else `index`. A look fixes its own alignment and tone.
+- *Only the merchant's words.* The word band repeats the business name and
+  the menu's category names, never an item name (the item-integrity check
+  counts those) and is `aria-hidden` + `data-binaapp-not-item`. The seal
+  prints the name and the town. Nothing here is written by a model.
+- *Motion is an enhancement.* The hidden "before" states exist only under
+  `html.bs-m`, a class the page's own script (`#binaapp-studio-js`) sets
+  after checking `prefers-reduced-motion` and `IntersectionObserver`;
+  any script error, a print, or a page shorter than the screen shows
+  everything. The headline is split into words for its rise and given
+  back as plain text afterwards. The box that is observed is never the
+  one that is clipped (a fully clipped box never intersects).
+- *The gate sees the settled page.* `visual_gate.render` and the critique
+  render with `reduced_motion="reduce"`. The decorative word band is the
+  one thing the two text walkers skip (it clips its own text and runs off
+  both edges by design).
+- *Tight display type and the overlap check.* A display line set tighter
+  than the face's drawn height spills past its line box, and the gate
+  counts that spill as text printed over its neighbour. `CONTENT_HEIGHT`
+  holds each display face's measured height; `--h-spill` gives headings
+  exactly that much clearance. A new display font needs an entry there.
+- *A house page is byte-for-byte unchanged* (golden baselines hold).
+
+Pinned by `tests/test_studio_looks.py`.
+
 **Optional sections (2026-12).** Four more sections, each present only
 when the merchant gave the material for it and each showing that material
 as given (amounts are written like every other price on the page:
