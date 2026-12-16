@@ -397,9 +397,9 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "")
     * no photo: the solid hero, with up to three of the merchant's own
       items in a card beside the copy when there is a menu.
 
-    ``seal`` is the atelier look's round seal (``studio.render_seal``): it
-    sits on the corner of the framed photo, or of the section when the
-    photo fills it or there is none.
+    ``seal`` is the round seal of the atelier and block looks
+    (``studio.render_seal``): it sits on the corner of the framed photo, or
+    of the section when the photo fills it or there is none.
     """
     has_photo = bool(spec.hero_url)
     split = has_photo and hero == "split"

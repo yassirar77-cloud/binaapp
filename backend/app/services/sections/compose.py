@@ -55,11 +55,11 @@ def section_bands(spec: SiteSpec) -> Dict[str, bool]:
 def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optional[str] = None) -> str:
     bands = section_bands(spec)
     # A studio look adds its own furniture to the same sections: a seal on
-    # the hero (atelier), a band of the merchant's words under it, a
+    # the hero (atelier, block), a band of the merchant's words under it, a
     # wordmark in the footer, and the script that sets the page in motion.
     look = theme.variant if studio.is_studio(theme.variant) else ""
-    seal = studio.render_seal(spec) if look == "atelier" else ""
-    wordmark = studio.render_wordmark(spec, font_class(theme.display_font)) if look else ""
+    seal = studio.render_seal(spec) if studio.has_seal(look) else ""
+    wordmark = studio.render_wordmark(spec, font_class(theme.display_font)) if studio.has_wordmark(look) else ""
     renderers = {
         "nav": lambda: render_nav(spec),
         "hero": lambda: render_hero(spec, copy, theme.hero, seal),

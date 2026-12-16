@@ -85,12 +85,13 @@ calibration page (`scripts/gate_calibration.py`) is now built by the
 composer with real photo slots instead of being patched together.
 Pinned by `tests/test_composer_v2.py`.
 
-**Studio looks (2026-12).** Five complete page dressings on top of the
+**Studio looks (2026-12).** Eleven complete page dressings on top of the
 same sections (`sections/studio.py`), for the feel of an agency-built
 site: display type at poster scale, a floating navigation pill, pill
 buttons with a round arrow, numbered sections, whole-colour bands, a band
 of the merchant's words under the hero, a wordmark the width of the page
-in the footer, and motion as the page is scrolled.
+in the footer, and motion as the page is scrolled. Each look takes the
+pieces that suit it (`quiet` takes almost none).
 
 | Look | Feel | Furniture of its own |
 |---|---|---|
@@ -99,14 +100,25 @@ in the footer, and motion as the page is scrolled.
 | `lab` | clinic, firm | light serif or grotesk, a soft wash with two rings, panels instead of cards, no word band |
 | `console` | security, industry, tech | ruled grid, mono labels, bracketed numbers, registration marks, a mono ticker |
 | `index` | studio, gallery, boutique | grey paper, hairlines, tiny mono labels, the name alone as a giant running band |
+| `resort` | lodge, residence, fine dining | headline centred over the photograph, a hairline frame inset on every photo, small tracked buttons, Roman-numeral sections |
+| `gazette` | newspaper, edition, storyteller | double-rule masthead, headline between rules, heads numbered "No. 01", two-column story with a drop cap, an ink contact band |
+| `sprint` | racing, logistics, sport | slanted capitals, parallelogram buttons, hazard stripes, a fast accent band, `//` section numbers in the label face |
+| `block` | street food, neighbourhood, brand kit | every section a rounded colour tile, hero and contact in the second colour, round number badges, a sticker seal |
+| `quiet` | Nordic kitchen, perfumer, lab | small type, wide margins, hairlines between sections, text-link second button, no band, no wordmark |
+| `raw` | streetwear, record shop, zine | 2px ink borders on everything, label-face capitals, boxed numbers, buttons that invert, an ink ticker |
 
-- *How a page gets one.* 20 studio directions (`STUDIO_DIRECTIONS`, each
+- *How a page gets one.* 48 studio directions (`STUDIO_DIRECTIONS`, each
   with a `look`) join the library, so Auto can pick them and they answer
   to the existing style chips through their tags. The new **Studio
   Premium** chip (`design_style: "studio"`) narrows the plan to them. A
   plan may also name a look as its `layout.surface`. `variant_for`:
   the direction's look, else (under Studio Premium) the plan's surface,
   else `index`. A look fixes its own alignment and tone.
+- *Drawn from references, not copied.* The directions were drawn while
+  studying two batches of award-level reference sites (20, then 30). Each
+  is an original in a style family: no direction carries another brand's
+  name, mark, artwork or exact palette, and the WebGL/3D scenes some of
+  those sites are built around are outside what a composed page does.
 - *Only the merchant's words.* The word band repeats the business name and
   the menu's category names, never an item name (the item-integrity check
   counts those) and is `aria-hidden` + `data-binaapp-not-item`. The seal

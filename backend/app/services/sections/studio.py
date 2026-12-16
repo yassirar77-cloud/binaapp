@@ -1,4 +1,4 @@
-"""The studio looks: five complete dressings of the composed page.
+"""The studio looks: eleven complete dressings of the composed page.
 
 The house variants (soft / outline / editorial) change how the same
 layout is drawn: corners, borders, shadows. A studio look changes the
@@ -12,6 +12,12 @@ closing the footer, and sections that arrive as they are scrolled to.
     lab      calm sentence-case display, a soft colour wash, hairline panels
     console  label face, ruled grid, bracketed numbers, sharp corners
     index    oversized grotesk, numbered sections, a wordmark band
+    resort   centred, thin tracked capitals, a hairline inside every photograph
+    gazette  a newspaper sheet: double rules, a ticker, columns, a drop cap
+    sprint   slanted capitals, a hazard stripe, slanted buttons
+    block    the page as coloured tiles, a turning sticker
+    quiet    small type, wide margins, text links, nothing that moves across
+    raw      ink boxes, a ticker in ink, nothing softened
 
 Nothing here is written by a model and nothing is invented: the word
 band, the seal and the wordmark are made of the business's own name, its
@@ -27,16 +33,27 @@ from typing import Any, Dict, List
 
 from app.services.sections.spec import SiteSpec
 
-STUDIO_VARIANTS = ("grand", "atelier", "lab", "console", "index")
+STUDIO_VARIANTS = ("grand", "atelier", "lab", "console", "index", "resort", "gazette", "sprint", "block", "quiet", "raw")
 
 #: Looks whose section numbers and meta rows are set in the label face.
 LABEL_FONT = "JetBrains Mono"
 LABEL_FONT_WEIGHTS = (400, 500)
-_LABEL_LOOKS = ("console", "index")
+_LABEL_LOOKS = ("console", "index", "sprint", "raw")
 
 #: Heading alignment and closing-band tone belong to the look.
-LOOK_ALIGN = {"grand": "left", "atelier": "center", "lab": "left", "console": "left", "index": "left"}
-LOOK_TONE = {"grand": "bold", "atelier": "quiet", "lab": "quiet", "console": "bold", "index": "quiet"}
+LOOK_ALIGN = {
+    "grand": "left", "atelier": "center", "lab": "left", "console": "left", "index": "left",
+    "resort": "center", "gazette": "center", "sprint": "left", "block": "left", "quiet": "left", "raw": "left",
+}
+LOOK_TONE = {
+    "grand": "bold", "atelier": "quiet", "lab": "quiet", "console": "bold", "index": "quiet",
+    "resort": "quiet", "gazette": "quiet", "sprint": "bold", "block": "bold", "quiet": "quiet", "raw": "bold",
+}
+
+#: Looks that turn the business's name round a seal on the hero, and looks
+#: that close the footer with the name as a wordmark.
+_SEAL_LOOKS = ("atelier", "block")
+_NO_WORDMARK_LOOKS = ("quiet",)
 
 VARIANT_TOKENS: Dict[str, Dict[str, str]] = {
     "grand": {"radius": ".875rem", "radius_lg": "1.25rem", "btn_radius": "999px", "card_border": "1px solid var(--line)"},
@@ -44,6 +61,12 @@ VARIANT_TOKENS: Dict[str, Dict[str, str]] = {
     "lab": {"radius": "1.25rem", "radius_lg": "1.75rem", "btn_radius": "999px", "card_border": "1px solid var(--line)"},
     "console": {"radius": "2px", "radius_lg": "2px", "btn_radius": "2px", "card_border": "1px solid var(--line-strong)"},
     "index": {"radius": "0", "radius_lg": "0", "btn_radius": "999px", "card_border": "1px solid var(--line-strong)"},
+    "resort": {"radius": "0", "radius_lg": "0", "btn_radius": "0", "card_border": "1px solid var(--line)"},
+    "gazette": {"radius": "0", "radius_lg": "0", "btn_radius": "0", "card_border": "1px solid var(--line-strong)"},
+    "sprint": {"radius": "4px", "radius_lg": "6px", "btn_radius": "0", "card_border": "1px solid var(--line-strong)"},
+    "block": {"radius": "1.25rem", "radius_lg": "1.75rem", "btn_radius": "999px", "card_border": "0"},
+    "quiet": {"radius": "2px", "radius_lg": "2px", "btn_radius": "0", "card_border": "1px solid var(--line)"},
+    "raw": {"radius": "0", "radius_lg": "0", "btn_radius": "0", "card_border": "2px solid var(--text-color)"},
 }
 for _tokens in VARIANT_TOKENS.values():
     _tokens.update({"card_shadow": "none", "card_shadow_hover": "none"})
@@ -55,6 +78,14 @@ def is_studio(variant: Any) -> bool:
 
 def label_font_for(variant: str) -> str:
     return LABEL_FONT if variant in _LABEL_LOOKS else ""
+
+
+def has_seal(variant: str) -> bool:
+    return variant in _SEAL_LOOKS
+
+
+def has_wordmark(variant: str) -> bool:
+    return is_studio(variant) and variant not in _NO_WORDMARK_LOOKS
 
 
 #: How tall a line of each display face is drawn, as a multiple of its font
@@ -79,6 +110,18 @@ def heading_spill(display_font: str, line_height: float) -> float:
     return max(0.0, round((drawn - line_height) / 2 + 0.01, 3))
 
 
+#: Faces whose letters are far wider than a grotesk's: set smaller.
+_WIDE_FACES = ("Unbounded", "Syne", "Archivo Black")
+#: Condensed faces whose capitals fill nearly the whole em: under the
+#: looks that set them tightest, their lines need a full em of leading.
+_TALL_CAPS = ("Anton",)
+_TALL_CAPS_LOOKS = ("sprint", "block", "raw")
+#: The display serifs that are set in capitals: the didones and Cormorant
+#: under ``resort`` (thin, tracked), the didones under ``gazette`` (heavy).
+_RESORT_CAPS_SERIFS = ("Cormorant Garamond", "Bodoni Moda")
+_GAZETTE_CAPS_SERIFS = ("Playfair Display", "Bodoni Moda")
+
+
 def root_tokens(variant: str, display_class: str, label_stack: str, display_font: str = "") -> Dict[str, str]:
     """The type and rhythm custom properties of a look. ``display_class``
     is the display family's class (condensed / serif / grotesk / rounded):
@@ -86,6 +129,8 @@ def root_tokens(variant: str, display_class: str, label_stack: str, display_font
     larger and in capitals."""
     condensed = display_class == "condensed"
     serif = display_class == "serif"
+    wide = display_font in _WIDE_FACES
+    section = "clamp(4.5rem,10vw,9rem)"
     if variant == "grand":
         if condensed:
             h1, h2, track, lh, case, long = "clamp(3.1rem,.5rem + 11vw,10rem)", "clamp(2.3rem,1rem + 5.4vw,5.25rem)", "-0.012em", ".92", "uppercase", ".6"
@@ -98,12 +143,52 @@ def root_tokens(variant: str, display_class: str, label_stack: str, display_font
         track = "-0.025em" if serif else "-0.04em"
     elif variant == "console":
         h1, h2, track, lh, case, long = "clamp(2.3rem,1rem + 5vw,5rem)", "clamp(1.8rem,1.1rem + 2.8vw,3.2rem)", "-0.04em", "1.02", "none", ".8"
-    else:  # index
+    elif variant == "index":
         h1, h2, lh, case, long = "clamp(2.6rem,.8rem + 7.2vw,7.25rem)", "clamp(2rem,1rem + 4vw,4.25rem)", ".98", "none", ".68"
         track = "-0.03em" if serif else "-0.05em"
+    elif variant == "resort":
+        if condensed:
+            h1, h2, track, lh, case, long = "clamp(2.9rem,.6rem + 9.5vw,8.75rem)", "clamp(2.1rem,1rem + 4.6vw,4.5rem)", ".02em", ".98", "uppercase", ".62"
+        elif display_font in _RESORT_CAPS_SERIFS:
+            h1, h2, track, lh, case, long = "clamp(2.2rem,.7rem + 6.2vw,6.25rem)", "clamp(1.8rem,1rem + 3.2vw,3.5rem)", ".03em", "1.04", "uppercase", ".7"
+        elif serif:
+            h1, h2, track, lh, case, long = "clamp(2.5rem,1rem + 5.4vw,5.6rem)", "clamp(1.9rem,1.1rem + 3vw,3.4rem)", "-0.015em", "1.05", "none", ".76"
+        else:
+            h1, h2, track, lh, case, long = "clamp(1.9rem,.8rem + 4.4vw,4.6rem)", "clamp(1.5rem,1rem + 2.4vw,2.9rem)", "0", "1.08", "uppercase", ".74"
+    elif variant == "gazette":
+        if condensed or display_font in _GAZETTE_CAPS_SERIFS:
+            h1, h2, track, lh, case, long = "clamp(2.2rem,.3rem + 8.2vw,8rem)", "clamp(1.9rem,.9rem + 4vw,4.25rem)", "-0.02em", ".96", "uppercase", ".64"
+        else:
+            h1, h2, track, lh, case, long = "clamp(2.6rem,.9rem + 6.6vw,7rem)", "clamp(2rem,1.1rem + 3.6vw,3.9rem)", "-0.025em", "1", "none", ".7"
+    elif variant == "sprint":
+        if condensed:
+            h1, h2, track, lh, case, long = "clamp(3.1rem,.5rem + 11vw,10rem)", "clamp(2.3rem,1rem + 5.4vw,5.25rem)", "-0.01em", ".9", "uppercase", ".6"
+        elif wide:
+            h1, h2, track, lh, case, long = "clamp(2rem,.7rem + 5.4vw,5.25rem)", "clamp(1.6rem,1rem + 2.8vw,3.1rem)", "-0.02em", ".98", "uppercase", ".72"
+        else:
+            h1, h2, track, lh, case, long = "clamp(2.3rem,.8rem + 6.6vw,6.25rem)", "clamp(1.9rem,1rem + 3.6vw,3.6rem)", "-0.03em", ".96", "uppercase", ".7"
+    elif variant == "block":
+        if condensed:
+            h1, h2, track, lh, case, long = "clamp(3rem,.5rem + 10vw,9rem)", "clamp(2.2rem,1rem + 5vw,4.75rem)", "-0.01em", ".94", "uppercase", ".62"
+        elif wide:
+            h1, h2, track, lh, case, long = "clamp(2.05rem,.8rem + 4.8vw,4.75rem)", "clamp(1.6rem,1rem + 2.6vw,3rem)", "-0.02em", "1.1", "none", ".74"
+        else:
+            h1, h2, lh, case, long = "clamp(2.5rem,.9rem + 6.6vw,6.25rem)", "clamp(1.9rem,1rem + 3.4vw,3.5rem)", "1", "none", ".72"
+            track = "-0.02em" if serif else "-0.04em"
+    elif variant == "quiet":
+        h1, h2, lh, case, long = "clamp(1.85rem,1.2rem + 2.6vw,3.5rem)", "clamp(1.4rem,1.1rem + 1.3vw,2.1rem)", "1.14", "none", ".86"
+        track = "-0.01em" if serif else "-0.025em"
+        section = "clamp(5rem,12vw,10.5rem)"
+    else:  # raw
+        if condensed:
+            h1, h2, track, lh, case, long = "clamp(3.1rem,.5rem + 11.5vw,10.5rem)", "clamp(2.3rem,1rem + 5.6vw,5.5rem)", "-0.015em", ".88", "uppercase", ".6"
+        else:
+            h1, h2, track, lh, case, long = "clamp(2.1rem,.7rem + 6.2vw,6rem)", "clamp(1.7rem,1rem + 3.2vw,3.4rem)", "-0.045em", ".95", "uppercase", ".72"
+    if display_font in _TALL_CAPS and variant in _TALL_CAPS_LOOKS:
+        lh = "1"
     return {
         "--h1": h1, "--h2": h2, "--track": track, "--h1-lh": lh, "--h-case": case, "--h1-long": long,
-        "--font-label": label_stack, "--section": "clamp(4.5rem,10vw,9rem)",
+        "--font-label": label_stack, "--section": section,
         "--h-spill": f"{heading_spill(display_font, float(lh)):g}em",
     }
 
@@ -329,12 +414,323 @@ _INDEX_CSS = """
 .bs-info-row strong,.bs-hero-card-title{font-family:var(--font-label);font-weight:500}
 """
 
+#: A flat (not pill) button with a text arrow instead of the round one.
+_TEXT_ARROW = (
+    ".bs-btn-primary::after,.bs-btn-wa::after{width:auto;height:auto;margin-left:.15rem;background:none;-webkit-mask:none;mask:none;"
+    "content:\"__GLYPH__\";font-size:1.15em;line-height:1}\n"
+    "@media (hover:hover){.bs-btn-primary:hover::after,.bs-btn-wa:hover::after{transform:translate3d(3px,0,0)}}\n"
+)
+
+_RESORT_CSS = """
+/* resort: centred, thin tracked capitals, a hairline inside every photograph */
+.bs-nav-links a,.bs-drawer-panel a.bs-drawer-link{font-size:.74rem;font-weight:500;letter-spacing:.16em;text-transform:uppercase}
+.bs-brand{letter-spacing:.06em}
+.bs-drawer summary{border-width:1px}
+.bs-btn{min-height:3.25rem;padding:.8rem 1.8rem;border-width:1px;font-size:.76rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase}
+.bs-btn-primary,.bs-btn-wa{padding:.8rem 1.8rem}
+.bs-btn-primary::after,.bs-btn-wa::after{display:none}
+.bs-btn svg{width:1.05rem;height:1.05rem}
+.bs-nav .bs-btn{padding:.5rem 1.1rem}
+.bs-kicker{gap:.9rem;font-family:var(--font-body);font-weight:500;font-size:.72rem;letter-spacing:.24em}
+.bs-kicker::before,.bs-kicker::after{content:"";flex:0 0 auto;width:1.75rem;height:1px;border-radius:0;background:currentColor}
+.bs-hero-copy{text-align:center}
+.bs-hero .bs-h1,.bs-hero .bs-h1.bs-h1-long,.bs-hero.bs-hero-solid .bs-h1{max-width:20ch;margin-left:auto;margin-right:auto}
+.bs-hero .bs-h1.bs-h1-long{max-width:26ch}
+.bs-sub{margin-left:auto;margin-right:auto}
+.bs-hero .bs-cta-row{justify-content:center}
+.bs-hero-note{justify-content:center;margin-top:2rem;padding-top:0;border-top:0;font-family:var(--font-body);font-size:.74rem;font-weight:500;letter-spacing:.16em;text-transform:uppercase}
+.bs-hero:not([data-hero]):not(.bs-hero-solid){min-height:min(100svh,62rem);justify-content:center}
+.bs-hero:not([data-hero]):not(.bs-hero-solid) .bs-wrap{padding-top:clamp(4rem,9vw,7rem);padding-bottom:clamp(4rem,9vw,7rem)}
+.bs-hero-scrim{background:linear-gradient(180deg,rgba(0,0,0,.56) 0%,rgba(0,0,0,.64) 50%,rgba(0,0,0,.84) 100%)}
+.bs-hero:not([data-hero]):not(.bs-hero-solid)::after,.bs-hero[data-hero="split"] .bs-hero-figure::after,.bs-about-photo::after,.bs-gal-item::after{content:"";position:absolute;z-index:2;inset:clamp(.5rem,1.3vw,1rem);border:1px solid rgba(255,255,255,.5);pointer-events:none}
+.bs-hero:not([data-hero]):not(.bs-hero-solid)::after{z-index:0}
+.bs-hero[data-hero="split"] .bs-wrap{grid-template-columns:minmax(0,1fr);gap:clamp(2rem,4vw,3.5rem);padding-top:clamp(3rem,7vw,6rem)}
+.bs-hero[data-hero="split"] .bs-hero-media{aspect-ratio:4/3}
+.bs-hero.bs-hero-solid{background:var(--bg-color)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero.bs-hero-solid .bs-wrap{padding-top:clamp(4rem,9vw,8rem);padding-bottom:clamp(4rem,9vw,8rem)}
+.bs-hero.bs-hero-solid .bs-wrap.bs-has-card{grid-template-columns:minmax(0,1fr)}
+.bs-hero-card{width:100%;max-width:40rem;margin:0 auto;padding:0;background:transparent;border:0;border-top:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong);border-radius:0;text-align:left}
+.bs-hero-card-title{margin:1.1rem 0 0;font-weight:500;letter-spacing:.2em}
+.bs-hero-card li:last-child{padding-bottom:.95rem}
+.bs-hero-card-more{margin:0 0 .6rem}
+@media (min-width:900px){
+.bs-hero[data-hero="split"] .bs-wrap{grid-template-columns:minmax(0,1fr)}
+.bs-hero[data-hero="split"] .bs-hero-media{aspect-ratio:21/9;max-height:78vh}
+}
+.bs-head::before,.bs-about-head::before{content:counter(bs-sec,upper-roman);font-family:var(--font-heading);font-size:1rem;font-weight:var(--hw);letter-spacing:.2em;color:var(--primary-color)}
+.bs-contact .bs-head::before{color:var(--band-fg)}
+.bs-head .bs-rule{display:block;width:1px;height:2.25rem;margin:1.25rem auto 0;border-radius:0;background:var(--line-strong)}
+.bs-contact .bs-head .bs-rule{background:var(--band-line)}
+.bs-about-photo img{aspect-ratio:4/5}
+#menu .binaapp-menu-block .bmf-price,.bs-hero-card-price{font-family:var(--font-heading);font-weight:var(--hw);letter-spacing:.03em}
+#menu .binaapp-menu-block .bmf-price{font-size:1.2rem}
+.bs-info-row strong{font-weight:500;letter-spacing:.18em}
+.bs-marquee{padding:1rem 0}
+.bs-marquee span{font-family:var(--font-body);font-weight:500;font-size:.74rem;line-height:1.4;letter-spacing:.32em;text-transform:uppercase}
+.bs-marquee i{width:.36rem;height:.36rem;border-radius:0;transform:rotate(45deg)}
+.bs-marquee-track{gap:2rem;padding-right:2rem;--marquee-s:70s}
+.bs-contact .bs-h2{font-size:calc(var(--h1) * .8)}
+"""
+
+_GAZETTE_CSS = """
+/* gazette: a newspaper sheet */
+.bs-nav{border-bottom:3px double var(--text-color)}
+.bs-brand{font-size:1.4rem}
+.bs-nav-links a,.bs-drawer-panel a.bs-drawer-link{font-size:.76rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase}
+.bs-drawer summary{border-width:1px;border-color:var(--text-color)}
+.bs-btn{border-width:1px;font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+.bs-btn-primary,.bs-btn-wa{padding:.8rem 1.4rem}
+.bs-btn-primary,.bs-btn-wa,.bs-hero[data-hero="split"] .bs-btn-wa,.bs-hero.bs-hero-solid .bs-btn-wa{background:var(--text-color);color:var(--bg-color);border-color:var(--text-color)}
+.bs-btn-ghost,.bs-hero.bs-hero-solid .bs-btn-ghost.bs-on-dark,.bs-hero[data-hero="split"] .bs-btn-ghost.bs-on-dark{border-color:var(--text-color)}
+__ARROW_RULE__.bs-kicker{font-family:var(--font-body);font-weight:600;font-size:.76rem;letter-spacing:.2em}
+.bs-kicker::before{display:none}
+.bs-hero.bs-hero-solid,.bs-hero[data-hero="split"]{background:var(--bg-color)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero[data-hero="split"] .bs-wrap,.bs-hero.bs-hero-solid .bs-wrap{padding-top:clamp(2rem,4vw,3.5rem)}
+.bs-hero[data-hero="split"] .bs-hero-copy,.bs-hero.bs-hero-solid .bs-hero-copy{text-align:center}
+.bs-hero[data-hero="split"] .bs-kicker,.bs-hero.bs-hero-solid .bs-kicker{justify-self:center;color:var(--text-color)}
+.bs-hero[data-hero="split"] .bs-h1,.bs-hero.bs-hero-solid .bs-h1,.bs-hero[data-hero="split"] .bs-h1.bs-h1-long,.bs-hero.bs-hero-solid .bs-h1.bs-h1-long{margin:0;padding:calc(var(--h-spill) + clamp(.9rem,2.2vw,1.75rem)) 0;border-top:3px double var(--text-color);border-bottom:1px solid var(--text-color)}
+.bs-hero[data-hero="split"] .bs-sub,.bs-hero.bs-hero-solid .bs-sub{margin-left:auto;margin-right:auto;color:var(--text-color)}
+.bs-hero[data-hero="split"] .bs-cta-row,.bs-hero.bs-hero-solid .bs-cta-row{justify-content:center}
+.bs-hero[data-hero="split"] .bs-hero-note,.bs-hero.bs-hero-solid .bs-hero-note{justify-content:center;border-top-color:var(--text-color)}
+.bs-hero[data-hero="split"] .bs-hero-media{border:1px solid var(--text-color)}
+@media (min-width:900px){
+.bs-hero[data-hero="split"] .bs-hero-copy,.bs-hero.bs-hero-solid .bs-hero-copy{text-align:left}
+.bs-hero[data-hero="split"] .bs-h1,.bs-hero.bs-hero-solid .bs-h1{text-align:center}
+.bs-hero[data-hero="split"] .bs-sub,.bs-hero.bs-hero-solid .bs-sub{margin-left:0;margin-right:0}
+.bs-hero[data-hero="split"] .bs-cta-row,.bs-hero.bs-hero-solid .bs-cta-row{justify-content:flex-end}
+.bs-about .bs-wrap:not(.bs-has-photo) .bs-about-body{columns:2;column-gap:clamp(2rem,4vw,3.5rem);column-rule:1px solid var(--line-strong)}
+.bs-about .bs-wrap:not(.bs-has-photo) .bs-about-body p{break-inside:avoid}
+.bs-about .bs-wrap:not(.bs-has-photo) .bs-about-facts{column-span:all}
+}
+.bs-section.bs-alt{background:var(--bg-color)}
+.bs-section{padding-top:0}
+.bs-section > .bs-wrap > .bs-head,.bs-about-head{padding:1.2rem 0 1.4rem;border-top:3px double var(--text-color);border-bottom:1px solid var(--text-color)}
+.bs-head{max-width:none}
+.bs-head .bs-h2{margin-bottom:0}
+.bs-head .bs-lead{margin-top:.9rem}
+.bs-head::before,.bs-about-head::before{content:"No. " counter(bs-sec,decimal-leading-zero);font-family:var(--font-body);font-size:.74rem;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--text-color);margin-bottom:.8rem}
+.bs-about-head .bs-h2{margin-bottom:0}
+.bs-about .bs-wrap.bs-has-photo{align-items:start}
+.bs-about-photo img{border:1px solid var(--text-color)}
+.bs-about-body p:first-child::first-letter{float:left;margin:.06em .12em 0 0;font-family:var(--font-heading);font-weight:var(--hw);font-size:3.3em;line-height:.8;color:var(--text-color)}
+#menu .binaapp-menu-block .bmf-price,.bs-hero-card-price{font-family:var(--font-heading);font-weight:var(--hw)}
+#menu .binaapp-menu-block .bmf-price{font-size:1.25rem}
+#menu .binaapp-menu-block .bmf-cat .bmf-rule{background:var(--text-color)}
+.bs-info-card,.bs-quote,.bs-banner,.bs-alt .bs-info-card,.bs-alt .bs-quote{background:transparent}
+.bs-faq-list{border-top-color:var(--text-color)}
+.bs-faq-item{border-bottom-color:var(--text-color)}
+.bs-marquee{padding:.7rem 0;border-top:1px solid var(--text-color);border-bottom:3px double var(--text-color)}
+.bs-marquee span{font-family:var(--font-body);font-weight:600;font-size:.76rem;line-height:1.4;letter-spacing:.2em;text-transform:uppercase}
+.bs-marquee i{width:auto;height:auto;border-radius:0;background:none;font-style:normal;font-size:.62rem;color:var(--primary-color)}
+.bs-marquee i::before{content:"\\25C6"}
+.bs-marquee-track{gap:1.5rem;padding-right:1.5rem;--marquee-s:60s}
+/* the closing band is set in ink */
+.bs-section.bs-contact{--band-bg:var(--text-color);--band-fg:var(--bg-color);--band-muted:var(--bg-color);--band-btn-bg:var(--bg-color);--band-btn-fg:var(--text-color);--band-line:var(--bg-color);--band-rule:var(--bg-color);padding-top:clamp(5rem,12vw,10rem);background:var(--text-color);color:var(--bg-color)}
+.bs-contact > .bs-wrap > .bs-head{padding:0;border:0}
+.bs-contact .bs-head::before{color:var(--band-fg)}
+.bs-contact .bs-btn-ghost{border-color:var(--band-fg)}
+.bs-contact .bs-h2{font-size:calc(var(--h1) * .8)}
+""".replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\2192"))
+
+_SPRINT_CSS = """
+/* sprint: slanted capitals, a hazard stripe, slanted buttons */
+h1,h2,.bs-brand,.bs-marquee span,.bs-fact strong,#menu .binaapp-menu-block .bmf-cat h3,.bs-footer-word span{font-style:italic}
+.bs-footer-word span{padding-right:.12em}
+.bs-nav .bs-wrap{border-radius:6px}
+@media (max-width:639px){.bs-nav .bs-wrap{border-radius:6px}}
+.bs-drawer summary{border-radius:4px}
+.bs-nav-links a,.bs-drawer-panel a.bs-drawer-link{font-family:var(--font-label);font-size:.78rem;font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+.bs-nav-links a{border-radius:4px}
+.bs-btn{border-width:1px;font-family:var(--font-label);font-size:.84rem;font-weight:500;letter-spacing:.05em;text-transform:uppercase}
+.bs-btn-primary,.bs-btn-wa{padding:.8rem 1.9rem;border:0;clip-path:polygon(.85rem 0,100% 0,calc(100% - .85rem) 100%,0 100%)}
+.bs-btn-primary:focus-visible,.bs-btn-wa:focus-visible{clip-path:none;outline:2px solid currentColor;outline-offset:2px}
+.bs-nav .bs-btn{padding:.5rem 1.4rem}
+__ARROW_RULE__.bs-kicker{font-family:var(--font-label)}
+.bs-kicker::before{width:1.3rem;height:.5rem;border-radius:0;transform:skewX(-24deg)}
+.bs-hero:not([data-hero]):not(.bs-hero-solid){min-height:min(100svh,62rem)}
+.bs-hero.bs-hero-solid,.bs-hero[data-hero="split"]{background-color:var(--bg-color);background-image:repeating-linear-gradient(-55deg,var(--line) 0,var(--line) 1px,transparent 1px,transparent 2.25rem)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero-note{padding-top:1.4rem;border-top:0;background:repeating-linear-gradient(-55deg,var(--accent-fill) 0,var(--accent-fill) 6px,transparent 6px,transparent 12px) left top/100% 6px no-repeat}
+.bs-head::before,.bs-about-head::before{content:counter(bs-sec,decimal-leading-zero) "\\00a0//";color:var(--primary-color)}
+.bs-contact .bs-head::before{color:var(--band-fg)}
+.bs-info-card,.bs-quote,.bs-banner{border-left:3px solid var(--accent-fill)}
+#menu .binaapp-menu-block .bmf-price,.bs-hero-card-price{font-family:var(--font-label);font-weight:500}
+.bs-info-row strong,.bs-hero-card-title{font-family:var(--font-label);font-weight:500}
+.bs-marquee{padding:clamp(.6rem,1.4vw,1rem) 0;background:var(--accent-fill);color:var(--on-accent-fill);border:0}
+.bs-marquee span{font-size:clamp(1.7rem,1rem + 3vw,3.6rem);line-height:1.05}
+.bs-marquee i{width:clamp(1.4rem,3vw,2.6rem);height:clamp(.45rem,1vw,.8rem);border-radius:0;background:currentColor;transform:skewX(-24deg)}
+.bs-marquee-track{--marquee-s:26s}
+.bs-contact .bs-h2{font-size:calc(var(--h1) * .8)}
+""".replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\00BB"))
+
+_BLOCK_CSS = """
+/* block: the page as coloured tiles */
+body{--gap:clamp(.4rem,1vw,.75rem)}
+.bs-hero,.bs-section,.bs-marquee,.bs-strip,.bs-footer{margin:var(--gap) var(--gap) 0;border-radius:var(--radius-lg)}
+.bs-hero,.bs-section,.bs-footer{overflow:hidden}
+.bs-strip{border:0}
+.bs-footer{margin-bottom:var(--gap)}
+.bs-section,.bs-section.bs-alt{background:var(--surface-color)}
+.bs-promo,.bs-banners{padding-top:var(--gap)}
+.bs-promo .bs-wrap,.bs-banners .bs-wrap{max-width:none;padding:0 var(--gap)}
+.bs-promo-card{background:var(--primary-color);color:var(--on-primary)}
+.bs-promo .bs-btn-wa{background:var(--on-primary);color:var(--primary-color);border-color:var(--on-primary)}
+.bs-banner{border-radius:var(--radius-lg)}
+/* the hero and the closing band are set on the accent; the story on the brand colour */
+.bs-hero.bs-hero-solid,.bs-hero[data-hero="split"]{--text-color:var(--promo-fg);--text-muted:var(--promo-fg);--primary-color:var(--promo-fg);--line:var(--promo-fg);--line-strong:var(--promo-fg);background:var(--promo-bg);color:var(--promo-fg)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero[data-hero="split"] .bs-btn-wa,.bs-hero.bs-hero-solid .bs-btn-wa{background:var(--promo-fg);color:var(--promo-bg);border-color:var(--promo-fg)}
+.bs-kicker::before{background:currentColor}
+.bs-hero[data-hero="split"] .bs-hero-media{border-radius:var(--radius)}
+.bs-hero:not([data-hero]):not(.bs-hero-solid){min-height:min(calc(100svh - 2 * var(--gap)),62rem)}
+.bs-section.bs-about{--text-color:var(--band-fg);--text-muted:var(--band-muted);--primary-color:var(--band-fg);--line-strong:var(--band-line);background:var(--band-bg);color:var(--band-fg)}
+.bs-about-body p:first-child{font-size:clamp(1.3rem,1.05rem + 1.3vw,2.1rem);line-height:1.35}
+.bs-section.bs-contact{--band-fg:var(--promo-fg);--band-muted:var(--promo-fg);--band-btn-bg:var(--promo-fg);--band-btn-fg:var(--promo-bg);--band-line:var(--promo-fg);--band-rule:var(--promo-fg);background:var(--promo-bg);color:var(--promo-fg)}
+.bs-contact .bs-h2{font-size:calc(var(--h1) * .8)}
+.bs-head::before,.bs-about-head::before{content:counter(bs-sec,decimal-leading-zero);display:inline-flex;align-items:center;justify-content:center;width:max-content;min-width:2.4rem;height:2.4rem;padding:0 .7rem;border-radius:999px;background:var(--primary-color);color:var(--on-primary);font-weight:700;letter-spacing:.02em}
+.bs-about-head::before{background:var(--band-fg);color:var(--band-bg)}
+.bs-contact .bs-head::before{margin-left:auto;margin-right:auto;background:var(--promo-fg);color:var(--promo-bg)}
+#menu .binaapp-menu-block .bmf-card,.bs-info-card,.bs-quote,.bs-section .bs-soon-list li{background:var(--bg-color)}
+.bs-cats{background:var(--surface-color)}
+#menu .binaapp-menu-block .bmf-price{font-family:var(--font-heading);font-weight:var(--hw);font-size:1.3rem;letter-spacing:0}
+.bs-marquee{background:var(--primary-color);color:var(--on-primary);border:0}
+.bs-marquee span{font-size:clamp(1.9rem,1rem + 3.6vw,4.25rem)}
+.bs-marquee i{background:currentColor}
+/* the sticker: the name turning round its initial */
+.bs-seal{position:absolute;z-index:3;width:clamp(6rem,11vw,9rem);aspect-ratio:1/1;border-radius:50%;background:var(--promo-fg);color:var(--promo-bg);pointer-events:none;transform:rotate(-8deg)}
+.bs-seal svg{display:block;width:100%;height:100%;overflow:visible}
+.bs-seal-bg{fill:none}
+.bs-seal-core{fill:none;stroke:currentColor;stroke-width:2}
+.bs-seal-ring{transform-box:fill-box;transform-origin:center;animation:bs-spin 24s linear infinite}
+.bs-seal-ring text{font-family:var(--font-body);font-weight:700;letter-spacing:.06em;text-transform:uppercase;fill:currentColor}
+.bs-seal-initial{font-family:var(--font-heading);font-weight:var(--hw);font-size:44px;fill:currentColor}
+.bs-hero[data-hero="split"] .bs-hero-figure{position:relative}
+.bs-hero[data-hero="split"] .bs-seal{right:.75rem;top:-1.5rem}
+.bs-hero:not([data-hero]) > .bs-seal{right:var(--gutter);top:6.5rem}
+.bs-hero.bs-hero-solid > .bs-seal{display:none}
+@media (min-width:900px){
+.bs-hero[data-hero="split"] .bs-seal{right:2rem;top:-3rem}
+.bs-hero.bs-hero-solid:has(.bs-wrap:not(.bs-has-card)) > .bs-seal{display:block;right:7%;top:auto;bottom:14%;width:clamp(9rem,15vw,13rem)}
+}
+"""
+
+_QUIET_CSS = """
+/* quiet: small type, wide margins, nothing loud */
+.bs-wrap{max-width:80rem}
+.bs-nav{border-bottom:0}
+.bs-brand{font-size:1rem;letter-spacing:0}
+.bs-nav-links{font-weight:400;font-size:.875rem}
+.bs-nav-links a{padding:.4rem .7rem}
+@media (hover:hover){.bs-nav-links a:hover{background:transparent;text-decoration:underline;text-underline-offset:.3em}}
+.bs-drawer summary{border-width:1px}
+.bs-h1{max-width:22ch}
+.bs-hero .bs-h1.bs-h1-long{max-width:30ch}
+.bs-hero.bs-hero-solid .bs-h1{max-width:22ch}
+.bs-sub{max-width:30rem;font-size:1rem;line-height:1.6}
+.bs-lead{font-size:1rem}
+.bs-kicker{gap:0;font-family:var(--font-body);font-weight:400;font-size:.85rem;letter-spacing:.02em;text-transform:none}
+.bs-kicker::before{display:none}
+.bs-btn{min-height:2.875rem;padding:.6rem 1.25rem;border-width:1px;font-size:.9rem;font-weight:500}
+.bs-btn-primary,.bs-btn-wa{padding:.6rem 1.25rem}
+.bs-btn-primary::after,.bs-btn-wa::after{display:none}
+.bs-btn svg{width:1.05rem;height:1.05rem}
+.bs-btn-ghost,.bs-btn-ghost.bs-on-dark,.bs-contact .bs-btn-ghost,.bs-hero.bs-hero-solid .bs-btn-ghost.bs-on-dark,.bs-hero[data-hero="split"] .bs-btn-ghost.bs-on-dark{padding-left:0;padding-right:0;border-color:transparent;background:transparent;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.35em}
+@media (hover:hover){.bs-btn-ghost:hover,.bs-btn-ghost.bs-on-dark:hover,.bs-contact .bs-btn-ghost:hover{border-color:transparent;background:transparent;text-decoration-thickness:2px}}
+.bs-cta-row{gap:.5rem 1.75rem}
+.bs-hero.bs-hero-solid{background:var(--bg-color)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero.bs-hero-solid .bs-wrap,.bs-hero[data-hero="split"] .bs-wrap{padding-top:clamp(3rem,8vw,7rem);padding-bottom:clamp(3rem,8vw,7rem)}
+.bs-hero[data-hero="split"] .bs-kicker,.bs-hero.bs-hero-solid .bs-kicker{color:var(--text-muted)}
+.bs-hero-note{font-family:var(--font-body)}
+.bs-hero-card{padding:0;background:transparent;border:0;border-top:1px solid var(--line-strong);border-radius:0}
+.bs-hero-card-title{margin:1rem 0 0;font-weight:500;letter-spacing:.06em}
+.bs-hero-card-name{font-family:var(--font-body);font-weight:500;font-size:1rem;letter-spacing:0}
+@media (min-width:900px){
+.bs-hero[data-hero="split"] .bs-wrap{align-items:end}
+.bs-hero[data-hero="split"] .bs-hero-figure{width:100%;max-width:30rem;margin-left:auto}
+}
+.bs-section{border-top:1px solid var(--line)}
+.bs-section.bs-alt,.bs-section.bs-contact{background:var(--bg-color)}
+.bs-fact strong{font-size:clamp(1.4rem,1.2rem + .8vw,1.9rem)}
+#menu .binaapp-menu-block .bmf-cat h3{font-size:clamp(1.15rem,1.05rem + .5vw,1.4rem);line-height:1.25}
+#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card{background:transparent;border:0}
+#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card .bmf-body{padding:1rem 0 1.25rem}
+#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card img{border-bottom:0}
+#menu .binaapp-menu-block .bmf-name{font-weight:500}
+#menu .binaapp-menu-block .bmf-price{font-weight:500}
+.bs-info-card,.bs-quote,.bs-banner{background:transparent;border:0;border-top:1px solid var(--line-strong);border-radius:0;padding-left:0;padding-right:0}
+.bs-alt .bs-info-card,.bs-alt .bs-quote{background:transparent}
+.bs-info-row strong{font-weight:500;letter-spacing:.06em}
+.bs-footer .bs-brand{font-size:1.05rem}
+"""
+
+_RAW_CSS = """
+/* raw: ink boxes, a ticker in ink, nothing softened */
+.bs-nav{background:var(--bg-color);border-bottom:2px solid var(--text-color);-webkit-backdrop-filter:none;backdrop-filter:none}
+.bs-nav-links a,.bs-drawer-panel a.bs-drawer-link{font-family:var(--font-label);font-size:.78rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase}
+.bs-nav-links a{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.3em}
+@media (hover:hover){.bs-nav-links a:hover{background:var(--text-color);color:var(--bg-color)}}
+.bs-drawer summary{border:2px solid var(--text-color)}
+.bs-btn{border:2px solid var(--text-color);font-family:var(--font-label);font-size:.84rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase}
+.bs-btn-primary,.bs-btn-wa{padding:.8rem 1.3rem;border-color:var(--text-color)}
+.bs-btn-ghost{background:var(--bg-color);border-color:var(--text-color)}
+.bs-hero .bs-btn-wa,.bs-hero .bs-btn-ghost.bs-on-dark{border-color:#fff}
+.bs-hero .bs-btn-ghost.bs-on-dark{background:rgba(0,0,0,.4)}
+.bs-hero[data-hero="split"] .bs-btn-wa,.bs-hero.bs-hero-solid .bs-btn-wa{border-color:var(--text-color)}
+.bs-hero.bs-hero-solid .bs-btn-ghost.bs-on-dark,.bs-hero[data-hero="split"] .bs-btn-ghost.bs-on-dark{background:var(--bg-color);border-color:var(--text-color)}
+.bs-contact .bs-btn-wa,.bs-contact .bs-chat-open,.bs-contact .bs-btn-ghost{border-color:var(--band-fg)}
+.bs-contact .bs-btn-ghost{background:transparent}
+.bs-promo .bs-btn-wa{border-color:var(--promo-fg)}
+@media (hover:hover){.bs-btn-ghost:hover{background:var(--text-color);color:var(--bg-color)}.bs-contact .bs-btn-ghost:hover{background:var(--band-fg);color:var(--band-bg)}}
+__ARROW_RULE__.bs-kicker{font-family:var(--font-label)}
+.bs-kicker::before{width:.7rem;height:.7rem;border-radius:0;background:var(--primary-color)}
+.bs-hero.bs-hero-solid,.bs-hero[data-hero="split"]{background:var(--bg-color)}
+.bs-hero.bs-hero-solid::before{display:none}
+.bs-hero[data-hero="split"] .bs-wrap,.bs-hero.bs-hero-solid .bs-wrap{padding-top:clamp(2.5rem,6vw,5rem)}
+.bs-hero[data-hero="split"] .bs-hero-media{border:2px solid var(--text-color)}
+.bs-hero-note{border-top:2px solid var(--text-color)}
+.bs-hero:not([data-hero]):not(.bs-hero-solid) .bs-hero-note{border-top-color:#fff}
+.bs-section,.bs-strip,.bs-footer{border-top:2px solid var(--text-color)}
+.bs-strip{border-bottom:0}
+.bs-section.bs-alt{background:var(--bg-color)}
+.bs-head::before,.bs-about-head::before{content:counter(bs-sec,decimal-leading-zero);width:max-content;padding:.25rem .55rem;background:var(--text-color);color:var(--bg-color);letter-spacing:.06em}
+.bs-contact .bs-head::before{margin-left:auto;margin-right:auto;background:var(--band-fg);color:var(--band-bg)}
+.bs-cats a{border:2px solid var(--text-color)}
+.bs-soon-list li{border:2px dashed var(--text-color)}
+#menu .binaapp-menu-block .bmf-cat .bmf-rule{height:2px;background:var(--text-color)}
+#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card img{border-bottom:2px solid var(--text-color)}
+#menu .binaapp-menu-block .bmf-list .bmf-card,#menu .binaapp-menu-block .bmf-list .bmf-card.bmf-signature{border:0;border-bottom:2px solid var(--text-color)}
+#menu .binaapp-menu-block .bmf-price,.bs-hero-card-price{font-family:var(--font-label);font-weight:500}
+.bs-info-row strong,.bs-hero-card-title{font-family:var(--font-label);font-weight:500}
+.bs-info-row a{text-decoration:underline;text-underline-offset:.25em}
+.bs-about-photo img,.bs-gal-item{border:2px solid var(--text-color)}
+.bs-about-facts{border-top:2px solid var(--text-color)}
+.bs-faq-list{border-top:2px solid var(--text-color)}
+.bs-faq-item{border-bottom:2px solid var(--text-color)}
+.bs-promo-card{border:2px solid var(--text-color)}
+.bs-marquee{padding:.7rem 0;background:var(--text-color);color:var(--bg-color);border:0}
+.bs-marquee span{font-family:var(--font-label);font-weight:500;font-size:.9rem;line-height:1.4;letter-spacing:.08em;text-transform:uppercase}
+.bs-marquee i{width:auto;height:auto;border-radius:0;background:none;font-style:normal;font-family:var(--font-label);font-size:.9rem;line-height:1.4}
+.bs-marquee i::before{content:"\\2731"}
+.bs-marquee-track{gap:1.5rem;padding-right:1.5rem;--marquee-s:36s}
+.bs-contact .bs-h2{font-size:calc(var(--h1) * .8)}
+""".replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\2197"))
+
+
 _LOOK_CSS = {
     "grand": _PILL_NAV_CSS + _STACKED_HERO_CSS + _GRAND_CSS,
     "atelier": _PILL_NAV_CSS + _ATELIER_CSS,
     "lab": _PILL_NAV_CSS + _STACKED_HERO_CSS + _LAB_CSS,
     "console": _STACKED_HERO_CSS + _CONSOLE_CSS,
     "index": _PILL_NAV_CSS + _STACKED_HERO_CSS + _INDEX_CSS,
+    "resort": _RESORT_CSS,
+    "gazette": _STACKED_HERO_CSS + _GAZETTE_CSS,
+    "sprint": _PILL_NAV_CSS + _STACKED_HERO_CSS + _SPRINT_CSS,
+    "block": _PILL_NAV_CSS + _STACKED_HERO_CSS + _BLOCK_CSS,
+    "quiet": _QUIET_CSS,
+    "raw": _STACKED_HERO_CSS + _RAW_CSS,
 }
 
 
@@ -354,7 +750,10 @@ def _esc(text: Any) -> str:
 
 #: A band needs enough characters in each half to be wider than a wide
 #: screen, or the loop shows a gap.
-_BAND_MIN_CHARS = {"index": 26, "grand": 48, "atelier": 70, "console": 220}
+_BAND_MIN_CHARS = {
+    "index": 26, "grand": 48, "atelier": 70, "console": 220,
+    "resort": 200, "gazette": 220, "sprint": 60, "block": 56, "raw": 220,
+}
 _BAND_MAX_WORDS = 7
 _BAND_WORD_MAX = 32
 
@@ -375,7 +774,7 @@ def band_words(spec: SiteSpec) -> List[str]:
 
 def render_band(spec: SiteSpec, variant: str) -> str:
     """The band under the hero. ``index`` shows the name alone, as a
-    wordmark; ``lab`` has no band."""
+    wordmark; ``lab`` and ``quiet`` have no band."""
     if variant not in _BAND_MIN_CHARS:
         return ""
     words = band_words(spec)
