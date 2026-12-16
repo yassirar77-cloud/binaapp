@@ -2042,6 +2042,7 @@ async def run_generation_task(
     is_24h: bool = False,
     testimonials: Optional[list] = None,
     promo_text: Optional[str] = None,
+    requested_subdomain: Optional[str] = None,
 ):
     """Generate website - SIMPLE VERSION with guaranteed completion"""
 
@@ -2888,6 +2889,18 @@ async def run_generation_task(
                     f"user_id={_persist_uid} status=pending_payment "
                     f"html_chars={len(html)} job_id={job_id}"
                 )
+                # The address the merchant asked for goes with the draft, so
+                # publishing it later (My Projects, Claude) offers that
+                # address instead of one of their other sites. Its own write:
+                # the column is migration 044, and a database without it must
+                # still keep the draft.
+                if requested_subdomain:
+                    try:
+                        supabase.table("websites").update(
+                            {"requested_subdomain": requested_subdomain}
+                        ).eq("id", generated_website_id).execute()
+                    except Exception as _sub_err:
+                        logger.warning(f"🌐 Draft requested_subdomain not saved (migration 044?): {_sub_err}")
                 # The merchant's items go with the draft, so a regeneration
                 # of this site starts from the same menu it was built from.
                 try:
@@ -3026,7 +3039,17 @@ def _input_payload_for_job(body: dict) -> dict:
         "payment": payment,
         "delivery": body.get("delivery"),
         "is_24h": body.get("is_24h"),
+        # The address asked for at generation (MCP): publish offers it.
+        "requested_subdomain": _requested_subdomain(body),
     }
+
+
+def _requested_subdomain(body: dict) -> Optional[str]:
+    """The site address a generation request asked for, cleaned, or None."""
+    from app.services.draft_replace import clean_subdomain, subdomain_unusable
+
+    clean = clean_subdomain((body or {}).get("requested_subdomain"))
+    return clean if len(clean) >= 2 and not subdomain_unusable(clean) else None
 
 
 def _coerce_testimonials(raw) -> list:
@@ -3801,6 +3824,7 @@ MANDATORY REQUIREMENTS:
         is_24h=is_24h,
         testimonials=supplied_testimonials,
         promo_text=promo_text,
+        requested_subdomain=_requested_subdomain(body),
     ))
 
     logger.info(f"🚀 Job started: {job_id}")
@@ -4300,6 +4324,7 @@ async def publish_website(
     # live row, its menu and business fields); the client's own fields are
     # ignored. See app/services/draft_replace.py.
     draft_replaces_other_site = False
+    draft_takes_own_subdomain = False
     if body.get("draft_id") and body.get("replace_website_id"):
         if not supabase:
             return JSONResponse(status_code=500, content={"success": False, "error": "Database not configured"})
@@ -4319,6 +4344,29 @@ async def publish_website(
         website_id = body["website_id"]
         features = body.get("features") or {}
         delivery = body.get("delivery") or None
+        menu_items_payload = body.get("menu_items") or []
+    # The same dialog's other choice: the draft goes live on an address of
+    # its OWN (draft_id + subdomain, no site to replace). The draft row is
+    # promoted in place, and counts as a new website below.
+    elif body.get("draft_id"):
+        if not supabase:
+            return JSONResponse(status_code=500, content={"success": False, "error": "Database not configured"})
+        from app.services.draft_replace import resolve_own_subdomain_request
+        _fields, _refusal = resolve_own_subdomain_request(
+            supabase, user_id, str(body.get("draft_id")), body.get("subdomain"),
+        )
+        if _refusal:
+            return JSONResponse(status_code=_refusal[0], content=_refusal[1])
+        _site_domain = body.get("site_domain")
+        # Everything comes from the draft row; only the address is the client's.
+        body = {**_fields, **({"site_domain": _site_domain} if _site_domain else {})}
+        draft_takes_own_subdomain = True
+        html_content = body["html_content"]
+        subdomain = body["subdomain"]
+        project_name = body["project_name"]
+        website_id = body["website_id"]
+        features = {}
+        delivery = None
         menu_items_payload = body.get("menu_items") or []
 
     # EMAIL VERIFICATION GATE: publishing requires a verified email.
@@ -4424,8 +4472,10 @@ async def publish_website(
         # the embedded id back out of the HTML and reuse that row. Promotion is
         # still a first publish, so it runs check_limit + increment_usage below
         # (drafts are excluded from the quota count until they go live here).
-        is_promotion = False
-        if supabase and html_content and user_id and user_id not in ("anonymous", "demo-user", "guest"):
+        # A draft published to its own subdomain from My Projects names its
+        # row outright (website_id IS the draft): a promotion by definition.
+        is_promotion = draft_takes_own_subdomain
+        if not is_promotion and supabase and html_content and user_id and user_id not in ("anonymous", "demo-user", "guest"):
             _embedded_id = _extract_embedded_website_id(html_content)
             if _embedded_id and _embedded_id != website_id:
                 try:
@@ -5293,6 +5343,11 @@ async def check_subdomain(subdomain: str):
 
     if len(subdomain) < 2:
         return {"available": False, "error": "Subdomain too short (min 2 characters)"}
+
+    # www, api, ... and the draft-<id> placeholder never serve a site.
+    from app.services.draft_replace import subdomain_unusable
+    if subdomain_unusable(subdomain):
+        return {"available": False, "subdomain": subdomain}
 
     try:
         existing = supabase.table("websites").select("id").eq("subdomain", subdomain).execute()

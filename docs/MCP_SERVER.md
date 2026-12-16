@@ -53,15 +53,27 @@ then `/mcp` inside Claude Code to sign in.
 | `get_website` | One site (no HTML) | `GET /api/v1/websites/{id}` |
 | `check_subdomain` | Is `name.binaapp.my` free | `GET /api/subdomain/check/{name}` |
 | `review_brief` | What the brief is missing; questions to ask. Free | `POST /api/generate/listen` |
-| `start_website_generation` | Start a draft. Uses plan quota | `POST /api/generate/start` |
-| `get_generation_status` | Progress, then a preview link | `GET /api/generate/status/{job}` |
-| `publish_website` | Put the draft live. Uses a website slot | `POST /api/publish` |
+| `start_website_generation` | Start a draft, with the address (`subdomain`) it will be published on. Uses plan quota | `POST /api/generate/start` |
+| `get_generation_status` | Progress, then a preview link, the draft's own address and a page to publish it on | `GET /api/generate/status/{job}` |
+| `publish_website` | Put the draft live on its own address. Uses a website slot | `POST /api/publish` |
 | `update_whatsapp_number` | Change the WhatsApp number. Free | `PATCH /api/v1/websites/{id}/contact` |
 
 Every tool calls the endpoint the dashboard calls, in-process, with a
 five-minute BinaApp token minted for that one call. Plan limits, generation
 rate limits, ownership checks, the email-verification gate and the publish
 guards therefore apply unchanged; the MCP module decides none of them.
+
+**A draft's own address.** Each new site is published to a subdomain of
+its own. The address agreed with the merchant is passed to
+`start_website_generation` and saved on the draft
+(`websites.requested_subdomain`); `get_generation_status` returns it as
+`suggested_subdomain`, with `publish_page_url`
+(`/my-projects?publish=<draft id>`), where the merchant can publish the
+draft themselves. That dialog offers "Subdomain baharu" (the draft's own
+address, the default) or "Ganti laman langsung" (replace one of their live
+sites, the default only when a live site has the same business name).
+`publish_website` uses the saved address when called without `subdomain`,
+and never takes over a live site unless `replace_existing` is set.
 
 Not included yet: image upload (sites are built with AI images or none),
 the delivery system, regenerating an existing site, and free-form AI edits.

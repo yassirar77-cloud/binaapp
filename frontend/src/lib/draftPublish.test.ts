@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   canPublishToSubdomain,
+  cleanSubdomainInput,
+  defaultMode,
   defaultTarget,
   draftFromQuery,
+  newSubdomainNote,
+  newSubdomainPublishBody,
+  ownLiveSiteOn,
   publishLink,
   publishableDrafts,
   liveTargets,
+  sameBusinessTarget,
+  slugFromName,
+  subdomainCandidates,
+  subdomainFormatError,
+  suggestedSubdomain,
   replaceErrorMessage,
   replacePublishBody,
   replaceWarning,
@@ -24,11 +34,46 @@ describe('draftPublish', () => {
     expect(liveTargets(sites).map((s) => s.id)).toEqual(['3103bded', 'x2'])
   })
 
-  it('shows the button only on a replaceable draft when a live site exists', () => {
+  it('shows the button on a generated draft, with or without a live site', () => {
     expect(canPublishToSubdomain(draft, [live, draft])).toBe(true)
     expect(canPublishToSubdomain(plainDraft, [live, plainDraft])).toBe(false)
-    expect(canPublishToSubdomain(draft, [draft])).toBe(false)
+    expect(canPublishToSubdomain(draft, [draft])).toBe(true) // its own subdomain needs no live site
     expect(canPublishToSubdomain(live, [live])).toBe(false)
+  })
+
+  it('gives a draft for a new business its own subdomain, not a live site to replace', () => {
+    // Maison Dahlia Couture, built from Claude, was offered only
+    // "replace nasi-kandar-majid.binaapp.my".
+    const couture: SiteRow = { ...draft, id: 'da0afe91', business_name: 'Maison Dahlia Couture' }
+    expect(defaultMode(couture, [other, live])).toBe('new')
+    expect(sameBusinessTarget(couture, [other, live])).toBeNull()
+    expect(suggestedSubdomain(couture)).toBe('maison-dahlia-couture')
+    expect(suggestedSubdomain({ ...couture, suggested_subdomain: 'maisondahlia' })).toBe('maisondahlia')
+    expect(newSubdomainPublishBody('da0afe91', 'maisondahlia')).toEqual({ draft_id: 'da0afe91', subdomain: 'maisondahlia' })
+    expect(newSubdomainNote(couture, 'maisondahlia')).toBe(
+      'Draf "Maison Dahlia Couture" akan diterbitkan sebagai laman baharu di maisondahlia.binaapp.my. Laman anda yang lain tidak berubah.',
+    )
+  })
+
+  it('still defaults to replacing when the same business is already live', () => {
+    expect(defaultMode(draft, [other, live])).toBe('replace')
+    expect(sameBusinessTarget({ ...draft, business_name: '  ayam gepuk  PANGLIMA ' }, [other, live])?.id).toBe('3103bded')
+    expect(defaultMode(draft, [])).toBe('new')
+  })
+
+  it('makes and checks subdomains', () => {
+    expect(slugFromName('Kopi Seksyen Tujuh')).toBe('kopi-seksyen-tujuh')
+    expect(slugFromName("  Kak Yah's Kitchen & Café!  ")).toBe('kak-yah-s-kitchen-cafe')
+    expect(slugFromName('***')).toBe('')
+    expect(cleanSubdomainInput('Maison Dahlia_Couture!')).toBe('maisondahliacouture')
+    expect(subdomainCandidates('kopi')).toEqual(['kopi', 'kopi-2', 'kopi-3'])
+    expect(subdomainCandidates('')).toEqual([])
+    expect(subdomainFormatError('kopi-7')).toBe('')
+    expect(subdomainFormatError('k')).not.toBe('')
+    expect(subdomainFormatError('-kopi')).not.toBe('')
+    expect(subdomainFormatError('kopi-')).not.toBe('')
+    expect(ownLiveSiteOn('agp', [live, other, draft])?.id).toBe('3103bded')
+    expect(ownLiveSiteOn('baharu', [live, other, draft])).toBeNull()
   })
 
   it('pre-selects the live site with the same business name', () => {
@@ -59,7 +104,7 @@ describe('draftPublish', () => {
     expect(publishLink('a1df9b79')).toBe('/my-projects?publish=a1df9b79')
     expect(draftFromQuery('?publish=a1df9b79', sites)?.id).toBe('a1df9b79')
     expect(draftFromQuery('?publish=d3', sites)).toBeNull()
-    expect(draftFromQuery('?publish=a1df9b79', [draft])).toBeNull() // no live site to replace
+    expect(draftFromQuery('?publish=a1df9b79', [draft])?.id).toBe('a1df9b79') // no live site needed
     expect(draftFromQuery('', sites)).toBeNull()
   })
 })

@@ -1,12 +1,14 @@
-"""'Terbitkan ke subdomain': publish one of my drafts over one of my live
-sites — swap the live page, never create a second row, never promote the
-draft, never charge the quota."""
+"""'Terbitkan ke subdomain': publish one of my drafts from My Projects.
+
+Over one of my live sites: swap the live page, never create a second row,
+never promote the draft, never charge the quota. To a subdomain of its own:
+promote the draft row itself, as a new website (quota checked and counted)."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.draft_replace import resolve_replace_request
+from app.services.draft_replace import resolve_own_subdomain_request, resolve_replace_request
 
 USER = "u-1"
 DRAFT_ID = "a1df9b79-abc4-4ea2-a0e5-40d81bdff709"
@@ -21,21 +23,21 @@ DRAFT_HTML = (
 
 class _Table:
     def __init__(self, rows):
-        self.rows, self._id = rows, None
+        self.rows, self._col, self._val = rows, "id", None
 
     def select(self, *a, **k):
         return self
 
     def eq(self, col, val):
-        self._id = val
+        self._col, self._val = col, val
         return self
 
     def limit(self, n):
         return self
 
     def execute(self):
-        row = self.rows.get(self._id)
-        return MagicMock(data=[row] if row else [])
+        found = [r for r in self.rows.values() if r.get(self._col) == self._val]
+        return MagicMock(data=found[:1])
 
 
 class _Supa:
@@ -156,8 +158,34 @@ class TestListedDrafts:
         return {"id": f"w{i}", "status": status, "subdomain": sub or f"draft-w{i}", "business_name": "AGP",
                 "created_at": f"2026-11-0{i}T10:00:00+00:00"}
 
-    def test_user_without_a_live_site_sees_no_generated_drafts(self, client, auth_headers):
-        assert self._list(client, auth_headers, [self._row(1, "pending_payment")]) == []
+    def test_free_user_without_a_live_site_sees_no_generated_drafts(self, client, auth_headers):
+        with patch("app.services.plan_features.can_publish_subdomain", new=AsyncMock(return_value=False)):
+            assert self._list(client, auth_headers, [self._row(1, "pending_payment")]) == []
+
+    def test_user_who_can_publish_sees_drafts_without_a_live_site(self, client, auth_headers):
+        # A paid account whose first site was built from Claude: nothing is
+        # live yet, and the draft must still be there to publish.
+        with patch("app.services.plan_features.can_publish_subdomain", new=AsyncMock(return_value=True)):
+            out = self._list(client, auth_headers, [self._row(1, "pending_payment")])
+        assert [w["id"] for w in out] == ["w1"] and out[0]["replaceable_draft"] is True
+
+    def test_a_draft_carries_the_address_to_offer(self, client, auth_headers):
+        rows = [self._row(1, "published", "nasi-kandar-majid"), self._row(2, "pending_payment"),
+                self._row(3, "pending_payment")]
+        rows[1].update(business_name="Maison Dahlia Couture")
+        rows[2].update(business_name="Kopi Seksyen Tujuh", requested_subdomain="KopiSeksyen7")
+        out = {w["id"]: w for w in self._list(client, auth_headers, rows)}
+        assert out["w2"]["suggested_subdomain"] == "maison-dahlia-couture"  # from the name
+        assert out["w3"]["suggested_subdomain"] == "kopiseksyen7"  # the one asked for at generation
+        assert out["w1"]["suggested_subdomain"] is None  # a live site has its address already
+
+    def test_list_still_works_without_the_newer_columns(self, client, auth_headers):
+        # Migration 044 / 061 not applied: the fuller selects come back None.
+        get = AsyncMock(side_effect=[None, None, [self._row(1, "published", "agp")]])
+        with patch("app.api.v1.endpoints.websites.supabase_service.get_user_websites", new=get):
+            resp = client.get("/api/v1/websites/", headers=auth_headers)
+        assert resp.status_code == 200 and [w["id"] for w in resp.json()] == ["w1"]
+        assert "requested_subdomain" not in get.call_args.kwargs["columns"]
 
     def test_user_with_a_live_site_sees_their_newest_drafts_flagged(self, client, auth_headers):
         rows = [self._row(1, "published", "agp")] + [self._row(i, "pending_payment") for i in range(2, 9)]
@@ -301,3 +329,129 @@ def test_endpoint_keeps_the_row_for_the_same_business(client, auth_headers, test
     for column in ("description", "business_type", "hero_image_prompt"):
         assert column not in row, column
     assert not [u for u in updates if "hero_video_url" in u]
+
+
+class TestOwnSubdomain:
+    """A draft for a NEW business (built from Claude: Maison Dahlia Couture)
+    could go live only by replacing an unrelated live site, and the dialog
+    pre-picked nasi-kandar-majid. It now takes a subdomain of its own."""
+
+    OTHER_USER_SITE = {"id": "o-1", "user_id": "someone-else", "status": "published", "subdomain": "butik",
+                       "business_name": "Butik Orang Lain"}
+
+    def _resolve(self, subdomain, rows=None):
+        with patch("app.services.menu_persistence.load_menu_items", return_value=MENU):
+            return resolve_own_subdomain_request(_Supa(rows or _rows()), USER, DRAFT_ID, subdomain)
+
+    def test_promotes_the_draft_row_on_the_new_address(self):
+        fields, err = self._resolve(" Maison-Dahlia ")
+        assert err is None
+        assert fields["website_id"] == DRAFT_ID and fields["subdomain"] == "maison-dahlia"
+        assert fields["html_content"] == DRAFT_HTML  # the page already points at its own row
+        assert fields["menu_items"] == MENU and fields["address"].startswith("No. 44-1")
+        assert fields["business_name"] == "Ayam Gepuk Panglima" and fields["description"] == "Ayam gepuk di Klang"
+        assert "replace_existing" not in fields and "replaces_other_site" not in fields
+
+    def test_my_own_live_site_is_never_taken_over_this_way(self):
+        fields, err = self._resolve("agp")
+        assert fields is None and err[0] == 409 and err[1]["error"] == "subdomain_in_use"
+        assert err[1]["existing_business_name"] == "Ayam Gepuk Panglima" and err[1]["existing_website_id"] == LIVE_ID
+
+    def test_another_merchants_address_is_taken(self):
+        rows = _rows()
+        rows["o-1"] = self.OTHER_USER_SITE
+        fields, err = self._resolve("butik", rows)
+        assert fields is None and err[0] == 409 and err[1]["error"] == "subdomain_taken"
+        assert "Butik Orang Lain" not in str(err[1])  # whose it is stays private
+
+    @pytest.mark.parametrize("subdomain,status,code", [
+        ("", 400, "invalid_subdomain"),
+        ("!", 400, "invalid_subdomain"),
+        ("www", 409, "subdomain_taken"),
+        ("draft-abc", 409, "subdomain_taken"),
+    ])
+    def test_unusable_addresses(self, subdomain, status, code):
+        fields, err = self._resolve(subdomain)
+        assert fields is None and err[0] == status and err[1]["error"] == code
+
+    @pytest.mark.parametrize("over,status,code", [
+        ({"draft": {"user_id": "someone-else"}}, 403, "publish_not_owner"),
+        ({"draft": {"status": "published"}}, 409, "publish_not_a_draft"),
+        ({"draft": {"html_content": "<p>x</p>"}}, 409, "publish_draft_empty"),
+    ])
+    def test_refusals(self, over, status, code):
+        fields, err = self._resolve("maison-dahlia", _rows(**over))
+        assert fields is None and err[0] == status and err[1]["error"] == code
+
+    def test_missing_draft(self):
+        assert self._resolve("maison-dahlia", {LIVE_ID: _rows()[LIVE_ID]})[1][0] == 404
+
+
+def _publish_own(client, auth_headers, test_user_id, check_limit, body=None):
+    supa, http = _publish_mocks(test_user_id)
+    supa.table.return_value.execute.return_value = MagicMock(
+        data=[{"id": DRAFT_ID, "user_id": test_user_id, "status": "pending_payment", "subdomain": f"draft-{DRAFT_ID}"}])
+    fields = {"html_content": DRAFT_HTML, "subdomain": "maison-dahlia", "website_id": DRAFT_ID,
+              "project_name": "Maison Dahlia Couture", "business_name": "Maison Dahlia Couture",
+              "description": "Butik couture", "business_type": "clothing", "hero_image_prompt": None, "menu_items": []}
+    increment = AsyncMock(return_value=True)
+    with (
+        patch("app.main.supabase", supa),
+        patch("app.services.draft_replace.resolve_own_subdomain_request", return_value=(fields, None)) as resolve,
+        patch("app.services.draft_replace.resolve_replace_request") as replace,
+        patch("app.main.sub_service.check_limit", new=check_limit),
+        patch("app.main.sub_service.increment_usage", new=increment),
+        patch("app.services.plan_features.can_publish_subdomain", new=AsyncMock(return_value=True)),
+        patch("app.main.supabase_service.is_email_verified", new=AsyncMock(return_value=True)),
+        patch("app.main.httpx.AsyncClient", return_value=http),
+    ):
+        resp = client.post("/api/publish", headers=auth_headers, json=body or {
+            "draft_id": DRAFT_ID, "subdomain": "maison-dahlia",
+            "html_content": "<html>client html is ignored</html>", "business_name": "Bukan Nama Ini",
+        })
+    replace.assert_not_called()
+    return resp, supa, http, resolve, increment
+
+
+def test_endpoint_publishes_the_draft_as_a_new_site(client, auth_headers, test_user_id):
+    check_limit = AsyncMock(return_value={"allowed": True})
+    resp, supa, http, resolve, increment = _publish_own(client, auth_headers, test_user_id, check_limit)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["url"] == "https://maison-dahlia.binaapp.my" and resp.json()["website_id"] == DRAFT_ID
+    assert resolve.call_args.args[2:] == (DRAFT_ID, "maison-dahlia")
+    # A first publish: it takes a website slot like any new site.
+    check_limit.assert_awaited_once()
+    increment.assert_awaited_once()
+    upserts = [c.args[0] for c in supa.table.return_value.upsert.call_args_list if c.args and isinstance(c.args[0], dict)]
+    row = next(u for u in upserts if u.get("subdomain"))
+    assert row["id"] == DRAFT_ID and row["subdomain"] == "maison-dahlia" and row["status"] == "published"
+    assert row["business_name"] == "Maison Dahlia Couture"  # from the draft row, not the client
+    assert "/websites/maison-dahlia/index.html" in str(http.post.call_args_list[0])
+    assert "client html is ignored" not in str(http.post.call_args_list[0])
+
+
+def test_endpoint_refuses_the_new_site_at_the_plan_limit(client, auth_headers, test_user_id):
+    check_limit = AsyncMock(return_value={"allowed": False, "message": "Had website dicapai."})
+    resp, supa, http, _, increment = _publish_own(client, auth_headers, test_user_id, check_limit)
+    assert resp.status_code == 403 and resp.json()["error"] == "subscription_limit_reached"
+    increment.assert_not_awaited()
+    assert not supa.table.return_value.upsert.call_args_list and not http.post.call_args_list
+
+
+def test_endpoint_returns_the_own_subdomain_refusal(client, auth_headers):
+    refusal = (409, {"success": False, "error": "subdomain_in_use", "message": "sudah digunakan"})
+    with (
+        patch("app.main.supabase", MagicMock()),
+        patch("app.services.draft_replace.resolve_own_subdomain_request", return_value=(None, refusal)),
+    ):
+        resp = client.post("/api/publish", headers=auth_headers, json={"draft_id": DRAFT_ID, "subdomain": "agp"})
+    assert resp.status_code == 409 and resp.json()["error"] == "subdomain_in_use"
+
+
+def test_generation_keeps_the_address_asked_for():
+    from app.main import _input_payload_for_job, _requested_subdomain
+
+    assert _requested_subdomain({"requested_subdomain": " Maison-Dahlia! "}) == "maison-dahlia"
+    assert _requested_subdomain({"requested_subdomain": "www"}) is None
+    assert _requested_subdomain({}) is None
+    assert _input_payload_for_job({"requested_subdomain": "kopiseksyen7"})["requested_subdomain"] == "kopiseksyen7"

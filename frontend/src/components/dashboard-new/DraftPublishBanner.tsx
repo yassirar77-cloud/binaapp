@@ -7,7 +7,8 @@
  * published rows, so a generated draft never showed there and the merchant
  * could not find where to publish it (agp, draft 258b05b9). The banner asks
  * the API (the same list My Projects uses) for publishable drafts and links
- * each to My Projects with its "Terbitkan ke subdomain" dialog open.
+ * each to My Projects with its "Terbitkan ke subdomain" dialog open, where
+ * the draft takes a subdomain of its own or replaces a live site.
  */
 
 import { useEffect, useState } from 'react'
@@ -57,7 +58,9 @@ export default function DraftPublishBanner() {
     >
       <div className="rounded-2xl border border-[#C7FF3D]/30 bg-[#C7FF3D]/[0.06] p-4">
         <h2 className="font-geist font-semibold text-sm text-white mb-1">Draf sedia diterbitkan</h2>
-        <p className="text-xs text-white/60 mb-3">Terbitkan draf ini untuk menggantikan laman langsung anda.</p>
+        <p className="text-xs text-white/60 mb-3">
+          Terbitkan setiap draf ke subdomain sendiri, atau gantikan laman langsung anda.
+        </p>
         <ul className="flex flex-col gap-2">
           {drafts.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2.5">

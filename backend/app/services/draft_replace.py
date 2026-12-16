@@ -1,5 +1,5 @@
-"""Publish a draft OVER one of the merchant's live sites ("Terbitkan ke
-subdomain").
+"""Publish a generated draft from My Projects ("Terbitkan ke subdomain"):
+to an address of its own, or OVER one of the merchant's live sites.
 
 A generation leaves a ``pending_payment`` draft row (``draft-<id>``). The
 create page can publish only the page it is holding in memory; a draft made
@@ -30,10 +30,19 @@ replace mode resolves the request server-side:
   subdomain, no promotion, no quota charge).
 
 Returns the body fields to merge, or an (HTTP status, error payload) pair.
+
+The other mode gives the draft an address of its OWN
+(``resolve_own_subdomain_request``). Replacing was the only thing the
+dialog could do, so a draft for a new business (built from Claude, say) could
+go live only by taking over an unrelated shop's page — and the dialog
+pre-picked whichever live site came first. There the draft row itself is
+promoted: same id, the address the merchant typed, and the publish counts it
+as a new website (plan limit checked, usage incremented).
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Optional, Tuple
 
 from loguru import logger
@@ -144,6 +153,98 @@ def resolve_replace_request(
         fields["address"] = ""
     logger.info(
         f"🔁 Draft {draft_id[:8]} will replace the live page on {subdomain} (row {target_id[:8]}); "
+        f"{len(menu_items)} menu item(s) carried over"
+    )
+    return fields, None
+
+
+def clean_subdomain(raw: Any) -> str:
+    """Lowercase letters, digits and hyphens; no hyphen at either end."""
+    return re.sub(r"[^a-z0-9-]", "", str(raw or "").lower().strip()).strip("-")[:63].strip("-")
+
+
+def subdomain_unusable(subdomain: str) -> bool:
+    """A name no site can be served from: a platform host (www, api, ...) or
+    the ``draft-<id>`` placeholder unpublished rows carry."""
+    from app.middleware.subdomain import RESERVED_SUBDOMAINS
+
+    return subdomain in RESERVED_SUBDOMAINS or subdomain.startswith("draft-")
+
+
+def resolve_own_subdomain_request(
+    supabase, user_id: str, draft_id: str, subdomain: Any,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Tuple[int, Dict[str, Any]]]]:
+    """The draft published to an address of its own.
+
+    (body fields, None) on success; (None, (status, payload)) on refusal.
+    The page keeps the draft's id, so widgets already point at the right row.
+    """
+    def _err(status: int, code: str, message: str, **extra):
+        return None, (status, {"success": False, "error": code, "message": message, **extra})
+
+    if not draft_id:
+        return _err(400, "publish_missing_draft", "draft_id diperlukan.")
+    clean = clean_subdomain(subdomain)
+    if len(clean) < 2:
+        return _err(
+            400, "invalid_subdomain",
+            "Subdomain mesti sekurang-kurangnya 2 aksara: huruf kecil, nombor atau tanda sempang.",
+        )
+    if subdomain_unusable(clean):
+        return _err(409, "subdomain_taken", f"Subdomain '{clean}' tidak boleh digunakan. Sila pilih nama lain.",
+                    subdomain=clean)
+    draft = _one(supabase, "websites", _DRAFT_COLUMNS, draft_id)
+    if not draft:
+        return _err(404, "publish_draft_not_found", "Draf tidak dijumpai.")
+    if draft.get("user_id") != user_id:
+        return _err(403, "publish_not_owner", "Draf ini bukan milik akaun anda.")
+    if str(draft.get("status") or "") not in DRAFT_STATUSES:
+        return _err(409, "publish_not_a_draft", "Hanya draf boleh diterbitkan ke subdomain.")
+    html = str(draft.get("html_content") or "")
+    if len(html) < 500:
+        return _err(409, "publish_draft_empty", "Draf ini tiada kandungan untuk diterbitkan.")
+
+    taken = (
+        supabase.table("websites").select("id, user_id, business_name, name, status")
+        .eq("subdomain", clean).limit(1).execute()
+    )
+    occupant = (taken.data or [None])[0]
+    if occupant and occupant.get("id") != draft_id:
+        if occupant.get("user_id") == user_id:
+            from app.services.publish_guard import occupant_name
+            return _err(
+                409, "subdomain_in_use",
+                f"Subdomain '{clean}' sudah digunakan oleh laman anda '{occupant_name(occupant) or clean}'. "
+                "Pilih nama lain, atau pilih \"Ganti laman langsung\" untuk menggantikannya.",
+                subdomain=clean, existing_business_name=occupant_name(occupant),
+                existing_website_id=occupant.get("id"),
+            )
+        return _err(409, "subdomain_taken", f"Subdomain '{clean}' sudah digunakan. Sila pilih nama lain.",
+                    subdomain=clean)
+
+    name = str(draft.get("business_name") or draft.get("name") or "").strip()
+    menu_items = []
+    try:
+        from app.services.menu_persistence import load_menu_items
+        menu_items = load_menu_items(supabase, draft_id) or []
+    except Exception as err:  # the page still has its menu; only the rows are missing
+        logger.warning(f"🆕 Draft {draft_id[:8]} menu rows not loaded: {err}")
+
+    fields: Dict[str, Any] = {
+        "html_content": html,
+        "subdomain": clean,
+        "website_id": draft_id,
+        "project_name": name or clean,
+        "business_name": name,
+        "description": draft.get("description") or None,
+        "business_type": draft.get("business_type") or None,
+        "hero_image_prompt": draft.get("hero_image_prompt") or None,
+        "menu_items": menu_items,
+    }
+    if draft.get("location_address"):
+        fields["address"] = draft["location_address"]
+    logger.info(
+        f"🆕 Draft {draft_id[:8]} will be published to its own subdomain {clean}; "
         f"{len(menu_items)} menu item(s) carried over"
     )
     return fields, None

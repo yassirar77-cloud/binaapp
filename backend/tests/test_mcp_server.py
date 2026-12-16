@@ -28,6 +28,8 @@ os.environ.setdefault("MCP_PUBLIC_URL", "http://localhost")
 REDIRECT = "https://claude.ai/api/mcp/auth_callback"
 MERCHANT = {"id": "user-1", "email": "kakyah@example.com"}
 SIGN_IN = "app.services.supabase_client.supabase_service.sign_in"
+# The draft `websites` row a finished generation is saved under.
+DRAFT_ROW_ID = "da0afe91-f9ae-4eaa-ae84-ebd5b1118eab"
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +72,8 @@ def _fake_api() -> FastAPI:
     @api.get("/api/generate/status/{job_id}")
     async def status(job_id: str, request: Request):
         _record(request)
-        return {"success": True, "status": "completed", "progress": 100, "html": "<html>draft</html>",
+        return {"success": True, "status": "completed", "progress": 100,
+                "html": f'<html>draft<div data-website-id="{DRAFT_ROW_ID}"></div></html>',
                 "visual_gate": {"passed": True, "summary": "ok"}}
 
     @api.post("/api/publish")
@@ -114,6 +117,12 @@ JOBS = {
         "html": "<html>NOT YOURS</html>", "input_payload": {"business_name": "Rahsia"},
     },
     "job-running-999": {"job_id": "job-running-999", "user_id": "user-1", "status": "processing", "html": None},
+    # Generated with the address the merchant chose.
+    "job-addr-4321": {
+        "job_id": "job-addr-4321", "user_id": "user-1", "status": "completed",
+        "html": "<html><body>Maison Dahlia Couture draft</body></html>",
+        "input_payload": {"business_name": "Maison Dahlia Couture", "requested_subdomain": "maisondahlia"},
+    },
 }
 
 
@@ -504,6 +513,7 @@ class TestTools:
             "menu_items": [{"name": "Nasi Lemak", "price": "5.50"}, {"name": "Teh Tarik"}],
             "design_brief": "hangat, kampung",
             "social_media": {"instagram": "@kakyah"},
+            "subdomain": "Kedai-KakYah",
         })
         assert result == {
             "ok": True, "job_id": "job-own-1234", "status": "processing", "already_running": False,
@@ -517,6 +527,8 @@ class TestTools:
         assert body["features"]["whatsapp"] is True and body["features"]["googleMap"] is True
         assert body["features"]["deliverySystem"] is False
         assert body["social_media"] == {"instagram": "@kakyah"}
+        # The address the merchant chose goes with the draft.
+        assert body["requested_subdomain"] == "kedai-kakyah"
         # Who is asking is the token's business, never the body's.
         assert "user_id" not in body and "email" not in body
 
@@ -526,6 +538,7 @@ class TestTools:
         })
         assert [c["path"] for c in mcp.calls] == ["/api/generate/start"]
         assert mcp.calls[-1]["body"]["hero_video"] is False
+        assert mcp.calls[-1]["body"]["requested_subdomain"] is None
 
     def test_hero_video_is_prepared_and_carried_to_publish(self, mcp):
         result = mcp.tool("start_website_generation", {
@@ -572,6 +585,32 @@ class TestTools:
         assert page.status_code == 200
         assert "Kedai Kak Yah draft" in page.text
         assert page.headers["content-security-policy"].startswith("sandbox")
+
+    def test_finished_job_offers_its_own_address_and_a_page_to_publish_on(self, mcp):
+        """Drafts built from Claude were only ever offered someone else's
+        live subdomain to replace. The status names the draft's own."""
+        result = mcp.tool("get_generation_status", {"job_id": "job-addr-4321", "wait_seconds": 0})
+        assert result["suggested_subdomain"] == "maisondahlia"
+        assert result["website_id"] == DRAFT_ROW_ID
+        assert result["publish_page_url"] == f"https://www.binaapp.my/my-projects?publish={DRAFT_ROW_ID}"
+        assert "https://maisondahlia.binaapp.my" in result["next"]
+        # No address was chosen for this one: none is invented.
+        plain = mcp.tool("get_generation_status", {"job_id": "job-own-1234", "wait_seconds": 0})
+        assert "suggested_subdomain" not in plain and "check_subdomain" in plain["next"]
+
+    def test_publish_uses_the_address_chosen_at_generation(self, mcp):
+        result = mcp.tool("publish_website", {"job_id": "job-addr-4321"})
+        assert result["ok"] and result["url"] == "https://maisondahlia.binaapp.my"
+        assert mcp.calls[-1]["body"]["subdomain"] == "maisondahlia"
+        assert mcp.calls[-1]["body"]["replace_existing"] is False
+        # An address given at publish wins.
+        mcp.tool("publish_website", {"job_id": "job-addr-4321", "subdomain": "dahlia-couture"})
+        assert mcp.calls[-1]["body"]["subdomain"] == "dahlia-couture"
+
+    def test_publish_without_any_address_asks_for_one(self, mcp):
+        result = mcp.tool("publish_website", {"job_id": "job-own-1234"})
+        assert result["ok"] is False and result["error"] == "subdomain_required"
+        assert mcp.calls == []
 
     def test_preview_link_is_for_one_job_only(self, mcp):
         result = mcp.tool("get_generation_status", {"job_id": "job-own-1234", "wait_seconds": 0})
@@ -666,6 +705,7 @@ class TestAgainstTheRealEndpoint:
                 "design_style": "elegant",
                 "color_mode": "dark",
                 "images": "none",
+                "subdomain": "nadirahairstudio",
             })
 
         assert result["ok"] is True, result
@@ -678,6 +718,7 @@ class TestAgainstTheRealEndpoint:
         assert captured["design_style"] == "elegant"
         assert captured["color_mode"] == "dark"
         assert captured["image_choice"] == "none"
+        assert captured["requested_subdomain"] == "nadirahairstudio"
         assert "Nadira Hair Studio" in captured["args"]
 
     def test_real_endpoint_refusals_come_back_readable(self, mcp):
