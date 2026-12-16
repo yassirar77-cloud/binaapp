@@ -678,7 +678,7 @@ async def generate_website_content(
             )
 
 
-#: Generated drafts listed for a user who has a live site (newest first).
+#: Generated drafts listed for a user who can publish them (newest first).
 MAX_LISTED_DRAFTS = 5
 
 #: The list needs no page HTML: selecting it shipped every site's full page
@@ -686,6 +686,21 @@ MAX_LISTED_DRAFTS = 5
 LIST_COLUMNS = "id, user_id, business_name, name, subdomain, status, created_at, updated_at, published_at"
 # Migration 061. Asked for separately so a schema without it still lists.
 LIST_COLUMNS_WITH_DOMAIN = LIST_COLUMNS + ", site_domain"
+# Migration 044: the address a draft was generated for.
+LIST_COLUMNS_FULL = LIST_COLUMNS_WITH_DOMAIN + ", requested_subdomain"
+
+
+def draft_suggested_subdomain(row: Dict[str, Any]) -> Optional[str]:
+    """The address to offer for a draft: the one asked for when it was
+    generated, else one made from the business name."""
+    from app.services.draft_replace import clean_subdomain, subdomain_unusable
+
+    name = str(row.get("business_name") or row.get("name") or "").lower()
+    for raw in (row.get("requested_subdomain"), re.sub(r"[^a-z0-9]+", "-", name)):
+        clean = clean_subdomain(re.sub(r"-+", "-", str(raw or "")))[:40].strip("-")
+        if len(clean) >= 2 and not subdomain_unusable(clean):
+            return clean
+    return None
 
 
 def order_for_list(rows: List[Dict[str, Any]], replaceable_ids: Set[str]) -> List[Dict[str, Any]]:
@@ -706,22 +721,34 @@ async def list_websites(current_user: dict = Depends(get_current_user)):
     """
     try:
         user_id = current_user.get("sub")
-        websites = await supabase_service.get_user_websites(user_id, columns=LIST_COLUMNS_WITH_DOMAIN)
-        if websites is None:
-            websites = await supabase_service.get_user_websites(user_id, columns=LIST_COLUMNS)
+        websites = None
+        for columns in (LIST_COLUMNS_FULL, LIST_COLUMNS_WITH_DOMAIN, LIST_COLUMNS):
+            websites = await supabase_service.get_user_websites(user_id, columns=columns)
+            if websites is not None:
+                break
 
         if not websites:
             return []
 
-        # A user who already has a live site may publish a generated draft
-        # OVER it ("Terbitkan ke subdomain"): their newest drafts are listed,
-        # flagged replaceable. Everyone else still never sees them.
+        # A user who can publish may put a generated draft live from My
+        # Projects ("Terbitkan ke subdomain"), on an address of its own or
+        # over one of their live sites: their newest drafts are listed,
+        # flagged. A live site shows they can; without one the plan is
+        # asked. Everyone else (a free account before payment) still never
+        # sees them.
         has_live = any(w.get("status") == "published" and w.get("subdomain") for w in websites)
         drafts = sorted(
             (w for w in websites if w.get("status") == "pending_payment"),
             key=lambda w: str(w.get("created_at") or ""), reverse=True,
         )
-        listed_drafts = {w.get("id") for w in drafts[:MAX_LISTED_DRAFTS]} if has_live else set()
+        may_publish = has_live
+        if drafts and not may_publish:
+            try:
+                from app.services.plan_features import can_publish_subdomain
+                may_publish = await can_publish_subdomain(user_id)
+            except Exception as plan_err:
+                logger.warning(f"Draft listing: plan check failed for {user_id}: {plan_err}")
+        listed_drafts = {w.get("id") for w in drafts[:MAX_LISTED_DRAFTS]} if may_publish else set()
 
         websites = order_for_list(websites, listed_drafts)
 
@@ -736,8 +763,8 @@ async def list_websites(current_user: dict = Depends(get_current_user)):
                 # persists finished HTML as status='pending_payment' so the work
                 # is never lost, but a brand-new user who hasn't paid shouldn't
                 # see a half-broken "draft" website yet — it surfaces only once
-                # publish flips it to 'published'. (Except for a user with a
-                # live site: see listed_drafts above.)
+                # publish flips it to 'published'. (Except for a user who
+                # can publish: see listed_drafts above.)
                 if website_status == "pending_payment":
                     if w.get("id") not in listed_drafts:
                         continue
@@ -759,6 +786,7 @@ async def list_websites(current_user: dict = Depends(get_current_user)):
                     created_at=datetime.fromisoformat(w["created_at"]) if w.get("created_at") else datetime.utcnow(),
                     published_at=datetime.fromisoformat(w["published_at"]) if w.get("published_at") else None,
                     replaceable_draft=replaceable,
+                    suggested_subdomain=draft_suggested_subdomain(w) if replaceable else None,
                 ))
             except Exception as item_error:
                 logger.warning(f"Skipping website {w.get('id')}: {item_error}")

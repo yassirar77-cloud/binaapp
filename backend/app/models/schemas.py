@@ -361,9 +361,13 @@ class WebsiteListResponse(BaseModel):
     status: WebsiteStatus
     created_at: datetime
     published_at: Optional[datetime] = None
-    # A generated draft (pending_payment row) that can be published over one
-    # of the user's live sites — "Terbitkan ke subdomain" in My Projects.
+    # A generated draft (pending_payment row) that can be published from My
+    # Projects ("Terbitkan ke subdomain"): to an address of its own, or over
+    # one of the user's live sites. The name predates the first of those.
     replaceable_draft: bool = False
+    # For such a draft: the address asked for when it was generated, else one
+    # made from the business name. Offered in the dialog; not yet checked.
+    suggested_subdomain: Optional[str] = None
 
     class Config:
         from_attributes = True

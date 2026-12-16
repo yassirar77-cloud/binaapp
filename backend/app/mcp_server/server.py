@@ -36,10 +36,13 @@ How to build a site:
 2. Collect the brief from the merchant: business name, what they sell, items with prices, WhatsApp \
 number, address, opening hours, and any look they want. Call review_brief to see what is still \
 missing and ask the merchant those questions.
-3. Call check_subdomain for the address they want (name.binaapp.my).
-4. Call start_website_generation, then get_generation_status until it is "completed" (usually a \
-few minutes). Give the merchant the preview_url so they can look at the draft.
-5. Only after the merchant has seen the draft and said to go live, call publish_website.
+3. Agree an address for THIS site with the merchant (name.binaapp.my) and call check_subdomain. \
+Every new site gets an address of its own; suggest one from the business name if they have none.
+4. Call start_website_generation with that subdomain, then get_generation_status until it is \
+"completed" (usually a few minutes). Give the merchant the preview_url so they can look at the draft.
+5. Ask the merchant whether to publish the draft to its address. Only after they have seen the \
+draft and said to go live, call publish_website. They can also publish it themselves from the \
+publish_page_url that get_generation_status returns.
 
 Rules:
 - Never invent facts. Prices, phone numbers, addresses, hours, item names, promotions and customer \
@@ -47,6 +50,8 @@ testimonials must come from the merchant. Leave a field out rather than guess it
 - Generating and publishing use the merchant's plan quota, and publishing makes the site public. \
 Confirm with the merchant before start_website_generation and again before publish_website.
 - Most merchants write in Bahasa Malaysia. Use language "ms" unless they ask for English.
+- A new site never takes over one of the merchant's other sites. Publish onto an address that \
+is already live only when the merchant asked to replace that site.
 - If a tool returns ok=false, tell the merchant the message it carries. Plan and payment changes \
 are made at https://www.binaapp.my, not here.
 """
@@ -126,6 +131,29 @@ def preview_url(job_id: str, user_id: str) -> str:
 
 def _clean_subdomain(raw: str) -> str:
     return re.sub(r"[^a-z0-9-]", "", (raw or "").lower().strip()).strip("-")
+
+
+_EMBEDDED_ID = re.compile(
+    r'data-website-id=["\']([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})["\']'
+)
+
+
+def draft_website_id(html: Any) -> Optional[str]:
+    """The id of the draft row a generated page was saved under (the page's
+    widgets carry it)."""
+    match = _EMBEDDED_ID.search(str(html or ""))
+    return match.group(1).lower() if match else None
+
+
+def publish_page_url(website_id: str) -> str:
+    """My Projects with the publish dialog open on this draft."""
+    return f"https://www.binaapp.my/my-projects?publish={website_id}"
+
+
+def _wanted_subdomain(job: Dict[str, Any]) -> str:
+    """The address asked for when the job was started, or ''."""
+    brief = job.get("input_payload") if isinstance(job.get("input_payload"), dict) else {}
+    return _clean_subdomain(str(brief.get("requested_subdomain") or ""))
 
 
 def _price_number(raw: Any) -> Optional[float]:
@@ -243,8 +271,9 @@ async def check_subdomain(
         description="The name before .binaapp.my, e.g. 'kedaikakyah'. Lowercase letters, digits and hyphens.",
     )],
 ) -> Dict[str, Any]:
-    """Whether a website address (name.binaapp.my) is free. If the merchant already owns a site on
-    it, it is reported as taken; publishing there replaces that site (see publish_website)."""
+    """Whether a website address (name.binaapp.my) is free. Check the address for a new site before
+    generating it, and pick another when it is taken. An address one of the merchant's own sites is
+    live on also reads as taken: publishing there would replace that site (see publish_website)."""
     clean = _clean_subdomain(subdomain)
     if len(clean) < 2:
         return {"ok": False, "error": "invalid_subdomain",
@@ -312,6 +341,13 @@ async def start_website_generation(
     language: Annotated[Literal["ms", "en"], Field(description="Site language: 'ms' Bahasa Malaysia, 'en' English")] = "ms",
     whatsapp_number: Annotated[Optional[str], Field(
         max_length=30, description="The business's WhatsApp number, e.g. '60123456789'. Omit for no WhatsApp button.",
+    )] = None,
+    subdomain: Annotated[Optional[str], Field(
+        max_length=63,
+        description="The address this site will be published on: the name before .binaapp.my, e.g. "
+                    "'kedaikakyah', agreed with the merchant and found free with check_subdomain. It is "
+                    "saved with the draft and offered when publishing. A new site gets its own address, "
+                    "not that of another of the merchant's sites.",
     )] = None,
     address: Annotated[Optional[str], Field(
         max_length=300, description="Full street address. Adds a map and directions buttons.",
@@ -402,6 +438,7 @@ async def start_website_generation(
         "location_resolution": location_resolution or None,
         "hero_video": bool(hero_video),
         "hero_video_job_id": video_job_id,
+        "requested_subdomain": _clean_subdomain(subdomain or "") or None,
         "source": "mcp",
     }
     result = await backend.call(caller, "POST", "/api/generate/start", json=body)
@@ -439,9 +476,11 @@ async def get_generation_status(
 ) -> Dict[str, Any]:
     """Progress of a generation. status is 'processing', 'completed' or 'failed'. When completed,
     preview_url opens the draft in a browser (valid 24 hours): give it to the merchant and ask
-    whether to publish or what to change."""
+    whether to publish it to its own address (suggested_subdomain) or what to change.
+    publish_page_url is where the merchant can publish the draft themselves on binaapp.my."""
     caller = _caller(ctx)
-    if not await _own_job(caller, job_id):
+    job = await _own_job(caller, job_id)
+    if not job:
         return JOB_NOT_FOUND
     waited = 0
     while True:
@@ -468,7 +507,18 @@ async def get_generation_status(
         gate = data.get("visual_gate")
         if isinstance(gate, dict):
             out["quality_check"] = {"passed": gate.get("passed"), "summary": gate.get("summary")}
-        out["next"] = "Show the merchant the preview_url. When they approve, call publish_website."
+        wanted = _wanted_subdomain(job)
+        if wanted:
+            out["suggested_subdomain"] = wanted
+        draft_id = draft_website_id(data.get("html"))
+        if draft_id:
+            out["website_id"] = draft_id
+            out["publish_page_url"] = publish_page_url(draft_id)
+        address = f"https://{wanted}.binaapp.my" if wanted else "an address of its own (ask which, then check_subdomain)"
+        out["next"] = (
+            f"Show the merchant the preview_url and ask whether to publish it to {address}. "
+            "When they approve, call publish_website."
+        )
     elif status == "failed":
         out["ok"] = False
         out["message"] = data.get("error") or "Generation failed. Start a new generation."
@@ -485,17 +535,20 @@ async def get_generation_status(
 async def publish_website(
     ctx: Context,
     job_id: Annotated[str, Field(description="job_id of a completed generation")],
-    subdomain: Annotated[str, Field(
-        min_length=2, max_length=63, description="The name before .binaapp.my, e.g. 'kedaikakyah'",
-    )],
+    subdomain: Annotated[Optional[str], Field(
+        max_length=63,
+        description="The name before .binaapp.my, e.g. 'kedaikakyah'. Omit to use the address given to "
+                    "start_website_generation. This is the draft's OWN address, not that of another site.",
+    )] = None,
     replace_existing: Annotated[bool, Field(
         description="Set true ONLY after a 'subdomain_in_use' error AND the merchant has agreed to replace "
                     "the site that is live on that address.",
     )] = False,
 ) -> Dict[str, Any]:
-    """Publish a completed draft to https://<subdomain>.binaapp.my. This makes the site PUBLIC and
-    uses a website slot on the merchant's plan: only call it after the merchant has seen the
-    preview and said to go live. Requires a verified email and a plan that allows publishing."""
+    """Publish a completed draft to https://<subdomain>.binaapp.my, as a new site on its own
+    address. This makes the site PUBLIC and uses a website slot on the merchant's plan: only call it
+    after the merchant has seen the preview and said to go live. Requires a verified email and a
+    plan that allows publishing."""
     caller = _caller(ctx)
     job = await _own_job(caller, job_id)
     if not job:
@@ -503,7 +556,14 @@ async def publish_website(
     if job.get("status") != "completed" or not job.get("html"):
         return {"ok": False, "error": "not_ready",
                 "message": "This generation has not completed. Check get_generation_status first."}
-    clean = _clean_subdomain(subdomain)
+    if subdomain is None or not subdomain.strip():
+        clean = _wanted_subdomain(job)
+        if not clean:
+            return {"ok": False, "error": "subdomain_required",
+                    "message": "No address was chosen for this draft. Ask the merchant which name.binaapp.my "
+                               "they want, call check_subdomain, then publish with that subdomain."}
+    else:
+        clean = _clean_subdomain(subdomain)
     if len(clean) < 2:
         return {"ok": False, "error": "invalid_subdomain",
                 "message": "Use at least 2 lowercase letters, digits or hyphens."}
@@ -541,9 +601,10 @@ async def publish_website(
     if not result.ok:
         failure = result.failure()
         if failure.get("error") == "subdomain_in_use":
-            failure["hint"] = ("One of the merchant's own sites is live on this address. Ask whether to replace "
-                               "it; if yes, call publish_website again with replace_existing=true. "
-                               "Otherwise pick another subdomain.")
+            failure["hint"] = ("One of the merchant's own sites is live on this address. A new site should get "
+                               "its own address: offer another subdomain (check_subdomain). Only if the "
+                               "merchant asks to replace that site, call publish_website again with "
+                               "replace_existing=true.")
         elif failure.get("error") == "email_not_verified":
             failure["hint"] = "The merchant must verify their email at https://www.binaapp.my first."
         elif failure.get("error") in ("subscription_required", "subscription_limit_reached", "limit_reached"):

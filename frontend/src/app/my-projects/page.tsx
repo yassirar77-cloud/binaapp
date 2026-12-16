@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -8,13 +8,22 @@ import { ArrowLeft } from 'lucide-react'
 import { getApiAuthToken, getCurrentUser, getStoredToken, signOut } from '@/lib/supabase'
 import {
   canPublishToSubdomain,
+  cleanSubdomainInput,
+  defaultMode,
   defaultTarget,
   draftFromQuery,
   liveTargets,
+  newSubdomainNote,
+  newSubdomainPublishBody,
+  ownLiveSiteOn,
   replaceErrorMessage,
   replacePublishBody,
   replaceWarning,
+  subdomainCandidates,
+  subdomainFormatError,
+  suggestedSubdomain,
   targetLabel,
+  type PublishMode,
 } from '@/lib/draftPublish'
 import {
   Button,
@@ -24,9 +33,33 @@ import {
   LoadingSpinner,
   Modal,
 } from '@/components/ui'
-import { SITE_DOMAINS, HAS_DOMAIN_CHOICE, hostOf, resolveSiteDomain, siteHost, siteUrl } from '@/lib/siteDomains'
+import {
+  DEFAULT_SITE_DOMAIN,
+  SITE_DOMAINS,
+  HAS_DOMAIN_CHOICE,
+  hostOf,
+  resolveSiteDomain,
+  siteHost,
+  siteUrl,
+} from '@/lib/siteDomains'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
+
+/** Whether a subdomain is free: true / false, or null when it could not be
+ *  asked (offline, server error) — the publish call still refuses a taken one. */
+async function subdomainIsFree(subdomain: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/subdomain/check/${encodeURIComponent(subdomain)}`)
+    const data = await res.json().catch(() => null)
+    if (!res.ok || !data || data.error) return null
+    return data.available !== false
+  } catch {
+    return null
+  }
+}
+
+/** The state of the live check on the typed subdomain. */
+type SubdomainCheck = 'idle' | 'checking' | 'free' | 'taken' | 'unknown'
 
 interface Website {
   id: string
@@ -38,8 +71,10 @@ interface Website {
   status: string
   created_at: string
   published_at: string | null
-  /** A generated draft that can be published over a live site. */
+  /** A generated draft that can be published: to its own subdomain, or over a live site. */
   replaceable_draft?: boolean
+  /** For such a draft: the address asked for at generation, or one from its name. */
+  suggested_subdomain?: string | null
 }
 
 interface User {
@@ -55,11 +90,45 @@ export default function MyProjectsPage() {
   const [user, setUser] = useState<User | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Website | null>(null)
-  // "Terbitkan ke subdomain": which draft, onto which live site.
+  // "Terbitkan ke subdomain": which draft, and where it goes — a subdomain
+  // of its own ('new') or over one of my live sites ('replace').
   const [publishDraft, setPublishDraft] = useState<Website | null>(null)
+  const [publishMode, setPublishMode] = useState<PublishMode>('new')
+  const [publishSubdomain, setPublishSubdomain] = useState('')
+  const [subdomainCheck, setSubdomainCheck] = useState<SubdomainCheck>('idle')
   const [publishTargetId, setPublishTargetId] = useState<string>('')
   const [publishConfirmed, setPublishConfirmed] = useState(false)
   const [publishing, setPublishing] = useState(false)
+  // Only the newest check may set the result.
+  const checkSeq = useRef(0)
+  const openSeq = useRef(0)
+  // The ?publish=<id> link opens its dialog on the first load only.
+  const publishLinkOpened = useRef(false)
+  // The merchant has edited the address: stop suggesting one.
+  const subdomainTyped = useRef(false)
+
+  // Live check of the typed subdomain, a moment after the typing stops.
+  useEffect(() => {
+    if (!publishDraft || publishMode !== 'new') return
+    const sub = publishSubdomain
+    const seq = ++checkSeq.current
+    if (subdomainFormatError(sub)) {
+      setSubdomainCheck('idle')
+      return
+    }
+    if (ownLiveSiteOn(sub, websites)) {
+      setSubdomainCheck('taken')
+      return
+    }
+    setSubdomainCheck('checking')
+    const timer = setTimeout(async () => {
+      const free = await subdomainIsFree(sub)
+      if (seq !== checkSeq.current) return
+      setSubdomainCheck(free === null ? 'unknown' : free ? 'free' : 'taken')
+    }, 400)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [publishDraft, publishMode, publishSubdomain])
 
   useEffect(() => {
     checkAuthAndGetWebsites()
@@ -94,8 +163,14 @@ export default function MyProjectsPage() {
         const data: Website[] = (await response.json()) || []
         setWebsites(data)
         // From the dashboard's "Terbitkan ke subdomain" banner
-        // (/my-projects?publish=<draft id>): open that draft's dialog.
-        const fromLink = typeof window !== 'undefined' ? draftFromQuery(window.location.search, data) : null
+        // (/my-projects?publish=<draft id>): open that draft's dialog —
+        // once. The list is reloaded after a publish, and a draft that
+        // replaced a live site is still a draft: the dialog came back up.
+        const fromLink =
+          typeof window !== 'undefined' && !publishLinkOpened.current
+            ? draftFromQuery(window.location.search, data)
+            : null
+        publishLinkOpened.current = true
         if (fromLink) openPublishToSubdomain(fromLink as Website, data)
       } else {
         setWebsites([])
@@ -142,16 +217,43 @@ export default function MyProjectsPage() {
   }
 
   function openPublishToSubdomain(draft: Website, sites: Website[] = websites) {
-    const target = defaultTarget(draft, liveTargets(sites))
+    const targets = liveTargets(sites)
+    const target = defaultTarget(draft, targets)
+    const suggestion = suggestedSubdomain(draft)
     setPublishDraft(draft)
+    // A new business gets its own address; only a new version of a business
+    // that is already live starts on "replace".
+    setPublishMode(defaultMode(draft, targets))
+    setPublishSubdomain(suggestion)
+    subdomainTyped.current = false
+    setSubdomainCheck('idle')
     setPublishTargetId(target?.id || '')
     setPublishConfirmed(false)
+    void offerFreeSubdomain(suggestion, sites)
+  }
+
+  // When the suggested address is taken, offer the next free one (-2, -3)
+  // rather than opening on an error. Stops once the merchant types, or
+  // another draft's dialog is opened.
+  async function offerFreeSubdomain(suggestion: string, sites: Website[]) {
+    const opened = ++openSeq.current
+    for (const candidate of subdomainCandidates(suggestion)) {
+      if (subdomainFormatError(candidate)) return
+      const free = ownLiveSiteOn(candidate, sites) ? false : await subdomainIsFree(candidate)
+      if (subdomainTyped.current || opened !== openSeq.current) return
+      if (free !== false) {
+        setPublishSubdomain(candidate)
+        return
+      }
+    }
   }
 
   async function publishDraftToSubdomain() {
     const draft = publishDraft
-    const target = websites.find((w) => w.id === publishTargetId)
-    if (!draft || !target || !publishConfirmed) return
+    if (!draft) return
+    const target = publishMode === 'replace' ? websites.find((w) => w.id === publishTargetId) : undefined
+    if (publishMode === 'replace' && (!target || !publishConfirmed)) return
+    if (publishMode === 'new' && (subdomainFormatError(publishSubdomain) || subdomainCheck === 'taken')) return
     try {
       setPublishing(true)
       const token = await getApiAuthToken()
@@ -162,13 +264,18 @@ export default function MyProjectsPage() {
       const response = await fetch(`${API_BASE}/api/publish`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(replacePublishBody(draft.id, target.id)),
+        body: JSON.stringify(
+          target ? replacePublishBody(draft.id, target.id) : newSubdomainPublishBody(draft.id, publishSubdomain),
+        ),
       })
       const data = await response.json().catch(() => null)
       if (!response.ok || data?.success === false) {
+        if (!target && (data?.error === 'subdomain_taken' || data?.error === 'subdomain_in_use')) setSubdomainCheck('taken')
         throw new Error(replaceErrorMessage(response.status, data))
       }
-      const url = data?.url || target.full_url || siteUrl(target.subdomain || '', target.site_domain)
+      const url =
+        data?.url ||
+        (target ? target.full_url || siteUrl(target.subdomain || '', target.site_domain) : siteUrl(publishSubdomain))
       setPublishDraft(null)
       toast.success(`Diterbitkan ke ${hostOf(url) || url}`, { duration: 6000 })
       window.open(url, '_blank', 'noopener')
@@ -319,12 +426,12 @@ export default function MyProjectsPage() {
         )}
       </main>
 
-      {/* Publish a draft over a live site */}
+      {/* Publish a draft: to its own subdomain, or over a live site */}
       <Modal
         open={!!publishDraft}
         onClose={() => !publishing && setPublishDraft(null)}
         title="Terbitkan ke subdomain"
-        description={publishDraft ? `Gantikan laman langsung anda dengan draf "${publishDraft.business_name}".` : ''}
+        description={publishDraft ? `Pilih alamat untuk draf "${publishDraft.business_name}".` : ''}
         size="sm"
         footer={
           <>
@@ -334,7 +441,11 @@ export default function MyProjectsPage() {
             <Button
               variant="primary"
               loading={publishing}
-              disabled={!publishConfirmed || !publishTargetId}
+              disabled={
+                publishMode === 'replace'
+                  ? !publishConfirmed || !publishTargetId
+                  : !!subdomainFormatError(publishSubdomain) || subdomainCheck === 'taken' || subdomainCheck === 'checking'
+              }
               onClick={publishDraftToSubdomain}
             >
               Terbitkan
@@ -344,41 +455,136 @@ export default function MyProjectsPage() {
       >
         {publishDraft && (
           <div className="space-y-4 text-sm text-ink-700">
-            <label className="block">
-              <span className="block text-xs font-medium text-ink-500 mb-1">Subdomain yang akan diganti</span>
-              <select
-                value={publishTargetId}
-                onChange={(e) => {
-                  setPublishTargetId(e.target.value)
-                  setPublishConfirmed(false)
-                }}
-                className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900"
-                aria-label="Subdomain yang akan diganti"
-              >
-                {liveTargets(websites).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {targetLabel(t)}
-                  </option>
+            {liveTargets(websites).length > 0 && (
+              <div role="radiogroup" aria-label="Ke mana draf ini diterbitkan" className="grid grid-cols-2 gap-1 rounded-lg bg-ink-100 p-1">
+                {([
+                  ['new', 'Subdomain baharu'],
+                  ['replace', 'Ganti laman langsung'],
+                ] as [PublishMode, string][]).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={publishMode === mode}
+                    disabled={publishing}
+                    onClick={() => {
+                      setPublishMode(mode)
+                      setPublishConfirmed(false)
+                    }}
+                    className={
+                      'min-h-[40px] rounded-md px-2 py-1.5 text-xs font-medium transition-colors ' +
+                      (publishMode === mode ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-900')
+                    }
+                  >
+                    {label}
+                  </button>
                 ))}
-              </select>
-            </label>
-            {(() => {
-              const target = websites.find((w) => w.id === publishTargetId)
-              return target ? (
-                <p className="rounded-lg bg-warn-500/10 border border-warn-500/30 px-3 py-2 text-ink-800">
-                  {replaceWarning(publishDraft, target)}
+              </div>
+            )}
+
+            {publishMode === 'new' ? (
+              <>
+                <label className="block">
+                  <span className="block text-xs font-medium text-ink-500 mb-1">Subdomain baharu</span>
+                  <span className="flex items-stretch rounded-lg border border-ink-200 bg-white focus-within:border-brand-500">
+                    <input
+                      type="text"
+                      inputMode="url"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      value={publishSubdomain}
+                      onChange={(e) => {
+                        subdomainTyped.current = true
+                        setPublishSubdomain(cleanSubdomainInput(e.target.value))
+                      }}
+                      placeholder="nama-kedai"
+                      aria-label="Subdomain baharu"
+                      aria-describedby="publish-subdomain-status"
+                      className="min-w-0 flex-1 rounded-l-lg bg-transparent px-3 py-2 text-sm text-ink-900 outline-none"
+                    />
+                    <span className="flex items-center rounded-r-lg border-l border-ink-200 bg-ink-050 px-3 text-xs text-ink-500">
+                      .{DEFAULT_SITE_DOMAIN}
+                    </span>
+                  </span>
+                </label>
+                <p id="publish-subdomain-status" aria-live="polite" className="text-xs min-h-[1rem]">
+                  {(() => {
+                    const formatError = subdomainFormatError(publishSubdomain)
+                    if (formatError) return <span className="text-err-500">{formatError}</span>
+                    const mine = ownLiveSiteOn(publishSubdomain, websites)
+                    if (mine)
+                      return (
+                        <span className="text-err-500">
+                          {siteHost(publishSubdomain)} ialah laman langsung anda &quot;{mine.business_name}&quot;. Pilih nama
+                          lain, atau{' '}
+                          <button
+                            type="button"
+                            className="underline font-medium"
+                            onClick={() => {
+                              setPublishTargetId(mine.id)
+                              setPublishConfirmed(false)
+                              setPublishMode('replace')
+                            }}
+                          >
+                            gantikan laman itu
+                          </button>
+                          .
+                        </span>
+                      )
+                    if (subdomainCheck === 'checking') return <span className="text-ink-400">Menyemak…</span>
+                    if (subdomainCheck === 'taken')
+                      return <span className="text-err-500">{siteHost(publishSubdomain)} sudah digunakan. Cuba nama lain.</span>
+                    if (subdomainCheck === 'free')
+                      return <span className="text-ok-500">{siteHost(publishSubdomain)} tersedia.</span>
+                    return null
+                  })()}
                 </p>
-              ) : null
-            })()}
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={publishConfirmed}
-                onChange={(e) => setPublishConfirmed(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>Saya faham, gantikan halaman langsung dengan draf ini.</span>
-            </label>
+                {!subdomainFormatError(publishSubdomain) && subdomainCheck !== 'taken' && (
+                  <p className="rounded-lg bg-ink-050 border border-ink-200 px-3 py-2 text-ink-800">
+                    {newSubdomainNote(publishDraft, publishSubdomain)}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <label className="block">
+                  <span className="block text-xs font-medium text-ink-500 mb-1">Subdomain yang akan diganti</span>
+                  <select
+                    value={publishTargetId}
+                    onChange={(e) => {
+                      setPublishTargetId(e.target.value)
+                      setPublishConfirmed(false)
+                    }}
+                    className="w-full rounded-lg border border-ink-200 bg-white px-3 py-2 text-sm text-ink-900"
+                    aria-label="Subdomain yang akan diganti"
+                  >
+                    {liveTargets(websites).map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {targetLabel(t)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(() => {
+                  const target = websites.find((w) => w.id === publishTargetId)
+                  return target ? (
+                    <p className="rounded-lg bg-warn-500/10 border border-warn-500/30 px-3 py-2 text-ink-800">
+                      {replaceWarning(publishDraft, target)}
+                    </p>
+                  ) : null
+                })()}
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={publishConfirmed}
+                    onChange={(e) => setPublishConfirmed(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>Saya faham, gantikan halaman langsung dengan draf ini.</span>
+                </label>
+              </>
+            )}
           </div>
         )}
       </Modal>
@@ -478,7 +684,7 @@ function ProjectCard({
   deleting: boolean
   onDelete: () => void
   onDomainChanged?: () => void | Promise<void>
-  /** Present on a generated draft that can replace one of the user's live sites. */
+  /** Present on a generated draft that can be published from here. */
   onPublishToSubdomain?: () => void
 }) {
   const isLive = website.status === 'published'
