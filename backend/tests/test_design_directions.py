@@ -90,7 +90,9 @@ def test_keyword_fit_picks_the_closest_direction():
     assert dd.pick_direction("food", text="Nasi kandar mamak buka 24 jam", theme="bright").key == "warung_cerah"
     assert dd.pick_direction("food", text="Specialty coffee, pour over, brunch", theme="bright").key == "kopi_moden"
     assert dd.pick_direction("food", text="Steakhouse and wine lounge", theme="dark").key == "malam_bandar"
-    assert dd.pick_direction("salon", text="Salon rambut dan spa", theme="bright").key == "salon_lembut"
+    # "hair" is the word only Salon Lembut lists: without it the brief scores
+    # the same against Salon Seri and the per-business rotation decides.
+    assert dd.pick_direction("salon", text="Salon rambut dan spa, hair treatment", theme="bright").key == "salon_lembut"
     assert dd.pick_direction("services", text="Bengkel aircond dan paip", theme="bright").key == "bengkel_yakin"
 
 

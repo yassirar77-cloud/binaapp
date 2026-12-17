@@ -1,10 +1,12 @@
-"""Studio looks: five complete page dressings on top of the composer.
+"""Studio looks: eleven complete page dressings on top of the composer.
 
-``grand``, ``atelier``, ``lab``, ``console`` and ``index`` give a composed
+``grand``, ``atelier``, ``lab``, ``console``, ``index``, ``resort``,
+``gazette``, ``sprint``, ``block``, ``quiet`` and ``raw`` give a composed
 page the furniture of an agency-built site: display type at poster scale, a
 floating navigation pill, a band of the merchant's own words, a seal, a
-wordmark that closes the footer, and motion as the page is scrolled. These
-tests pin what must stay true of them:
+wordmark that closes the footer, and motion as the page is scrolled (each
+look takes the pieces that suit it). These tests pin what must stay true of
+them:
 
 * every look is reachable (by direction, by the "Studio Premium" style, by
   the plan's ``surface``) and every style x theme still has two directions;
@@ -41,6 +43,8 @@ from app.services.theme_patcher import contrast_ratio  # noqa: E402
 
 HERO = "https://res.cloudinary.com/x/image/upload/hero.jpg"
 STUDIO_KEYS = sorted(d.key for d in dd.STUDIO_DIRECTIONS)
+#: Looks that carry no band of words under the hero.
+BANDLESS = ("lab", "quiet")
 FIXTURE_FOR = {"food": "mamak", "bakery": "kek", "salon": "salon", "services": "kedai_telefon", "general": "kedai_telefon",
                "clothing": "kedai_telefon"}
 
@@ -74,7 +78,7 @@ def _page(key: str, fixture: str = "", *, hero: bool = True, style=None):
 # ---------------------------------------------------------------------------
 
 def test_studio_directions_are_complete_and_distinct():
-    assert len(dd.STUDIO_DIRECTIONS) == 20 and len(set(STUDIO_KEYS)) == 20
+    assert len(dd.STUDIO_DIRECTIONS) == 48 and len(set(STUDIO_KEYS)) == 48
     assert {d.look for d in dd.STUDIO_DIRECTIONS} == set(dd.LOOKS) == set(studio.STUDIO_VARIANTS)
     for d in dd.STUDIO_DIRECTIONS:
         assert d.look in dd.LOOKS and "studio" in d.styles, d.key
@@ -165,18 +169,21 @@ def test_studio_page_carries_its_furniture(key):
     body = html[html.index("<body"):]
     # the wordmark closes the footer, ahead of its last row (QR codes are
     # put into that row later, so it must stay the footer's last child)
+    # (quiet closes without one)
     footer = body[body.index("<footer"):body.index("</footer>")]
-    assert footer.count('class="bs-footer-word"') == 1
-    assert footer.index("bs-footer-word") < footer.rindex("bs-footer-end")
+    assert footer.count('class="bs-footer-word"') == (1 if studio.has_wordmark(look) else 0)
+    if studio.has_wordmark(look):
+        assert footer.index("bs-footer-word") < footer.rindex("bs-footer-end")
     # the script runs last, once
     assert body.count('id="binaapp-studio-js"') == 1 and body.index("binaapp-studio-js") > body.index("</footer>")
-    # the band sits right under the hero (lab has none)
-    assert body.count('class="bs-marquee"') == (0 if look == "lab" else 1)
-    if look != "lab":
+    # the band sits right under the hero (lab and quiet have none)
+    assert body.count('class="bs-marquee"') == (0 if look in BANDLESS else 1)
+    if look not in BANDLESS:
         hero_end = body.index("</section>")
         assert body.index('class="bs-marquee"') > hero_end
         assert body.index('class="bs-marquee"') < body.index("<section", hero_end)
-    assert body.count('class="bs-seal"') == (1 if look == "atelier" else 0)
+    assert studio.has_seal(look) == (look in ("atelier", "block"))
+    assert body.count('class="bs-seal"') == (1 if studio.has_seal(look) else 0)
     assert "{{" not in html and "undefined" not in html
 
 
@@ -188,12 +195,13 @@ def test_band_and_seal_print_only_the_merchants_words(fixture):
     assert words and words[0] == spec.business_name and set(words) <= allowed
     item_names = {it.name for it in spec.items}
     assert not (set(words) & item_names), "an item name in the band would be counted as a second copy of the item"
-    for look in ("grand", "atelier", "console", "index"):
+    for look in (look for look in dd.LOOKS if look not in BANDLESS):
         band = studio.render_band(spec, look)
         assert 'aria-hidden="true"' in band and "data-binaapp-not-item" in band
         shown = set(re.findall(r"<span>([^<]+)</span>", band))
         assert shown and {s.replace("&amp;", "&").replace("&#x27;", "'").replace("&#39;", "'") for s in shown} <= allowed
-    assert studio.render_band(spec, "lab") == ""
+    for look in BANDLESS:
+        assert studio.render_band(spec, look) == ""
     assert set(re.findall(r"<span>([^<]+)</span>", studio.render_band(spec, "index"))) == {studio._esc(spec.business_name)}
     seal = studio.render_seal(spec)
     assert 'aria-hidden="true"' in seal
@@ -229,7 +237,7 @@ def test_a_house_page_is_untouched():
 def test_label_font_is_loaded_only_where_it_is_used():
     for key in STUDIO_KEYS:
         theme = _theme(key)
-        mono = theme.variant in ("console", "index")
+        mono = theme.variant in ("console", "index", "sprint", "raw")
         assert bool(theme.label_font) == mono
         assert ("JetBrains+Mono" in theme.fonts_href) == mono, key
         css = render_css(theme)
