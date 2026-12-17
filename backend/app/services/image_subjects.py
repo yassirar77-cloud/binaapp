@@ -189,6 +189,28 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         keywords=("kedai", "runcit", "produk", "product", "gadget", "telefon", "hardware", "aksesori", "accessories", "borong", "online shop"),
     ),
     ImageSubject(
+        # A homestay fell through to services_generic ("tools and equipment
+        # of the trade"): Z.ai drew toy house models and tool benches with
+        # the room names printed on them, the vision check rejected all of
+        # them and the page went out with no photos (Homestay Bukit Damai
+        # test, Studio resort look). The place itself is the subject: the
+        # building in its setting, the rooms, the view.
+        key="lodging",
+        vision_label="a holiday stay: homestay, chalet, villa or resort (the building, a guest room, or the scenery around it)",
+        hero_clause=(
+            "a holiday chalet or villa with a wooden veranda, set among tropical greenery and misty hills, "
+            "soft morning light, architectural travel photography, no people"
+        ),
+        item_clause=(
+            "{item}, a cosy guest room of a holiday chalet, neatly made bed, warm wood furniture, large window "
+            "onto tropical greenery, soft daylight, interior photography, no people"
+        ),
+        verticals=("services", "general"),
+        keywords=("homestay", "home stay", "chalet", "villa", "resort", "penginapan", "menginap", "inap desa",
+                  "glamping", "guesthouse", "guest house", "hotel", "motel", "airbnb", "kabin", "cabin", "retreat",
+                  "bilik sewa", "rumah tumpangan", "staycation"),
+    ),
+    ImageSubject(
         key="services_generic",
         vision_label="a service business workspace (tools and equipment of the trade, no people)",
         hero_clause="the tools and equipment of the service laid out in a clean, bright workspace, no people, product photography",
