@@ -69,10 +69,10 @@ def test_selected_style_still_applies_when_a_custom_prompt_is_given():
     """
     p = build_hero_video_prompt(custom_prompt="Golden dress rotate", style="cinematic")
     assert p.startswith("Golden dress rotate.")  # merchant's words lead
-    assert "warm golden-hour light" in p
+    assert "bright soft morning daylight" in p
     q = build_hero_video_prompt(custom_prompt="Golden dress rotate", style="elegant")
     assert "luxurious minimal composition" in q
-    assert "warm golden-hour light" not in q
+    assert "bright soft morning daylight" not in q
 
 
 def test_the_mood_never_argues_with_the_merchants_motion():
@@ -114,3 +114,15 @@ def test_terminator_never_pushes_the_prompt_over_the_limit():
         p = build_hero_video_prompt(custom_prompt="y " * n, hero_image_prompt="x " * n)
         assert len(p) <= ZAI_PROMPT_MAX_CHARS, (n, len(p))
         assert p.endswith(_PROMPT_SUFFIX)
+
+
+def test_the_default_style_asks_for_daylight_not_dusk():
+    """Homestay Bukit Damai (2026-12-18): "warm golden-hour light" came back
+    as dusk footage, luminance 0.32 before any scrim. The default hero clip
+    is lit like morning; the dark look is Elegant's, on request."""
+    p = build_hero_video_prompt(business_name="Homestay Bukit Damai", business_type="services",
+                                description="Homestay di kaki bukit Bentong")
+    assert "bright soft morning daylight" in p
+    assert "golden-hour" not in p and "golden hour" not in p
+    assert "dark moody lighting" in build_hero_video_prompt(business_name="X", style="elegant")
+    assert len(p) <= 512

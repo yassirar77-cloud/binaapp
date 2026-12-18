@@ -409,13 +409,20 @@ _DOWNLOAD_USER_AGENT = (
 #: neither: the chair did not turn at all. The merchant's own words are the
 #: motion; the mood they picked is how it should LOOK, not how fast it moves.
 #: So the mood contributes ``motion`` only when the merchant supplied none.
+#:
+#: Cinematic is the default everywhere (create page, editor, MCP), so its
+#: light decides most heroes. It asked for "warm golden-hour light" and the
+#: model read that as dusk: Homestay Bukit Damai's clip (2026-12-18) came
+#: back with a first-frame luminance of 0.32, dim before any scrim, and the
+#: merchant could not make out the chalets. Bright morning daylight is the
+#: default now; the dark, moody look stays available as Elegant.
 VIDEO_STYLE_PRESETS: Dict[str, Dict[str, str]] = {
     "cinematic": {
         "label_ms": "Sinematik",
         "label_en": "Cinematic",
         "tone": (
-            "warm golden-hour light, shallow depth of field, soft bokeh, "
-            "cinematic colour grade"
+            "bright soft morning daylight, airy and well exposed, shallow "
+            "depth of field, soft bokeh, clean cinematic colour grade"
         ),
         "motion": "slow cinematic camera drift, gentle continuous motion",
     },
