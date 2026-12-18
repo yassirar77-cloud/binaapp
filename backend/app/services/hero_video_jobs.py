@@ -355,8 +355,16 @@ async def load_ready_unapplied(older_than_seconds: float = 0.0) -> List[Dict[str
     """
     params = {"status": "eq.ready", "applied": "is.false", "video_url": "not.is.null"}
     if older_than_seconds > 0:
+        # By when the job STARTED, not updated_at: the driver holding a
+        # ready clip re-saves its row every half lease (~2.5 min) to renew
+        # the lease, so "updated more than 10 minutes ago" never held while
+        # that process lived and the sweep never saw the clip. Job 61e19b4a
+        # (Homestay Bukit Damai, 2026-12-17) was stored at 01:45, its draft
+        # was published from My Projects at 09:48 with no job id, and the
+        # site stayed static while the row's updated_at stayed two minutes
+        # old.
         cutoff = _utcnow() - timedelta(seconds=older_than_seconds)
-        params["updated_at"] = f"lt.{cutoff.isoformat()}"
+        params["created_at"] = f"lt.{cutoff.isoformat()}"
     return await _select(params)
 
 

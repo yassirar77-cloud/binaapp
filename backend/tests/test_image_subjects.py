@@ -36,6 +36,26 @@ def test_subjects_by_vertical_and_words():
     assert isub.subject_for("bakery", "Kek") is None
 
 
+def test_homestay_gets_the_place_not_tools_of_the_trade():
+    # A homestay used to fall through to services_generic ("tools and
+    # equipment"); the photos came back as toy houses with printed names
+    # and were all rejected.
+    brief = "Homestay Bukit Damai — homestay keluarga di Bentong, chalet kayu tepi sungai"
+    subject = isub.subject_for("services", "Homestay Bukit Damai", brief)
+    assert subject.key == "lodging"
+    hero = isub.lock_prompt("hero", subject, context=brief)
+    item = isub.lock_prompt("item", subject, item="Chalet Kayu", context=brief)
+    for prompt in (hero, item):
+        assert "tools" not in prompt and "equipment" not in prompt
+        assert prompt.endswith(isub.NEGATIVE_PROMPT)
+    assert "veranda" in hero and "guest room" in item
+    for words in ("Chalet tepi pantai", "Villa percutian", "Resort dan glamping", "Penginapan murah", "Inap desa Kampung"):
+        assert isub.subject_for("services", words).key == "lodging", words
+    # A laundry is still a laundry, and the generic fallback is unchanged.
+    assert isub.subject_for("services", "Dobi Village").key == "laundry"
+    assert isub.subject_for("services", "Perkhidmatan am").key == "services_generic"
+
+
 def test_fnb_wording_is_scrubbed_from_non_fnb_prompts():
     dirty = "Skilled chef plating a dish, restaurant kitchen, appetizing food photography, for the business: Dobi Layan Diri"
     clean = isub.scrub_fnb_wording(dirty)
