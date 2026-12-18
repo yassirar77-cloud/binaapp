@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from app.services.color_tone import (
+    _STYLE_BLOCK_RE,
     alpha_over,
     css_variables,
     inherited_text_tone,
@@ -1086,11 +1087,56 @@ def _iter_hero_copy(
             yield from _iter_hero_copy(html, tag_close, child_inner_end, variables, depth + 1)
 
 
+#: A class rule in the page's own stylesheet: ``.bs-hero-scrim{...}``. Only
+#: single-class selectors are read as the element's own style; anything
+#: compound (``.bs-hero[data-hero="split"] .bs-hero-scrim``) is a condition
+#: and is read separately, for ``display:none`` only (see _sheet_hides).
+_CLASS_RULE_RE = re.compile(r"(?:(?<=[{},])|^)\s*\.([A-Za-z_][\w-]*)\s*\{([^{}]*)\}")
+_COMPOUND_HIDE_RE = re.compile(r"([^{}]*?)\.([A-Za-z_][\w-]*)\s*\{([^{}]*)\}")
+_DISPLAY_NONE_RE = re.compile(r"display\s*:\s*none", re.IGNORECASE)
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+
+
+def _sheet_rules(page_html: str) -> Dict[str, str]:
+    """``{class: declarations}`` for every single-class rule in the page's
+    ``<style>`` blocks, later rules appended after earlier ones so the
+    cascade's last-wins order is kept when the declarations are read."""
+    rules: Dict[str, str] = {}
+    for block in _STYLE_BLOCK_RE.findall(page_html or ""):
+        for name, body in _CLASS_RULE_RE.findall(_CSS_COMMENT_RE.sub("", block)):
+            rules[name] = f"{rules.get(name, '')};{body}" if name in rules else body
+    return rules
+
+
+def _sheet_hides(page_html: str, cls: str, hero_tag: str) -> bool:
+    """True when a compound rule hides ``.cls`` in THIS hero: the composer's
+    split hero carries ``data-hero="split"`` and ``.bs-hero[data-hero="split"]
+    .bs-hero-scrim{display:none}`` takes its scrim away."""
+    for block in _STYLE_BLOCK_RE.findall(page_html or ""):
+        for prefix, name, body in _COMPOUND_HIDE_RE.findall(_CSS_COMMENT_RE.sub("", block)):
+            if name != cls or not _DISPLAY_NONE_RE.search(body):
+                continue
+            conditions = re.findall(r'\[([\w-]+)="([^"]*)"\]', prefix)
+            if conditions and all(read_attr(hero_tag, attr) == value for attr, value in conditions):
+                return True
+    return False
+
+
 def _veil_of(
-    html: str, start: int, end: int, variables: Optional[Dict[str, str]] = None
+    html: str,
+    start: int,
+    end: int,
+    variables: Optional[Dict[str, str]] = None,
+    sheet: Optional[Dict[str, str]] = None,
 ) -> Optional[Tuple[str, float]]:
     """The tint of a full-cover, empty element — a scrim the hero paints over
-    its own picture — or None for anything holding content or media."""
+    its own picture — or None for anything holding content or media.
+
+    The element's look comes from its classes and inline style, and from
+    the page's own single-class rules (``sheet``): the composer writes its
+    hero scrim as ``<div class="bs-hero-scrim">`` with the gradient in the
+    stylesheet, and missing it is how a studio hero got a second scrim over
+    its video (Homestay Bukit Damai, 2026-12-18: two veils, ~90% black)."""
     tag_close = open_tag_end(html, start)
     if tag_close == -1:
         return None
@@ -1098,18 +1144,40 @@ def _veil_of(
     name_match = re.match(r"<([a-zA-Z][\w-]*)", open_tag)
     if not name_match or name_match.group(1).lower() not in _WRAPPER_TAGS:
         return None
-    if not _covers_parent(open_tag):
-        return None
     classes = tag_classes(open_tag)
     if "binaapp-hero-video" in classes:
+        return None
+    sheet_style = ";".join((sheet or {}).get(c, "") for c in classes.split() if (sheet or {}).get(c))
+    if sheet_style and _DISPLAY_NONE_RE.search(sheet_style):
+        return None  # hidden in this hero (see _sheet_hides): paints nothing
+    if not _covers_parent(open_tag) and not _sheet_covers(sheet_style):
         return None
     inner = html[tag_close:end]
     if _CONTENT_INSIDE_RE.search(inner) or _MEDIA_INSIDE_RE.search(inner):
         return None
-    tone, alpha = tint(classes, read_attr(open_tag, "style") or "", variables)
+    style = read_attr(open_tag, "style") or ""
+    tone, alpha = tint(classes, f"{sheet_style};{style}" if sheet_style else style, variables)
     if not tone or alpha < MIN_EXISTING_VEIL:
         return None
     return tone, alpha
+
+
+def _inline_veil(html: str, start: int, variables: Optional[Dict[str, str]]) -> bool:
+    """True when the element's own classes or style paint a veil."""
+    tag_close = open_tag_end(html, start)
+    if tag_close == -1:
+        return False
+    open_tag = html[start:tag_close]
+    tone, alpha = tint(tag_classes(open_tag), read_attr(open_tag, "style") or "", variables)
+    return bool(tone) and alpha >= MIN_EXISTING_VEIL
+
+
+def _sheet_covers(declarations: str) -> bool:
+    """Absolutely positioned over the whole parent, per stylesheet rules."""
+    flat = (declarations or "").replace(" ", "").lower()
+    return bool(_INLINE_ABSOLUTE_RE.search(declarations or "")) and (
+        "inset:0" in flat or ("top:0" in flat and "left:0" in flat and "right:0" in flat and "bottom:0" in flat)
+    )
 
 
 def hero_own_veil(page_html: str) -> Optional[Tuple[str, float]]:
@@ -1125,11 +1193,16 @@ def hero_own_veil(page_html: str) -> Optional[Tuple[str, float]]:
     span = _hero_span(page_html)
     if span is None:
         return None
-    _start, tag_close, inner_end = span
+    hero_start, tag_close, inner_end = span
     variables = css_variables(page_html)
+    sheet = _sheet_rules(page_html)
+    hero_tag = page_html[hero_start:tag_close]
+    for cls in list(sheet):
+        if _sheet_hides(page_html, cls, hero_tag):
+            sheet[cls] = f"{sheet[cls]};display:none"
     best: Optional[Tuple[str, float]] = None
     for c_start, c_end in direct_children(page_html, tag_close, inner_end):
-        found = _veil_of(page_html, c_start, c_end, variables)
+        found = _veil_of(page_html, c_start, c_end, variables, sheet)
         if found and (best is None or found[1] > best[1]):
             best = found
         child_close = open_tag_end(page_html, c_start)
@@ -1137,7 +1210,15 @@ def hero_own_veil(page_html: str) -> Optional[Tuple[str, float]]:
         if child_close == -1 or child_inner_end <= child_close:
             continue
         for g_start, g_end in direct_children(page_html, child_close, child_inner_end):
-            found = _veil_of(page_html, g_start, g_end, variables)
+            # A scrim inside the hero picture's own wrapper goes when the
+            # wrapper does: the patcher hides that wrapper (``replaced``) or
+            # hosts the clip in it with no scrim. Only a stylesheet veil is
+            # skipped here; class/inline veils keep the earlier reading.
+            found = _veil_of(page_html, g_start, g_end, variables, sheet)
+            if found and _MEDIA_INSIDE_RE.search(page_html[child_close:child_inner_end]) and not _inline_veil(
+                page_html, g_start, variables
+            ):
+                found = None
             if found and (best is None or found[1] > best[1]):
                 best = found
     return best
