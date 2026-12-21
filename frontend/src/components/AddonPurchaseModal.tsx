@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { PackagePlus } from 'lucide-react';
 import { Modal } from '@/components/ui/popups';
-import { getCurrentUser, getStoredToken, backupAuthState } from '@/lib/supabase';
+import { getCurrentUser, getStoredToken, backupAuthState, ensureValidToken } from '@/lib/supabase';
 
 interface Addon {
   type: string;
@@ -34,7 +34,7 @@ export function AddonPurchaseModal({ show, addon, onClose }: AddonPurchaseModalP
     try {
       // Get user and token from BinaApp auth system
       const user = await getCurrentUser();
-      const token = getStoredToken();
+      const token = (await ensureValidToken()) || getStoredToken();
 
       if (!user?.id) {
         toast.error('Sila log masuk semula untuk meneruskan pembayaran.');

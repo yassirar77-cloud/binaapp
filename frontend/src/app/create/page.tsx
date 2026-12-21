@@ -16,7 +16,7 @@ import InstallAppButton from '@/components/pwa/InstallAppButton'
 import { AddonPurchaseModal } from '@/components/AddonPurchaseModal'
 import { LimitReachedModal } from '@/components/LimitReachedModal'
 import { API_BASE_URL, DIRECT_BACKEND_URL } from '@/lib/env'
-import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken } from '@/lib/supabase'
+import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken, ensureValidToken } from '@/lib/supabase'
 import { uploadImageFile, UPLOAD_SIGN_IN_MESSAGE } from '@/lib/uploadImage'
 import {
   fetchHeroVideoAccess,
@@ -1732,7 +1732,7 @@ export default function CreatePage() {
     }
 
     try {
-      let accessToken = getStoredToken()
+      let accessToken = (await ensureValidToken()) || getStoredToken()
       if (!accessToken && supabase) {
         const { data: { session } } = await supabase.auth.getSession()
         accessToken = session?.access_token ?? null
@@ -1827,7 +1827,7 @@ export default function CreatePage() {
     // failure here must never block publish/payment (the values are re-sent on
     // the paid /api/publish path anyway).
     try {
-      let intentToken = getStoredToken()
+      let intentToken = (await ensureValidToken()) || getStoredToken()
       if (!intentToken && supabase) {
         const { data: { session } } = await supabase.auth.getSession()
         intentToken = session?.access_token || null
@@ -1874,7 +1874,7 @@ export default function CreatePage() {
     }
 
     // First try to get custom BinaApp token
-    let accessToken = getStoredToken()
+    let accessToken = (await ensureValidToken()) || getStoredToken()
 
     // Fallback to Supabase session if no custom token
     if (!accessToken && supabase) {

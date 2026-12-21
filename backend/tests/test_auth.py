@@ -60,6 +60,30 @@ class TestRegister:
 
         assert response.status_code == 400
 
+    def test_registering_an_email_that_exists_says_to_log_in(self, auth_client, mock_supabase_service):
+        mock_supabase_service.create_user.return_value = {"error": "email_exists"}
+        response = auth_client.post("/api/v1/register", json={
+            "email": "returning@example.com",
+            "password": "password123",
+            "full_name": "Returning",
+        })
+        assert response.status_code == 409
+        assert "sudah berdaftar" in response.json()["detail"]
+
+    def test_registrations_from_one_address_are_capped(self, auth_client, mock_supabase_service):
+        from app.api.v1.endpoints import auth as auth_module
+
+        auth_module.register_address_limit.reset()
+        mock_supabase_service.create_user.return_value = None
+        body = {"email": "a@example.com", "password": "password123", "full_name": "A"}
+        try:
+            codes = [auth_client.post("/api/v1/register", json=body).status_code
+                     for _ in range(auth_module.register_address_limit.cap + 1)]
+        finally:
+            auth_module.register_address_limit.reset()
+        assert codes[-1] == 429
+        assert 429 not in codes[:-1]
+
     def test_registration_does_not_insert_profile_on_success(self, auth_client, mock_supabase_service):
         # The handle_new_user trigger owns profile + subscription creation, so
         # the backend must never insert a profile. On the happy path (email

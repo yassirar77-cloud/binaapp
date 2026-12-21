@@ -605,8 +605,12 @@ async def save_job_to_supabase(job_id: str, data: dict):
             **data
         }
 
-        # Upsert (insert or update)
-        supabase.table("generation_jobs").upsert(job_data, on_conflict="job_id").execute()
+        # Upsert (insert or update). The client is synchronous: run it off
+        # the event loop, or every job save and every status poll freezes
+        # all other requests on this single process.
+        await asyncio.to_thread(
+            lambda: supabase.table("generation_jobs").upsert(job_data, on_conflict="job_id").execute()
+        )
         logger.info(f"💾 Job {job_id[:8]} saved to Supabase")
     except Exception as e:
         logger.error(f"❌ Failed to save job {job_id[:8]}: {e}")
@@ -619,7 +623,9 @@ async def get_job_from_supabase(job_id: str) -> Optional[dict]:
         return None
 
     try:
-        result = supabase.table("generation_jobs").select("*").eq("job_id", job_id).execute()
+        result = await asyncio.to_thread(
+            lambda: supabase.table("generation_jobs").select("*").eq("job_id", job_id).execute()
+        )
 
         if result.data and len(result.data) > 0:
             return result.data[0]

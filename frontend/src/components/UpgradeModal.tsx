@@ -7,6 +7,7 @@ import { Modal } from '@/components/ui/popups';
 import {
   getCurrentUser,
   getStoredToken,
+  ensureValidToken,
   verifyEmail,
   resendVerification,
 } from '@/lib/supabase';
@@ -121,7 +122,7 @@ export function UpgradeModal({ show, currentTier, targetTier, onClose }: Upgrade
     try {
       // Get user and token from BinaApp auth system
       const user = await getCurrentUser();
-      const token = getStoredToken();
+      const token = (await ensureValidToken()) || getStoredToken();
 
       if (!user?.id) {
         toast.error('Sila log masuk semula untuk meneruskan pembayaran.');
