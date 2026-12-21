@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, get_current_user, decode_token_for_refresh
 from app.core.admin import require_admin
 from app.core.verification import generate_code, hash_code, verify_code
+from app.core.rate_limit import Limit, client_address, enforce
 
 router = APIRouter()
 
@@ -55,8 +56,17 @@ async def _issue_verification_code(user_id: str, email: str, full_name: str = No
     return sent
 
 
+# Every registration and every resend sends an email. Without a server-side
+# cap, a script could burn the mail quota, after which registration fails
+# for everyone (it is rolled back when the code email cannot be sent). The
+# per-address cap is generous because mobile carriers put many real people
+# behind one address.
+register_address_limit = Limit("register-address", cap=30, window_seconds=600)
+resend_user_limit = Limit("resend-verification-user", cap=5, window_seconds=600)
+
+
 @router.post("/register", response_model=dict, status_code=status.HTTP_201_CREATED)
-async def register(user_data: UserCreate):
+async def register(user_data: UserCreate, request: Request):
     """
     Register a new user.
 
@@ -70,6 +80,7 @@ async def register(user_data: UserCreate):
     the trigger-created row on the primary key (409), which used to trigger a
     rollback (auth user deleted) and surface as a 500 on signup.
     """
+    enforce((register_address_limit, client_address(request)))
     try:
         # STEP 1: Create user in Supabase Auth using Admin API.
         # full_name is passed as user_metadata; the trigger reads
@@ -80,10 +91,19 @@ async def register(user_data: UserCreate):
             full_name=user_data.full_name
         )
 
+        if response and response.get("error") == "email_exists":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "E-mel ini sudah berdaftar. Sila log masuk. / "
+                    "This email is already registered. Please log in."
+                ),
+            )
+
         if not response or not response.get("user"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to create user"
+                detail="Pendaftaran gagal. Sila cuba lagi. / Registration failed. Please try again."
             )
 
         user = response["user"]
@@ -343,6 +363,10 @@ async def resend_verification(current_user: dict = Depends(get_current_user)):
     if await supabase_service.is_email_verified(user_id):
         return {"message": "Email already verified", "email_verified": True}
 
+    enforce(
+        (resend_user_limit, str(user_id)),
+        message="Terlalu banyak permintaan kod. Sila cuba lagi dalam beberapa minit.",
+    )
     sent = await _issue_verification_code(user_id=user_id, email=email)
     return {
         "message": "Verification code sent" if sent else "Could not send verification email, please try again",

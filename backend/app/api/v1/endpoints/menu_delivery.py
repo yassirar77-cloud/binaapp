@@ -70,11 +70,11 @@ async def generate_food_image(
         # Enforce the owner's per-plan AI-image quota (same as the website
         # generator and create_menu_item). Over quota → graceful skip, not 500.
         image_check = await subscription_service.check_limit(
-            current_user["id"], "generate_ai_image"
+            current_user.get("sub"), "generate_ai_image"
         )
         if not image_check.get("allowed"):
             logger.info(
-                f"🚫 AI image limit reached for user {current_user['id']} — "
+                f"🚫 AI image limit reached for user {current_user.get('sub')} — "
                 f"skipping image for '{request.food_name}'"
             )
             return GenerateFoodImageResponse(
@@ -96,9 +96,9 @@ async def generate_food_image(
         # Only count usage once an image was actually produced.
         try:
             await subscription_service.increment_usage(
-                current_user["id"], "generate_ai_image"
+                current_user.get("sub"), "generate_ai_image"
             )
-            logger.info(f"📊 Incremented ai_images_used for user {current_user['id']}")
+            logger.info(f"📊 Incremented ai_images_used for user {current_user.get('sub')}")
         except Exception as usage_err:
             logger.warning(f"⚠️ AI image usage tracking failed: {usage_err}")
 
@@ -131,7 +131,7 @@ async def create_menu_category(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to modify this website")
 
         # Create category
@@ -180,7 +180,7 @@ async def update_menu_category(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Update category
@@ -216,7 +216,7 @@ async def delete_menu_category(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Delete category
@@ -269,7 +269,7 @@ async def create_menu_item(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Auto-generate image if not provided — but only within the owner's
@@ -278,7 +278,7 @@ async def create_menu_item(
         ai_image_message: Optional[str] = None
         if auto_generate_image and not item.image_url:
             image_check = await subscription_service.check_limit(
-                current_user["id"], "generate_ai_image"
+                current_user.get("sub"), "generate_ai_image"
             )
             if image_check.get("allowed"):
                 logger.info(f"🎨 Auto-generating image for menu item: {item.name}")
@@ -291,9 +291,9 @@ async def create_menu_item(
                         # so a failed generation doesn't burn the user's quota.
                         try:
                             await subscription_service.increment_usage(
-                                current_user["id"], "generate_ai_image"
+                                current_user.get("sub"), "generate_ai_image"
                             )
-                            logger.info(f"📊 Incremented ai_images_used for user {current_user['id']}")
+                            logger.info(f"📊 Incremented ai_images_used for user {current_user.get('sub')}")
                         except Exception as usage_err:
                             logger.warning(f"⚠️ AI image usage tracking failed: {usage_err}")
                     else:
@@ -305,7 +305,7 @@ async def create_menu_item(
                 ai_image_skipped = True
                 ai_image_message = AI_IMAGE_QUOTA_MESSAGE
                 logger.info(
-                    f"🚫 AI image limit reached for user {current_user['id']} — "
+                    f"🚫 AI image limit reached for user {current_user.get('sub')} — "
                     f"creating '{item.name}' without an AI image"
                 )
 
@@ -364,7 +364,7 @@ async def update_menu_item(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Update item
@@ -401,7 +401,7 @@ async def toggle_menu_item_availability(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Update availability
@@ -433,7 +433,7 @@ async def delete_menu_item(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Delete item
@@ -469,7 +469,7 @@ async def create_delivery_zone(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Create zone
@@ -519,7 +519,7 @@ async def update_delivery_zone(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Update zone
@@ -555,7 +555,7 @@ async def delete_delivery_zone(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Delete zone
@@ -587,7 +587,7 @@ async def reorder_delivery_zones(
     try:
         # Verify ownership
         website_check = supabase.table("websites").select("user_id").eq("id", website_id).execute()
-        if not website_check.data or website_check.data[0]["user_id"] != current_user["id"]:
+        if not website_check.data or website_check.data[0]["user_id"] != current_user.get("sub"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
         # Update sort order for each zone

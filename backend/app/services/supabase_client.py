@@ -199,6 +199,11 @@ class SupabaseService:
             else:
                 error_text = response.text
                 print(f"❌ Create user failed: {response.status_code} - {error_text}")
+                lowered = error_text.lower()
+                if "email_exists" in lowered or "already been registered" in lowered or "already registered" in lowered:
+                    # No "user" key, so callers that only check for a user
+                    # still treat this as a failure.
+                    return {"error": "email_exists"}
                 return None
         except Exception as e:
             print(f"❌ Create user error: {str(e)}")

@@ -35,6 +35,37 @@ export function dineInNextStep(status: string): DineInStep | null {
   }
 }
 
+/**
+ * The shop's next action for a delivery order. The rider app moves an order
+ * through pickup and delivery on its own, but a shop that delivers itself
+ * (or whose rider forgot to tap) had no way to move an accepted order
+ * forward: it sat on "Disahkan" for good and the customer's tracking page
+ * never changed. Each step is one the backend allows the owner to make
+ * (ALLOWED_ORDER_TRANSITIONS).
+ */
+export function deliveryNextStep(status: string): DineInStep | null {
+  switch (status) {
+    case 'confirmed':
+      return { next: 'preparing', label: 'Mula Sediakan', done: 'sedang disediakan' };
+    case 'preparing':
+      return { next: 'ready', label: 'Sedia Diambil', done: 'sedia diambil' };
+    case 'ready':
+      return { next: 'delivering', label: 'Mula Hantar', done: 'sedang dihantar' };
+    case 'picked_up':
+    case 'delivering':
+      return { next: 'delivered', label: 'Telah Dihantar', done: 'telah dihantar' };
+    default:
+      return null;
+  }
+}
+
+/** The single "next step" button for any order, or null. */
+export function orderNextStep(
+  order: Pick<Order, 'order_type' | 'status'>,
+): DineInStep | null {
+  return isDineIn(order) ? dineInNextStep(order.status) : deliveryNextStep(order.status);
+}
+
 /** Voucher + loyalty discount on an order, in RM. */
 export function orderDiscount(
   order: Pick<Order, 'discount_amount' | 'loyalty_discount'>,

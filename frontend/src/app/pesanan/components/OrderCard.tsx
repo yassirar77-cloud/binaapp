@@ -17,7 +17,7 @@ import type { KeyboardEvent, MouseEvent } from 'react';
 import type { Order, Rider, Website } from '../lib/types';
 import { statusMeta } from '../lib/constants';
 import { relTime } from '../lib/relTime';
-import { dineInNextStep, isDineIn, type DineInStep } from '../lib/dineIn';
+import { isDineIn, orderNextStep, type DineInStep } from '../lib/dineIn';
 import StatusDot from './StatusDot';
 import RiderPickerDropdown from './RiderPickerDropdown';
 
@@ -76,7 +76,11 @@ export default function OrderCard({
     website?.name || website?.business_name || 'kedai';
   const accepting = acceptingId === order.id;
   const dineIn = isDineIn(order);
-  const dineStep = dineIn ? dineInNextStep(order.status) : null;
+  // On the card, an order already out with a rider keeps its contact
+  // buttons; "Telah Dihantar" for it lives in the detail panel.
+  const nextStep = orderNextStep(order);
+  const dineStep =
+    order.status === 'picked_up' || order.status === 'delivering' ? null : nextStep;
 
   const handleKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Enter' || e.key === ' ') {
@@ -165,17 +169,6 @@ export default function OrderCard({
           </>
         )}
 
-        {dineStep && (
-          <button
-            type="button"
-            disabled={advancingId === order.id}
-            onClick={() => onAdvance(order, dineStep)}
-            className="inline-flex items-center justify-center h-9 min-h-[44px] sm:min-h-0 px-3 rounded-lg bg-[#C7FF3D] hover:bg-[#d8ff6b] active:bg-[#b5e633] text-[#0B0B15] font-geist text-xs font-semibold transition-colors disabled:opacity-60"
-          >
-            {advancingId === order.id ? 'Memproses…' : dineStep.label}
-          </button>
-        )}
-
         {!dineIn && order.status === 'confirmed' && (
           <div className="relative">
             <button
@@ -203,11 +196,19 @@ export default function OrderCard({
           </div>
         )}
 
+        {dineStep && (
+          <button
+            type="button"
+            disabled={advancingId === order.id}
+            onClick={() => onAdvance(order, dineStep)}
+            className="inline-flex items-center justify-center h-9 min-h-[44px] sm:min-h-0 px-3 rounded-lg bg-[#C7FF3D] hover:bg-[#d8ff6b] active:bg-[#b5e633] text-[#0B0B15] font-geist text-xs font-semibold transition-colors disabled:opacity-60"
+          >
+            {advancingId === order.id ? 'Memproses…' : dineStep.label}
+          </button>
+        )}
+
         {!dineIn && (order.status === 'preparing' || order.status === 'ready') && (
           <>
-            <span className="hidden sm:inline font-geist text-[11px] text-white/50">
-              Sedang diproses
-            </span>
             <a
               href={waUrl(order.customer_phone, order.customer_name, shopName, order.order_number)}
               target="_blank"

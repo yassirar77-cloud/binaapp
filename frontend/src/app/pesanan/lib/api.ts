@@ -82,7 +82,10 @@ interface OrdersMyResponse {
 /** GET /api/v1/delivery/orders/my returns `{orders, total, limit, offset}`;
  *  we unwrap to `Order[]` so callers don't have to. */
 export async function getOrders(): Promise<Order[]> {
-  const res = await authFetch<OrdersMyResponse>('/api/v1/delivery/orders/my');
+  const res = await authFetch<OrdersMyResponse>(
+    // The endpoint returns 50 by default; a busy day has more than that.
+    '/api/v1/delivery/orders/my?limit=300',
+  );
   return (res?.orders ?? []).map(withItems);
 }
 

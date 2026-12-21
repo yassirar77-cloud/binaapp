@@ -13,7 +13,8 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { getStoredToken } from '@/lib/supabase'
+import { getCurrentUser, getStoredToken } from '@/lib/supabase'
+import { loadPendingGeneration, type PendingGeneration } from '@/lib/pendingGeneration'
 import { publishLink, publishableDrafts, type SiteRow } from '@/lib/draftPublish'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
@@ -33,6 +34,22 @@ function shortDate(iso?: string): string {
 
 export default function DraftPublishBanner() {
   const [drafts, setDrafts] = useState<ListedSite[]>([])
+  // A build started on /create that has not been published yet. Free
+  // accounts are not shown their drafts, so without this a merchant who
+  // left the create page mid-build found nothing here.
+  const [pending, setPending] = useState<PendingGeneration | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getCurrentUser()
+      .then((u) => {
+        if (!cancelled) setPending(loadPendingGeneration(u?.id))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     const token = getStoredToken()
@@ -49,9 +66,33 @@ export default function DraftPublishBanner() {
     }
   }, [])
 
-  if (drafts.length === 0) return null
+  const pendingCard = pending ? (
+    <section
+      aria-label="Laman sedang dijana"
+      className="relative z-10 mx-4 md:mx-auto md:max-w-7xl md:px-6 mt-4 mb-2"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C7FF3D]/30 bg-[#C7FF3D]/[0.06] p-4">
+        <span className="min-w-0">
+          <span className="block font-geist font-semibold text-sm text-white">
+            {pending.businessName ? `Laman ${pending.businessName}` : 'Laman anda'} sedang dijana atau sudah siap
+          </span>
+          <span className="block text-xs text-white/60">Buka untuk lihat dan terbitkan.</span>
+        </span>
+        <Link
+          href="/create"
+          className="shrink-0 rounded-[9px] bg-[#C7FF3D] px-3 py-2 text-xs font-semibold text-[#0B0B15] hover:bg-[#d4ff66] transition-colors min-h-[36px] inline-flex items-center"
+        >
+          Lihat laman saya
+        </Link>
+      </div>
+    </section>
+  ) : null
+
+  if (drafts.length === 0) return pendingCard
 
   return (
+    <>
+    {pendingCard}
     <section
       aria-label="Draf sedia diterbitkan"
       className="relative z-10 mx-4 md:mx-auto md:max-w-7xl md:px-6 mt-4 mb-2"
@@ -81,5 +122,6 @@ export default function DraftPublishBanner() {
         </ul>
       </div>
     </section>
+    </>
   )
 }

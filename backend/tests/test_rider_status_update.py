@@ -79,7 +79,9 @@ class TestRiderStatusUpdate:
         assert body["new_status"] == "picked_up"
         assert body["order_number"] == "D-1001"
 
-    def test_delivered_with_cod_payment_received(self, client, rider_headers):
+    def test_delivered_with_cod_payment_received(self, client, rider_headers, cod_order):
+        # Cash is confirmed on the last step of a delivery that is under way.
+        cod_order["status"] = "delivering"
         resp = client.put(
             STATUS_URL,
             json={"status": "delivered", "payment_received": True},

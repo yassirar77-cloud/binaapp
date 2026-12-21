@@ -1016,6 +1016,27 @@ async def resolve_dispute(
         )
 
 
+def _require_dispute_owner(supabase, dispute_id: str, user_id: Optional[str]) -> dict:
+    """The dispute, only for the owner of the shop it was raised against
+    (or the merchant who raised it). Any signed-in account could otherwise
+    read or escalate another shop's disputes by id."""
+    result = supabase.table("ai_disputes").select("*").eq("id", dispute_id).execute()
+    if not result.data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dispute not found")
+    dispute = result.data[0]
+    if user_id and dispute.get("user_id") == user_id:
+        return dispute
+    website_id = dispute.get("website_id")
+    owned = None
+    if user_id and website_id:
+        owned = supabase.table("websites").select("id").eq("id", website_id).eq(
+            "user_id", user_id
+        ).execute()
+    if not owned or not owned.data:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your dispute")
+    return dispute
+
+
 @router.get("/owner/{dispute_id}/history")
 async def get_dispute_history(
     dispute_id: str,
@@ -1025,6 +1046,7 @@ async def get_dispute_history(
     Get status change history for a dispute.
     """
     supabase = get_supabase_client()
+    _require_dispute_owner(supabase, dispute_id, current_user.get("sub"))
 
     try:
         history = supabase.table("dispute_status_history").select("*").eq(
@@ -1056,17 +1078,7 @@ async def escalate_dispute(
     user_id = current_user.get("sub")
 
     try:
-        dispute_result = supabase.table("ai_disputes").select("*").eq(
-            "id", dispute_id
-        ).execute()
-
-        if not dispute_result.data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Dispute not found",
-            )
-
-        dispute = dispute_result.data[0]
+        dispute = _require_dispute_owner(supabase, dispute_id, user_id)
 
         # Update status to escalated
         supabase.table("ai_disputes").update({

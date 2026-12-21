@@ -66,6 +66,24 @@ export function getStoredToken(): string | null {
   return token
 }
 
+
+/** Readable text from an API error body. FastAPI sends validation failures
+ *  as a list in `detail`, which used to reach the user as "[object Object]". */
+export function apiErrorMessage(data: any, fallback: string): string {
+  const detail = data?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0]
+    const field = Array.isArray(first?.loc) ? String(first.loc[first.loc.length - 1]) : ''
+    if (field === 'email') return 'Alamat e-mel tidak sah. Sila semak dan cuba lagi.'
+    if (field === 'password') return 'Kata laluan tidak sah. Sila gunakan sekurang-kurangnya 8 aksara.'
+    const msg = typeof first?.msg === 'string' ? first.msg.replace(/^Value error, /, '') : ''
+    if (msg) return msg
+  }
+  if (detail && typeof detail === 'object' && typeof detail.message === 'string') return detail.message
+  return data?.error || data?.message || fallback
+}
+
 /**
  * Get an auth token usable for backend API calls.
  *
@@ -74,7 +92,10 @@ export function getStoredToken(): string | null {
  * 2) Supabase session access token (OAuth / magic link)
  */
 export async function getApiAuthToken(): Promise<string | null> {
-  const customToken = getStoredToken()
+  // Refresh first: the token lasts a day, and a returning user whose token
+  // had lapsed was told to log in again at generate / publish / pay even
+  // though the page still showed them as signed in.
+  const customToken = (await ensureValidToken()) || getStoredToken()
   if (customToken) return customToken
 
   if (typeof window === 'undefined' || !supabase) return null
@@ -383,7 +404,7 @@ export async function signUp(
   const data = await response.json()
 
   if (!response.ok) {
-    throw new Error(data.detail || data.error || 'Gagal mendaftar akaun')
+    throw new Error(apiErrorMessage(data, 'Gagal mendaftar akaun'))
   }
 
   // Store the token and user data
@@ -427,7 +448,7 @@ export async function signIn(email: string, password: string) {
   const data = await response.json()
 
   if (!response.ok) {
-    throw new Error(data.detail || data.error || 'Gagal log masuk')
+    throw new Error(apiErrorMessage(data, 'Gagal log masuk'))
   }
 
   // Store the token and user data
@@ -458,7 +479,7 @@ export async function verifyEmail(code: string) {
   const data = await response.json()
 
   if (!response.ok) {
-    throw new Error(data.detail || data.message || 'Kod pengesahan tidak sah')
+    throw new Error(apiErrorMessage(data, 'Kod pengesahan tidak sah'))
   }
 
   // Keep stored user in sync so UI can unlock publish/pay without re-login.
@@ -496,7 +517,7 @@ export async function resendVerification() {
   const data = await response.json()
 
   if (!response.ok) {
-    throw new Error(data.detail || data.message || 'Gagal menghantar kod pengesahan')
+    throw new Error(apiErrorMessage(data, 'Gagal menghantar kod pengesahan'))
   }
 
   return data

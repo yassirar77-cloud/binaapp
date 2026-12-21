@@ -16,7 +16,7 @@ import InstallAppButton from '@/components/pwa/InstallAppButton'
 import { AddonPurchaseModal } from '@/components/AddonPurchaseModal'
 import { LimitReachedModal } from '@/components/LimitReachedModal'
 import { API_BASE_URL, DIRECT_BACKEND_URL } from '@/lib/env'
-import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken } from '@/lib/supabase'
+import { supabase, signOut as customSignOut, getCurrentUser, getStoredToken, getApiAuthToken, ensureValidToken } from '@/lib/supabase'
 import { uploadImageFile, UPLOAD_SIGN_IN_MESSAGE } from '@/lib/uploadImage'
 import {
   fetchHeroVideoAccess,
@@ -54,6 +54,7 @@ import { checkImageSafety } from '@/utils/imageModeration'
 import toast from 'react-hot-toast'
 import { burstFrom } from '@/lib/confetti'
 import { SITE_DOMAINS, DEFAULT_SITE_DOMAIN, HAS_DOMAIN_CHOICE, siteHost, siteUrl, type SiteDomain } from '@/lib/siteDomains'
+import { clearPendingGeneration, loadPendingGeneration, savePendingGeneration } from '@/lib/pendingGeneration'
 import './create.css'
 
 // The image checks run a vision model, so the backend asks who is calling.
@@ -1232,6 +1233,7 @@ export default function CreatePage() {
         } else if (statusData.status === 'failed') {
           if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
+          clearPendingGeneration();
           setError(statusData.error || 'Penjanaan gagal. Sila cuba lagi.');
           // Keep loading=true so the modal stays open with retry button
           // User can click Cancel or Try Again in the modal
@@ -1256,6 +1258,53 @@ export default function CreatePage() {
       }
     }, GENERATION_POLL_INTERVAL_MS);
   };
+
+  // Resume a build this merchant started before a reload or a discarded
+  // tab. Runs once, after sign-in is known, and only on an idle page.
+  const resumeChecked = useRef(false)
+  useEffect(() => {
+    if (resumeChecked.current || authLoading || !user?.id) return
+    resumeChecked.current = true
+    if (currentJobId || loading || styleVariations.length > 0 || generatedHtml) return
+    const pending = loadPendingGeneration(user.id)
+    if (!pending) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(`${DIRECT_BACKEND_URL}/api/generate/status/${pending.jobId}?t=${Date.now()}`)
+        if (cancelled) return
+        if (res.status === 404) {
+          clearPendingGeneration()
+          return
+        }
+        const data = res.ok ? await res.json() : null
+        if (cancelled) return
+        if (data?.status === 'failed') {
+          clearPendingGeneration()
+          return
+        }
+        if (pending.businessName) setBusinessName(prev => prev || pending.businessName || '')
+        if (pending.description) setDescription(prev => prev || pending.description || '')
+        if (pending.businessType) {
+          setBusinessType(prev => (prev === 'auto' ? (pending.businessType as typeof prev) : prev))
+        }
+        setError('')
+        setProgress(typeof data?.progress === 'number' ? data.progress : 0)
+        setCurrentJobId(pending.jobId)
+        setLoading(true)
+        toast.success(
+          data?.status === 'completed'
+            ? 'Laman anda sudah siap. Sila pilih reka bentuk.'
+            : 'Menyambung penjanaan laman anda…',
+        )
+        startPolling(pending.jobId)
+      } catch {
+        // Offline for a moment: leave it remembered for the next visit.
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authLoading, user?.id])
 
   const handleGenerate = async (opts?: { skipListening?: boolean; descriptionOverride?: string; locationResolution?: Record<string, 'story' | 'address'> } | unknown) => {
     // The button passes its click event; only a plain options object counts.
@@ -1558,6 +1607,17 @@ export default function CreatePage() {
       // CRITICAL: Store job ID in state so we track which job we're polling
       setCurrentJobId(jobId);
       console.log('✅ Job started:', jobId, '- Stored in state');
+      // Survive a reload or a tab the phone discarded (see lib/pendingGeneration.ts).
+      if (user?.id) {
+        savePendingGeneration({
+          jobId,
+          userId: user.id,
+          startedAt: Date.now(),
+          businessName: businessName.trim(),
+          description: finalDescription,
+          businessType,
+        })
+      }
 
       // The hero video is made NOW, alongside the page, not after publish:
       // the photo, style and description are all known, and the page takes
@@ -1596,6 +1656,16 @@ export default function CreatePage() {
         const data = await res.json()
         if (res.ok && data.job_id) {
           setCurrentJobId(data.job_id)
+          if (user?.id) {
+            savePendingGeneration({
+              jobId: data.job_id,
+              userId: user.id,
+              startedAt: Date.now(),
+              businessName: businessName.trim(),
+              description,
+              businessType,
+            })
+          }
           startPolling(data.job_id)
           return
         }
@@ -1732,7 +1802,7 @@ export default function CreatePage() {
     }
 
     try {
-      let accessToken = getStoredToken()
+      let accessToken = (await ensureValidToken()) || getStoredToken()
       if (!accessToken && supabase) {
         const { data: { session } } = await supabase.auth.getSession()
         accessToken = session?.access_token ?? null
@@ -1827,7 +1897,7 @@ export default function CreatePage() {
     // failure here must never block publish/payment (the values are re-sent on
     // the paid /api/publish path anyway).
     try {
-      let intentToken = getStoredToken()
+      let intentToken = (await ensureValidToken()) || getStoredToken()
       if (!intentToken && supabase) {
         const { data: { session } } = await supabase.auth.getSession()
         intentToken = session?.access_token || null
@@ -1874,7 +1944,7 @@ export default function CreatePage() {
     }
 
     // First try to get custom BinaApp token
-    let accessToken = getStoredToken()
+    let accessToken = (await ensureValidToken()) || getStoredToken()
 
     // Fallback to Supabase session if no custom token
     if (!accessToken && supabase) {
@@ -2039,6 +2109,7 @@ export default function CreatePage() {
       setPublishedUrl(publishedWebsiteUrl)
       setShowPublishModal(false)
       clearMenuRows()
+      clearPendingGeneration()
 
       // The website row now exists — the hero video can be generated against it.
       heroVideoWebsiteId.current = publishedWebsiteId
@@ -3695,7 +3766,7 @@ export default function CreatePage() {
                         <p style={{ fontSize: 13, color: '#FCA5A5', margin: 0 }}>{error}</p>
                       </div>
                       <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-                        <button onClick={() => { setLoading(false); setError(''); setProgress(0); }} className="cr-btn-ghost cr-btn">Batal</button>
+                        <button onClick={() => { clearPendingGeneration(); setLoading(false); setError(''); setProgress(0); }} className="cr-btn-ghost cr-btn">Batal</button>
                         <button onClick={() => { setError(''); setProgress(0); handleGenerate(); }} className="cr-btn" style={{ background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}>Cuba Lagi</button>
                       </div>
                     </div>
@@ -3938,7 +4009,7 @@ export default function CreatePage() {
             </div>
 
             <button
-              onClick={() => { setStyleVariations([]); setGeneratedHtml(''); setError(''); setPublishedUrl(''); rememberPreparedHeroVideoJob(null); setHeroVideoJob(null); }}
+              onClick={() => { clearPendingGeneration(); setStyleVariations([]); setGeneratedHtml(''); setError(''); setPublishedUrl(''); rememberPreparedHeroVideoJob(null); setHeroVideoJob(null); }}
               className="cr-btn cr-btn-ghost"
               style={{ marginBottom: 24 }}
             >
@@ -4122,7 +4193,7 @@ export default function CreatePage() {
                 </div>
               </div>
 
-              <button onClick={() => { setGeneratedHtml(''); setStyleVariations([]); setSelectedStyle(null); setError(''); setPublishedUrl(''); setHeroVideoJob(null); setHeroVideoError(null); rememberPreparedHeroVideoJob(null); resetMerchantInputs() }} className="cr-btn cr-btn-ghost">Create Another</button>
+              <button onClick={() => { clearPendingGeneration(); setGeneratedHtml(''); setStyleVariations([]); setSelectedStyle(null); setError(''); setPublishedUrl(''); setHeroVideoJob(null); setHeroVideoError(null); rememberPreparedHeroVideoJob(null); resetMerchantInputs() }} className="cr-btn cr-btn-ghost">Create Another</button>
             </div>
 
             {previewMode === 'single' ? (
