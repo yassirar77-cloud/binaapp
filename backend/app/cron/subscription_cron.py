@@ -778,6 +778,16 @@ class SubscriptionCronJob:
             # Step 6: Lock subscriptions
             results["steps"]["locking"] = await self.lock_expired_subscriptions()
 
+            # Step 7: 7-day publish trial ends in 2 days -> upgrade reminder.
+            # Its own dry-run switch (PUBLISH_TRIAL_REMINDER_DRY_RUN); a
+            # failure here must not mark the whole subscription run failed.
+            try:
+                from app.services.publish_trial import send_trial_ending_reminders
+                results["steps"]["publish_trial_reminders"] = await send_trial_ending_reminders()
+            except Exception as trial_err:
+                logger.error(f"Publish trial reminders failed: {trial_err}")
+                results["steps"]["publish_trial_reminders"] = {"error": str(trial_err)}
+
             results["success"] = True
 
         except Exception as e:

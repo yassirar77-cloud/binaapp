@@ -145,3 +145,122 @@ class TestEmail:
     def test_name_is_escaped(self):
         _, html, _ = pt.build_trial_email("<script>", has_draft=False)
         assert "<script>" not in html
+
+
+class TestReminderEmail:
+    def test_two_days_left(self):
+        ends = NOW + timedelta(days=2)
+        subject, html, text = pt.build_trial_reminder_email(
+            "Norizan Abdullah", ends, "https://norizan.binaapp.my", NOW)
+        assert "dalam 2 hari" in subject
+        assert "23 Dis 2026" in html and "23 Dis 2026" in text
+        assert "norizan.binaapp.my" in html and "/dashboard/billing" in html
+        assert "Hai Norizan," in text and "RM5" in text
+
+    def test_last_day_says_tomorrow(self):
+        subject, _, _ = pt.build_trial_reminder_email(None, NOW + timedelta(hours=10), None, NOW)
+        assert "esok" in subject
+
+    def test_date_is_malaysia_time(self):
+        # 20:00 UTC on the 22nd is 04:00 on the 23rd in Malaysia.
+        ends = datetime(2026, 12, 22, 20, 0, tzinfo=timezone.utc)
+        _, html, _ = pt.build_trial_reminder_email(None, ends, None, NOW)
+        assert "23 Dis 2026" in html
+
+
+class FakeResp:
+    def __init__(self, status, data):
+        self.status_code, self._data, self.text = status, data, ""
+
+    def json(self):
+        return self._data
+
+
+class ReminderClient:
+    """Stands in for httpx.AsyncClient against Supabase REST."""
+
+    def __init__(self, trials):
+        self.trials, self.patched, self.queries = trials, [], []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def get(self, url, headers=None, params=None):
+        self.queries.append((url, params))
+        if url.endswith("/publish_trials"):
+            return FakeResp(200, self.trials)
+        if "/auth/v1/admin/users/" in url:
+            return FakeResp(200, {"email": "merchant@example.com"})
+        if url.endswith("/profiles"):
+            return FakeResp(200, [{"full_name": "Aminah"}])
+        if url.endswith("/websites"):
+            return FakeResp(200, [{"subdomain": "aminah", "site_domain": None}])
+        return FakeResp(404, None)
+
+    async def patch(self, url, headers=None, params=None, json=None):
+        self.patched.append((params, json))
+
+
+class TestSendReminders:
+    def _run(self, client, paid=False, sent=True, dry_run=False):
+        from app.services import email_service as es_mod
+        send = AsyncMock(return_value=sent)
+        ctx = [
+            patch.object(pt.httpx, "AsyncClient", lambda **kw: client),
+            patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=paid)),
+            patch.object(es_mod.email_service, "_send_email", send),
+            patch.dict("os.environ", {"PUBLISH_TRIAL_REMINDER_DRY_RUN": "true" if dry_run else "false"}),
+        ]
+        return ctx, send
+
+    async def _go(self, client, **kw):
+        ctx, send = self._run(client, **kw)
+        with ctx[0], ctx[1], ctx[2], ctx[3]:
+            result = await pt.send_trial_ending_reminders(NOW)
+        return result, send
+
+    @pytest.mark.asyncio
+    async def test_query_selects_started_unreminded_trials_ending_within_two_days(self):
+        client = ReminderClient([])
+        result, _ = await self._go(client)
+        params = client.queries[0][1]
+        assert params["started_at"] == "not.is.null"
+        assert params["reminder_sent_at"] == "is.null"
+        assert "ends_at.gt.2026-12-21T12:00:00Z" in params["and"]
+        assert "ends_at.lte.2026-12-23T12:00:00Z" in params["and"]
+        assert result["found"] == 0
+
+    @pytest.mark.asyncio
+    async def test_sends_once_and_marks(self):
+        client = ReminderClient([started(5)])
+        result, send = await self._go(client)
+        assert result["sent"] == 1
+        kwargs = send.await_args.kwargs
+        assert kwargs["to_email"] == "merchant@example.com"
+        assert "https://aminah.binaapp.my" in kwargs["html_content"]
+        assert client.patched and "reminder_sent_at" in client.patched[0][1]
+
+    @pytest.mark.asyncio
+    async def test_failed_send_is_not_marked(self):
+        client = ReminderClient([started(5)])
+        result, _ = await self._go(client, sent=False)
+        assert result["failed"] == 1 and not client.patched
+
+    @pytest.mark.asyncio
+    async def test_paid_user_skipped_and_marked(self):
+        client = ReminderClient([started(5)])
+        result, send = await self._go(client, paid=True)
+        assert result["skipped_paid"] == 1
+        send.assert_not_awaited()
+        assert client.patched
+
+    @pytest.mark.asyncio
+    async def test_dry_run_sends_and_writes_nothing(self):
+        client = ReminderClient([started(5)])
+        result, send = await self._go(client, dry_run=True)
+        assert result["dry_run"] is True and result["sent"] == 1
+        send.assert_not_awaited()
+        assert not client.patched
