@@ -3,6 +3,7 @@ Subscription Management Endpoints
 Handles subscription status, usage tracking, limits, transactions, and addons
 """
 
+import asyncio
 from fastapi import APIRouter, HTTPException, status, Depends
 from typing import Optional
 from pydantic import BaseModel
@@ -239,7 +240,8 @@ async def upgrade_subscription(
         # Create ToyyibPay bill
         external_ref = f"UPGRADE_{new_plan}_{user_id[:16]}"
 
-        result = toyyibpay_service.create_bill(
+        result = await asyncio.to_thread(
+            toyyibpay_service.create_bill,
             bill_name=f"BinaApp {new_plan.upper()} Plan Upgrade",
             bill_description=f"Naik taraf ke pelan {new_plan.upper()}",
             bill_amount=price,
@@ -361,7 +363,8 @@ async def renew_subscription(current_user: dict = Depends(get_current_user)):
         # Create ToyyibPay bill
         external_ref = f"RENEW_{plan_name}_{user_id[:16]}"
 
-        result = toyyibpay_service.create_bill(
+        result = await asyncio.to_thread(
+            toyyibpay_service.create_bill,
             bill_name=f"BinaApp {display_plan.upper()} Renewal",
             bill_description=f"Perbaharui langganan {display_plan.upper()}",
             bill_amount=price,
@@ -560,7 +563,8 @@ async def purchase_addon(
         # Create ToyyibPay bill
         external_ref = f"ADDON_{addon_type}_{user_id[:12]}"
 
-        result = toyyibpay_service.create_bill(
+        result = await asyncio.to_thread(
+            toyyibpay_service.create_bill,
             bill_name=f"BinaApp {addon_name} x{quantity}",
             bill_description=f"Pembelian {quantity}x {addon_name}",
             bill_amount=total_price,
@@ -831,7 +835,7 @@ async def verify_payment(
         logger.info(f"Verifying payment for user {user_id}, bill_code: {bill_code}, status_id: {status_id}")
 
         # Step 1: Get bill status from ToyyibPay API
-        toyyibpay_result = toyyibpay_service.get_bill_transactions(bill_code)
+        toyyibpay_result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, bill_code)
 
         payment_status = "unknown"
         toyyibpay_status = None
@@ -853,14 +857,13 @@ async def verify_payment(
 
                 logger.info(f"ToyyibPay transaction status: {toyyibpay_status} -> {payment_status}")
         else:
-            # Fallback to URL status_id if ToyyibPay API fails
-            if status_id == "1":
-                payment_status = "paid"
-            elif status_id == "2":
-                payment_status = "pending"
-            elif status_id == "3":
-                payment_status = "failed"
-            logger.warning(f"ToyyibPay API failed, using URL status_id: {status_id}")
+            # The gateway could not be asked. The status_id in the request is
+            # whatever the browser sent, so it proves nothing: believing it
+            # let anyone turn an unpaid bill into a paid plan by calling this
+            # address with status_id=1 while the gateway was slow or down.
+            # The bill stays "unknown"; the gateway's own callback, or a later
+            # check, settles it.
+            logger.warning(f"ToyyibPay API failed for bill {bill_code}; not trusting client status_id={status_id}")
 
         # Step 2: Find transaction in database by bill_code
         import httpx
@@ -921,7 +924,13 @@ async def verify_payment(
 
             if transaction_type == "subscription":
                 plan = metadata.get("plan", "basic")
-                benefits_ok = await _apply_subscription_upgrade(user_id, plan, headers)
+                # The same code the gateway's callback runs. The shorter copy
+                # that used to run here set the plan and its end date but left
+                # the lock from an expired plan in place, so a locked merchant
+                # who renewed and landed on this page first kept a locked
+                # public site (the callback then skipped the bill as done).
+                from app.api.v1.endpoints.payments import _process_subscription_payment
+                benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
                 if benefits_ok:
                     logger.info(f"Applied subscription upgrade to {plan} for user {user_id}")
                 else:
@@ -929,7 +938,8 @@ async def verify_payment(
 
             elif transaction_type == "renewal":
                 plan = metadata.get("plan", "starter")
-                benefits_ok = await _apply_subscription_renewal(user_id, plan, headers)
+                from app.api.v1.endpoints.payments import _process_subscription_payment
+                benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
                 if benefits_ok:
                     logger.info(f"Applied subscription renewal for {plan} for user {user_id}")
                 else:

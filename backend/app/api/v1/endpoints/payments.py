@@ -3,6 +3,7 @@ Payment Endpoints
 Handles Stripe payments and subscriptions
 """
 
+import asyncio
 from fastapi import APIRouter, HTTPException, status, Depends, Request
 from typing import Optional
 from pydantic import BaseModel
@@ -1185,6 +1186,65 @@ async def _update_transaction_status(bill_code: str, status: str):
         logger.error(f"Error updating transaction status: {e}")
 
 
+async def _claim_legacy_payment(payment_id: str) -> bool:
+    """Mark a `payments` row successful only if it is still pending.
+
+    True for the one caller that made the change. The gateway's callback,
+    the success page and a late check can all arrive for the same bill; each
+    grant now adds 30 days, so only one of them may go on.
+    """
+    import httpx
+
+    async with httpx.AsyncClient() as client:
+        resp = await client.patch(
+            f"{settings.SUPABASE_URL}/rest/v1/payments",
+            headers={
+                "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+                "Content-Type": "application/json",
+                "Prefer": "return=representation",
+            },
+            params={"id": f"eq.{payment_id}", "status": "eq.pending"},
+            json={"status": "successful"},
+        )
+    if resp.status_code not in (200, 201):
+        logger.error(f"❌ Could not claim legacy payment {payment_id}: {resp.status_code} {resp.text[:200]}")
+        return False
+    return bool(resp.json())
+
+
+async def _grant_legacy_payment(payment: dict, bill_code: str) -> bool:
+    """Give the plan for a paid bill that was recorded in the legacy
+    `payments` table (UpgradeModal → POST /subscribe/{tier}).
+
+    This path used to write only tier and status. The plan's end date was
+    never set, so a new subscriber's plan never expired (the expiry job only
+    looks at rows with an end date in the past), and a lapsed merchant who
+    paid stayed expired and locked, because their old end date was still in
+    the past. It now runs the same grant as every other payment: 30 days,
+    lock cleared, sites back on, draft published.
+    """
+    user_id = payment.get("user_id")
+    tier = payment.get("tier")
+    payment_id = payment.get("id")
+    if not (user_id and tier and payment_id):
+        return False
+    if not await _claim_legacy_payment(payment_id):
+        logger.info(f"⏭️ Legacy payment {payment_id} (bill {bill_code}) already processed or not claimable; skipping")
+        return False
+
+    granted = await _process_subscription_payment(user_id, {"plan": tier}, bill_code)
+    if not granted:
+        # Hand the claim back so the next callback or check tries again.
+        await supabase_service.update_payment_status(payment_id, "pending")
+        logger.error(f"❌ Plan not granted for legacy payment {payment_id} (user {user_id}); left pending for retry")
+        return False
+
+    await _update_usage_limits(user_id, tier)
+    logger.info(f"✅ Subscription upgraded for user {user_id} to {tier} (legacy payment {payment_id})")
+    return True
+
+
 async def _process_legacy_payment(bill_code: str, tp_transaction_id: str = None):
     """Fallback to process payment using legacy payments table."""
     try:
@@ -1199,57 +1259,7 @@ async def _process_legacy_payment(bill_code: str, tp_transaction_id: str = None)
             logger.info(f"📝 Found legacy payment record: user_id={user_id}, tier={tier}")
 
             if user_id and tier:
-                # Update the payment record status
-                await supabase_service.update_payment_status(payment.get("id"), "successful")
-
-                # Upgrade user's subscription. Resolve plan_id from the tier so
-                # the serve-time subdomain gate doesn't keep reading the stale
-                # signup-default free plan_id and serve the paywall to a paid
-                # user (the legacy /subscribe/{tier} path previously wrote tier
-                # without plan_id, causing exactly that drift).
-                tier_price = TIER_PRICES.get(tier, 0)
-                sub_update = {
-                    "tier": tier,
-                    "status": "active",
-                    "price": tier_price,
-                    "toyyibpay_bill_code": bill_code
-                }
-                plan_id = await _resolve_plan_id_for_tier(tier)
-                if plan_id:
-                    sub_update["plan_id"] = plan_id
-                else:
-                    logger.error(
-                        f"❌ Could not resolve plan_id for tier '{tier}' (user "
-                        f"{user_id}, legacy callback); subscription keeps prior "
-                        f"plan_id and may serve the paywall despite payment"
-                    )
-                upgrade_success = await supabase_service.update_user_subscription(user_id, sub_update)
-
-                if upgrade_success:
-                    logger.info(f"✅ Subscription upgraded for user {user_id} to {tier}")
-                else:
-                    logger.error(f"❌ Failed to upgrade subscription for user {user_id}")
-
-                # Update usage limits based on tier
-                await _update_usage_limits(user_id, tier)
-
-                # Promote the user's pre-payment DRAFT to a live site. This is
-                # the LEGACY callback path (bill recorded in the `payments`
-                # table, not `transactions`) — the primary new-subscriber flow
-                # (UpgradeModal → POST /subscribe/{tier}). Without this call a
-                # paying customer here gets an active subscription but their
-                # generated site never goes live. Idempotent + best-effort:
-                # wrapped so it can never break activation.
-                logger.info(f"🟢 promotion CALLED for user {user_id} (legacy callback)")
-                try:
-                    await _promote_pending_draft_for_user(user_id, bill_code)
-                except Exception as promo_err:
-                    import traceback
-                    logger.error(
-                        f"❌ Draft promotion failed for user {user_id} via legacy "
-                        f"callback (subscription still active): {promo_err}\n"
-                        f"{traceback.format_exc()}"
-                    )
+                await _grant_legacy_payment(payment, bill_code)
 
         else:
             logger.warning(f"⚠️ No payment record found in legacy table for bill_code: {bill_code}")
@@ -1349,7 +1359,7 @@ async def verify_toyyibpay_payment(bill_code: str):
         logger.info(f"🔍 Verifying payment for bill_code: {bill_code}")
 
         # Get transactions from ToyyibPay
-        result = toyyibpay_service.get_bill_transactions(bill_code)
+        result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, bill_code)
 
         if not result.get("success"):
             return result
@@ -1430,49 +1440,7 @@ async def verify_toyyibpay_payment(bill_code: str):
                         logger.info(f"📝 Processing pending legacy payment: user_id={user_id}, tier={tier}")
 
                         if user_id and tier:
-                            # Update payment status
-                            await supabase_service.update_payment_status(payment.get("id"), "successful")
-
-                            # Upgrade subscription. Resolve plan_id from the
-                            # tier (same as the legacy callback) so the paid
-                            # plan's features back the subdomain gate instead of
-                            # the stale signup-default free plan_id.
-                            tier_price = TIER_PRICES.get(tier, 0)
-                            sub_update = {
-                                "tier": tier,
-                                "status": "active",
-                                "price": tier_price,
-                                "toyyibpay_bill_code": bill_code
-                            }
-                            plan_id = await _resolve_plan_id_for_tier(tier)
-                            if plan_id:
-                                sub_update["plan_id"] = plan_id
-                            else:
-                                logger.error(
-                                    f"❌ Could not resolve plan_id for tier "
-                                    f"'{tier}' (user {user_id}, legacy verify); "
-                                    f"subscription keeps prior plan_id and may "
-                                    f"serve the paywall despite payment"
-                                )
-                            await supabase_service.update_user_subscription(user_id, sub_update)
-
-                            # Update usage limits
-                            await _update_usage_limits(user_id, tier)
-
-                            # Promote the user's pre-payment DRAFT (legacy
-                            # late-verify path). Same idempotent + best-effort
-                            # call so a bill that only landed in the `payments`
-                            # table still publishes the generated site.
-                            logger.info(f"🟢 promotion CALLED for user {user_id} (legacy verify)")
-                            try:
-                                await _promote_pending_draft_for_user(user_id, bill_code)
-                            except Exception as promo_err:
-                                import traceback
-                                logger.error(
-                                    f"❌ Draft promotion failed for user {user_id} via "
-                                    f"legacy verify (subscription still active): {promo_err}\n"
-                                    f"{traceback.format_exc()}"
-                                )
+                            await _grant_legacy_payment(payment, bill_code)
 
                             logger.info(f"✅ Late payment processing completed for user {user_id}")
 
@@ -1622,7 +1590,7 @@ async def recover_pending_transactions(current_user: dict = Depends(get_current_
 
         # Case 3: Has bill_code — check ToyyibPay API
         try:
-            tp_result = toyyibpay_service.get_bill_transactions(bill_code)
+            tp_result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, bill_code)
 
             if not tp_result.get("success"):
                 logger.warning(f"  → ToyyibPay API failed for {bill_code}")
@@ -1815,7 +1783,8 @@ async def create_subscription_payment(
         logger.info(f"   Ref: {external_ref}")
 
         # Create ToyyibPay bill
-        result = toyyibpay_service.create_bill(
+        result = await asyncio.to_thread(
+            toyyibpay_service.create_bill,
             bill_name=f"BinaApp {tier.upper()} Plan",
             bill_description=f"Langganan bulanan BinaApp {tier.upper()}",
             bill_amount=price,
@@ -2004,7 +1973,8 @@ async def purchase_addon(
         logger.info(f"   Phone: {user_phone}")
 
         # Create ToyyibPay bill
-        result = toyyibpay_service.create_bill(
+        result = await asyncio.to_thread(
+            toyyibpay_service.create_bill,
             bill_name=f"BinaApp Addon {addon_type}",
             bill_description=f"Pembelian {quantity}x {addon_type}",
             bill_amount=total_price,
@@ -2207,7 +2177,7 @@ async def upgrade_subscription(
             )
 
         # 4. Server-to-server paid check. NEVER trust a client-supplied status.
-        tp_result = toyyibpay_service.get_bill_transactions(resolved_bill_code)
+        tp_result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, resolved_bill_code)
         if not tp_result.get("success"):
             logger.error(
                 f"upgrade_subscription: ToyyibPay verification unavailable for "
