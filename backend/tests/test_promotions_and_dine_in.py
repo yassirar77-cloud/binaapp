@@ -453,6 +453,15 @@ class TestPlainDeliveryOrder:
         assert resp.status_code == 400
         assert resp.json()["detail"]["error"] == "MISSING_COORDINATES"
 
+    def test_a_dish_switched_off_since_the_cart_was_filled_is_refused(self, api, db):
+        db.tables["menu_items"][0]["is_available"] = False
+        resp = api.post("/api/v1/delivery/orders", json=_order_body())
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert detail["error"] == "ITEM_UNAVAILABLE"
+        assert "Nasi Lemak" in detail["message"]
+        assert "delivery_orders" not in db.tables or not db.tables["delivery_orders"]
+
     def test_the_same_dish_on_two_lines_is_a_valid_order(self, api, db):
         # IN (...) returns one row per distinct id; the old count check read
         # that as a missing item and refused the order.

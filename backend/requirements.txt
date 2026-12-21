@@ -54,7 +54,9 @@ segno>=1.6.0
 # MCP server (app/mcp_server): lets merchants build a site from Claude.
 # 2.x API (MCPServer, not the 1.x FastMCP). Only imported when
 # MCP_ENABLED=true; see docs/MCP_SERVER.md.
-mcp>=2.3,<3
+# 2.4.0 (released 2026-12-18) changes the shape of tool results; the tests
+# in tests/test_mcp_server.py fail on it. Stay on 2.3.x until that is handled.
+mcp>=2.3,<2.4
 
 # Templating
 jinja2

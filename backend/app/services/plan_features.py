@@ -11,6 +11,7 @@ behaviour in main.py:/api/publish.
 """
 
 import os
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import httpx
@@ -33,9 +34,15 @@ async def get_plan_features(user_id: str) -> Optional[Dict[str, Any]]:
     """
     try:
         url = f"{settings.SUPABASE_URL}/rest/v1/subscriptions"
+        # A plan that has just run out is in its grace period: the merchant
+        # is told the site stays up for a few more days while they renew.
+        # Reading only status=active took the site down on the day of
+        # expiry instead, so the grace window (expired/grace with
+        # grace_period_end still ahead) counts as having the plan.
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         params = {
             "user_id": f"eq.{user_id}",
-            "status": "eq.active",
+            "or": f"(status.eq.active,and(status.in.(expired,grace),grace_period_end.gt.{now}))",
             "select": "tier,plan_id,subscription_plans(plan_name,features)",
             "order": "current_period_end.desc.nullslast,end_date.desc.nullslast",
             "limit": "1",

@@ -918,6 +918,26 @@ async def create_order(
                 detail="Some menu items not found"
             )
 
+        # A dish the shop has switched off ("habis") is hidden from the menu,
+        # but a cart filled before that still holds it. Refuse it here, or
+        # the kitchen receives a paid-for order it cannot make.
+        sold_out = [
+            item.get("name") or "Item"
+            for item in items_response.data
+            if item.get("is_available") is False
+        ]
+        if sold_out:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error": "ITEM_UNAVAILABLE",
+                    "message": "Maaf, item ini sudah habis: "
+                    + ", ".join(sold_out)
+                    + ". Sila buang dari troli dan cuba lagi.",
+                    "items": sold_out,
+                },
+            )
+
         # Create menu items lookup
         menu_items_map = {item['id']: item for item in items_response.data}
 

@@ -807,6 +807,25 @@ async def get_transaction_detail(
 # Payment Verification Endpoint
 # =============================================================================
 
+async def _transaction_is_success(transaction_id: Optional[str], headers: dict) -> bool:
+    """Fresh read of a transaction's status (used inside the bill lock)."""
+    if not transaction_id:
+        return False
+    import httpx
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/transactions",
+                headers=headers,
+                params={"transaction_id": f"eq.{transaction_id}", "select": "payment_status"},
+            )
+        rows = resp.json() if resp.status_code == 200 else []
+        return bool(rows) and rows[0].get("payment_status") == "success"
+    except Exception as e:
+        logger.warning(f"Could not re-read transaction {transaction_id}: {e}")
+        return False
+
+
 class VerifyPaymentRequest(BaseModel):
     bill_code: str
     status_id: Optional[str] = None
@@ -911,106 +930,117 @@ async def verify_payment(
         # retry — instead of marking success up-front and letting the
         # idempotency guard permanently skip a grant that never happened.
         if payment_status == "paid" and transaction.get("payment_status") != "success":
-            logger.info(f"Processing successful payment for transaction {transaction.get('transaction_id')}")
+            # One bill at a time: the gateway callback usually arrives within
+            # moments of this request, and both used to grant the same payment.
+            from app.core.bill_lock import bill_lock
+            async with bill_lock(bill_code):
+                if await _transaction_is_success(transaction.get("transaction_id"), headers):
+                    return {
+                        "success": True,
+                        "payment_status": "paid",
+                        "transaction_type": transaction.get("transaction_type"),
+                        "message": "Pembayaran berjaya disahkan"
+                    }
+                logger.info(f"Processing successful payment for transaction {transaction.get('transaction_id')}")
 
-            transaction_id = transaction.get("transaction_id")
-            update_url = f"{settings.SUPABASE_URL}/rest/v1/transactions"
-            update_params = {"transaction_id": f"eq.{transaction_id}"}
+                transaction_id = transaction.get("transaction_id")
+                update_url = f"{settings.SUPABASE_URL}/rest/v1/transactions"
+                update_params = {"transaction_id": f"eq.{transaction_id}"}
 
-            # Step 3a: Apply subscription upgrade or addon credits.
-            transaction_type = transaction.get("transaction_type")
-            metadata = transaction.get("metadata", {})
-            benefits_ok = True
+                # Step 3a: Apply subscription upgrade or addon credits.
+                transaction_type = transaction.get("transaction_type")
+                metadata = transaction.get("metadata", {})
+                benefits_ok = True
 
-            if transaction_type == "subscription":
-                plan = metadata.get("plan", "basic")
-                # The same code the gateway's callback runs. The shorter copy
-                # that used to run here set the plan and its end date but left
-                # the lock from an expired plan in place, so a locked merchant
-                # who renewed and landed on this page first kept a locked
-                # public site (the callback then skipped the bill as done).
-                from app.api.v1.endpoints.payments import _process_subscription_payment
-                benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
-                if benefits_ok:
-                    logger.info(f"Applied subscription upgrade to {plan} for user {user_id}")
-                else:
-                    logger.error(f"Failed to apply subscription upgrade to {plan} for user {user_id}")
+                if transaction_type == "subscription":
+                    plan = metadata.get("plan", "basic")
+                    # The same code the gateway's callback runs. The shorter copy
+                    # that used to run here set the plan and its end date but left
+                    # the lock from an expired plan in place, so a locked merchant
+                    # who renewed and landed on this page first kept a locked
+                    # public site (the callback then skipped the bill as done).
+                    from app.api.v1.endpoints.payments import _process_subscription_payment
+                    benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
+                    if benefits_ok:
+                        logger.info(f"Applied subscription upgrade to {plan} for user {user_id}")
+                    else:
+                        logger.error(f"Failed to apply subscription upgrade to {plan} for user {user_id}")
 
-            elif transaction_type == "renewal":
-                plan = metadata.get("plan", "starter")
-                from app.api.v1.endpoints.payments import _process_subscription_payment
-                benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
-                if benefits_ok:
-                    logger.info(f"Applied subscription renewal for {plan} for user {user_id}")
-                else:
-                    logger.error(f"Failed to apply subscription renewal for {plan} for user {user_id}")
+                elif transaction_type == "renewal":
+                    plan = metadata.get("plan", "starter")
+                    from app.api.v1.endpoints.payments import _process_subscription_payment
+                    benefits_ok = await _process_subscription_payment(user_id, {**(metadata or {}), "plan": plan}, bill_code)
+                    if benefits_ok:
+                        logger.info(f"Applied subscription renewal for {plan} for user {user_id}")
+                    else:
+                        logger.error(f"Failed to apply subscription renewal for {plan} for user {user_id}")
 
-            elif transaction_type == "addon":
-                addon_type = metadata.get("addon_type")
-                quantity = metadata.get("quantity", 1)
-                benefits_ok = await _apply_addon_credits(user_id, addon_type, quantity, headers, transaction_id, bill_code)
-                if benefits_ok:
-                    logger.info(f"Applied {quantity}x {addon_type} addon for user {user_id}")
-                else:
-                    logger.error(f"Failed to apply addon credits for user {user_id}")
+                elif transaction_type == "addon":
+                    addon_type = metadata.get("addon_type")
+                    quantity = metadata.get("quantity", 1)
+                    benefits_ok = await _apply_addon_credits(user_id, addon_type, quantity, headers, transaction_id, bill_code)
+                    if benefits_ok:
+                        logger.info(f"Applied {quantity}x {addon_type} addon for user {user_id}")
+                    else:
+                        logger.error(f"Failed to apply addon credits for user {user_id}")
 
-            # Step 3b: only NOW mark the transaction success — and only if the
-            # benefit actually applied. Otherwise leave it pending for retry.
-            if not benefits_ok:
-                logger.error(
-                    f"Benefits not applied for transaction {transaction_id} "
-                    f"(bill_code={bill_code}); leaving payment_status pending for retry."
-                )
-                return {
-                    "success": False,
-                    "payment_status": "pending",
-                    "message": "Pembayaran diterima tetapi belum diproses sepenuhnya. Sila cuba sebentar lagi."
-                }
-
-            update_data = {
-                "payment_status": "success",
-                "payment_date": datetime.utcnow().isoformat()
-            }
-            async with httpx.AsyncClient() as client:
-                patch_resp = await client.patch(
-                    update_url,
-                    headers={**headers, "Prefer": "return=minimal"},
-                    params=update_params,
-                    json=update_data
-                )
-
-            if patch_resp.status_code not in [200, 204]:
-                logger.error(f"Benefits applied but failed to mark transaction {transaction_id} success: {patch_resp.status_code} {patch_resp.text}")
-            else:
-                logger.info(f"Transaction {transaction_id} marked as success")
-
-            # Backup promotion path. The primary promotion runs from the
-            # ToyyibPay webhook callback (_process_subscription_payment), but
-            # webhooks are not 100% reliable — a customer could be confirmed
-            # here via verify_payment without the webhook ever landing, and
-            # never get their draft promoted. _promote_pending_draft_for_user
-            # is idempotent (status-scoped flip), so whichever path runs first
-            # promotes and the other is a safe no-op. Best-effort: a promotion
-            # failure must never break payment confirmation.
-            if transaction_type in ("subscription", "renewal"):
-                logger.info(f"🟢 promotion CALLED for user {user_id} (verify_payment)")
-                try:
-                    from app.api.v1.endpoints.payments import _promote_pending_draft_for_user
-                    await _promote_pending_draft_for_user(user_id, bill_code)
-                except Exception as promo_err:
-                    import traceback
+                # Step 3b: only NOW mark the transaction success — and only if the
+                # benefit actually applied. Otherwise leave it pending for retry.
+                if not benefits_ok:
                     logger.error(
-                        f"❌ Draft promotion failed for user {user_id} via "
-                        f"verify_payment (payment still confirmed): {promo_err}\n"
-                        f"{traceback.format_exc()}"
+                        f"Benefits not applied for transaction {transaction_id} "
+                        f"(bill_code={bill_code}); leaving payment_status pending for retry."
+                    )
+                    return {
+                        "success": False,
+                        "payment_status": "pending",
+                        "message": "Pembayaran diterima tetapi belum diproses sepenuhnya. Sila cuba sebentar lagi."
+                    }
+
+                update_data = {
+                    "payment_status": "success",
+                    "payment_date": datetime.utcnow().isoformat()
+                }
+                async with httpx.AsyncClient() as client:
+                    patch_resp = await client.patch(
+                        update_url,
+                        headers={**headers, "Prefer": "return=minimal"},
+                        params=update_params,
+                        json=update_data
                     )
 
-            return {
-                "success": True,
-                "payment_status": "paid",
-                "transaction_type": transaction_type,
-                "message": "Pembayaran berjaya disahkan"
-            }
+                if patch_resp.status_code not in [200, 204]:
+                    logger.error(f"Benefits applied but failed to mark transaction {transaction_id} success: {patch_resp.status_code} {patch_resp.text}")
+                else:
+                    logger.info(f"Transaction {transaction_id} marked as success")
+
+                # Backup promotion path. The primary promotion runs from the
+                # ToyyibPay webhook callback (_process_subscription_payment), but
+                # webhooks are not 100% reliable — a customer could be confirmed
+                # here via verify_payment without the webhook ever landing, and
+                # never get their draft promoted. _promote_pending_draft_for_user
+                # is idempotent (status-scoped flip), so whichever path runs first
+                # promotes and the other is a safe no-op. Best-effort: a promotion
+                # failure must never break payment confirmation.
+                if transaction_type in ("subscription", "renewal"):
+                    logger.info(f"🟢 promotion CALLED for user {user_id} (verify_payment)")
+                    try:
+                        from app.api.v1.endpoints.payments import _promote_pending_draft_for_user
+                        await _promote_pending_draft_for_user(user_id, bill_code)
+                    except Exception as promo_err:
+                        import traceback
+                        logger.error(
+                            f"❌ Draft promotion failed for user {user_id} via "
+                            f"verify_payment (payment still confirmed): {promo_err}\n"
+                            f"{traceback.format_exc()}"
+                        )
+
+                return {
+                    "success": True,
+                    "payment_status": "paid",
+                    "transaction_type": transaction_type,
+                    "message": "Pembayaran berjaya disahkan"
+                }
 
         elif payment_status == "paid":
             # Transaction already marked as success — but addon credits may

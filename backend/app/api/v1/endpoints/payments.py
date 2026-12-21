@@ -357,7 +357,18 @@ async def _process_successful_payment(bill_code: str, tp_transaction_id: str = N
     Handles:
     - Subscription payments (new subscriptions, upgrades, renewals)
     - Addon purchases
+
+    One bill is processed at a time (see app/core/bill_lock.py): the status
+    check below and the final "mark success" must not interleave with
+    another arrival for the same bill.
     """
+    from app.core.bill_lock import bill_lock
+
+    async with bill_lock(bill_code):
+        await _process_successful_payment_locked(bill_code, tp_transaction_id)
+
+
+async def _process_successful_payment_locked(bill_code: str, tp_transaction_id: str = None):
     from datetime import datetime
 
     try:

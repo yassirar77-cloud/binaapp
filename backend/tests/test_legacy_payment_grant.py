@@ -47,3 +47,32 @@ def test_incomplete_payment_row_is_ignored():
     with patch.object(payments, "_claim_legacy_payment", AsyncMock(return_value=True)) as claim:
         assert _run(payments._grant_legacy_payment({"id": "pay-1", "user_id": "user-1"}, "b")) is False
     claim.assert_not_awaited()
+
+
+def test_two_arrivals_for_one_bill_run_one_after_the_other():
+    """The callback and the success page must not both be inside the
+    read-status → grant → mark-success section for the same bill."""
+    from app.core.bill_lock import _locks, bill_lock
+
+    inside, overlap, order = 0, [], []
+
+    async def arrival(name):
+        nonlocal inside
+        async with bill_lock("bill-1"):
+            inside += 1
+            overlap.append(inside)
+            await asyncio.sleep(0.01)
+            order.append(name)
+            inside -= 1
+
+    async def other_bill():
+        async with bill_lock("bill-2"):
+            order.append("other")
+
+    async def main():
+        await asyncio.gather(arrival("callback"), arrival("success-page"), other_bill())
+
+    asyncio.run(main())
+    assert overlap == [1, 1]
+    assert order[0] == "other"  # a different bill is not held up
+    assert _locks == {}
