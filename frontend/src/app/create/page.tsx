@@ -1555,7 +1555,7 @@ export default function CreatePage() {
           setLoading(false)
           return
         }
-        if (startResponse.status === 429 && (errorData.error === 'rate_limited' || errorData.error === 'too_many_running')) {
+        if (startResponse.status === 429 && (errorData.error === 'rate_limited' || errorData.error === 'too_many_running' || errorData.error === 'daily_build_limit')) {
           setError(errorData.message || 'Terlalu banyak penjanaan dalam masa singkat. Sila cuba lagi sebentar lagi.')
           setLoading(false)
           return
