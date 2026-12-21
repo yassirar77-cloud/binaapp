@@ -224,8 +224,10 @@ export function setOutletLocation(
 // ----- Riders -----
 
 export function listRiders(websiteId: string): Promise<Rider[]> {
+  // The management list must show switched-off riders too, or one that was
+  // switched off could never be switched back on.
   return authFetch<Rider[]>(
-    `/api/v1/delivery/admin/websites/${websiteId}/riders`,
+    `/api/v1/delivery/admin/websites/${websiteId}/riders?include_inactive=true`,
   );
 }
 

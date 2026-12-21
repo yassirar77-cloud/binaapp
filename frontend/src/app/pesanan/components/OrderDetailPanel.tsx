@@ -22,7 +22,7 @@ import Timeline from './Timeline';
 import CustomerInfoCard from './CustomerInfoCard';
 import RiderInfoCard from './RiderInfoCard';
 import RiderPickerDropdown from './RiderPickerDropdown';
-import { dineInNextStep, isDineIn, orderDiscount, type DineInStep } from '../lib/dineIn';
+import { isDineIn, orderDiscount, orderNextStep, type DineInStep } from '../lib/dineIn';
 
 interface Props {
   order: Order;
@@ -79,7 +79,7 @@ export default function OrderDetailPanel({
   const accepting = acceptingId === order.id;
   const completing = completingId === order.id;
   const dineIn = isDineIn(order);
-  const dineStep = dineIn ? dineInNextStep(order.status) : null;
+  const dineStep = orderNextStep(order);
   const advancing = advancingId === order.id;
   const voucherDiscount = Number(order.discount_amount) || 0;
   const pointsDiscount = Number(order.loyalty_discount) || 0;
@@ -260,17 +260,6 @@ export default function OrderDetailPanel({
           </div>
         )}
 
-        {dineStep && (
-          <button
-            type="button"
-            disabled={advancing}
-            onClick={() => onAdvance(order, dineStep)}
-            className="w-full inline-flex items-center justify-center h-11 px-3 rounded-lg bg-[#C7FF3D] hover:bg-[#d8ff6b] active:bg-[#b5e633] text-[#0B0B15] font-geist text-sm font-semibold transition-colors disabled:opacity-60"
-          >
-            {advancing ? 'Memproses…' : dineStep.label}
-          </button>
-        )}
-
         {!dineIn && order.status === 'confirmed' && (
           <div className="relative">
             <button
@@ -298,14 +287,15 @@ export default function OrderDetailPanel({
           </div>
         )}
 
-        {!dineIn &&
-          (order.status === 'preparing' ||
-          order.status === 'ready' ||
-          order.status === 'picked_up' ||
-          order.status === 'delivering') && (
-          <div className="w-full inline-flex items-center justify-center h-11 px-3 rounded-lg bg-white/[0.04] ring-1 ring-white/[0.06] font-geist text-sm text-white/55">
-            {meta.label}
-          </div>
+        {dineStep && (
+          <button
+            type="button"
+            disabled={advancing}
+            onClick={() => onAdvance(order, dineStep)}
+            className="w-full mt-2 first:mt-0 inline-flex items-center justify-center h-11 px-3 rounded-lg bg-[#C7FF3D] hover:bg-[#d8ff6b] active:bg-[#b5e633] text-[#0B0B15] font-geist text-sm font-semibold transition-colors disabled:opacity-60"
+          >
+            {advancing ? 'Memproses…' : dineStep.label}
+          </button>
         )}
 
         {order.status === 'delivered' && (

@@ -233,9 +233,9 @@ export function TrackingPageClient({ orderNumber }: TrackingPageClientProps) {
 
       {delivered && <PostDeliveryRating enabled={false} />}
 
-      {!delivered && (
-        <ActionButtons orderNumber={order.orderNumber} />
-      )}
+      {/* Kept after delivery too: a wrong or missing item is only
+          discovered once the food arrives. */}
+      <ActionButtons orderNumber={order.orderNumber} />
     </>
   )
 }

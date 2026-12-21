@@ -21,11 +21,14 @@ import type { RestaurantTheme } from './types'
  * brand_secondary columns to the `websites` table — currently hardcoded.
  */
 export const DEFAULT_RESTAURANT: RestaurantTheme = {
-  websiteId: '3dc0420c-fbd4-4262-82bd-aca42724af84',
-  name: 'Nasi Kandar Pelita',
-  short: 'Pelita',
-  initials: 'NP',
-  cuisine: 'Mamak · Indian Muslim',
+  // No shop: this used to be one real restaurant's id, so a visitor who
+  // arrived without a shop link saw that restaurant's menu and could order
+  // from it. An empty id loads nothing; the identify page asks for the link.
+  websiteId: '',
+  name: 'Kedai',
+  short: 'Kedai',
+  initials: '',
+  cuisine: '',
   status: 'open',
   brandPrimary: '#E8501F',
   brandPrimaryHover: '#C53F12',

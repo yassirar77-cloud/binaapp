@@ -287,7 +287,7 @@ export function ProfileHub({
         websiteList.map(async (w) => {
           try {
             const res = await fetch(
-              `${API_URL}/api/v1/delivery/admin/websites/${w.id}/riders`,
+              `${API_URL}/api/v1/delivery/admin/websites/${w.id}/riders?include_inactive=true`,
               { headers },
             )
             if (!res.ok) return [] as RawRider[]

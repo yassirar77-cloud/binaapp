@@ -2,7 +2,8 @@
  * Malaysian phone-number helpers for the customer-facing /order flow.
  *
  * Storage convention (matches chat.py and the existing order flow):
- *   - 10-digit Malaysian local format, digits only, e.g. `0176119872`
+ *   - Malaysian local format, digits only, e.g. `0176119872`
+ *     (10 digits; 011 numbers have 11, e.g. `01112345678`)
  *   - The leading `0` IS included
  *   - Country code (+60) is NOT stored — it's a UI affordance only
  *
@@ -18,30 +19,43 @@ export function digitsOnly(raw: string): string {
 }
 
 /**
+ * Turn whatever was typed or pasted into the digits after the `+60`
+ * prefix: no country code, no leading 0, no formatting.
+ *
+ *   `012-345 6789`     → `123456789`
+ *   `+60 12-345 6789`  → `123456789`
+ *   `011-1234 5678`    → `1112345678`  (011 numbers are one digit longer)
+ */
+export function normalizeTyped(raw: string): string {
+  let d = digitsOnly(raw).replace(/^0+/, '')
+  if (d.startsWith('60') && d.length >= 11) d = d.slice(2).replace(/^0+/, '')
+  // 01x mobile numbers have 9 digits after the 0, except 011 which has 10.
+  const max = d.startsWith('1') && !d.startsWith('11') ? 9 : 10
+  return d.slice(0, max)
+}
+
+/**
  * Format the digits the user has typed (with NO leading 0 — they're
  * implied by the `+60` prefix in the UI) for live display.
  *
  *   2  → `12`
- *   3  → `123`
  *   5  → `12-345`
  *   9  → `12-345 6789`
+ *   10 → `11-1234 5678`
  */
 export function formatPhoneDisplay(typed: string): string {
-  const d = digitsOnly(typed)
+  const d = normalizeTyped(typed)
   if (d.length <= 2) return d
   if (d.length <= 5) return `${d.slice(0, 2)}-${d.slice(2)}`
-  return `${d.slice(0, 2)}-${d.slice(2, 5)} ${d.slice(5, 9)}`
+  if (d.length <= 9) return `${d.slice(0, 2)}-${d.slice(2, 5)} ${d.slice(5)}`
+  return `${d.slice(0, 2)}-${d.slice(2, 6)} ${d.slice(6)}`
 }
 
 /**
- * Convert what the user typed (digits without the leading 0, since the
- * UI shows +60 separately) into the storage form `0XXXXXXXXX`.
+ * Convert what the user typed into the storage form `0XXXXXXXXX`.
  */
 export function toStorageFormat(typed: string): string {
-  const d = digitsOnly(typed)
-  // If the user pasted with a leading 0 (because they ignored the +60
-  // prefix), keep it. Otherwise prepend.
-  return d.startsWith('0') ? d : `0${d}`
+  return `0${normalizeTyped(typed)}`
 }
 
 /**
@@ -49,16 +63,16 @@ export function toStorageFormat(typed: string): string {
  * phone so it can be displayed inside the +60-prefixed input.
  */
 export function fromStorageFormat(stored: string): string {
-  const d = digitsOnly(stored)
-  return d.startsWith('0') ? d.slice(1) : d
+  return normalizeTyped(stored)
 }
 
 /**
- * A typed phone is "valid enough to look up" once the user has entered
- * 9 digits (the local Malaysian mobile format past the leading 0).
+ * A typed phone is complete at 9 digits past the leading 0, or 10 for an
+ * 011 number.
  */
 export function isValidTyped(typed: string): boolean {
-  return digitsOnly(typed).length >= 9
+  const d = normalizeTyped(typed)
+  return d.startsWith('11') ? d.length === 10 : d.length >= 9
 }
 
 /** Initials for the returning-customer avatar — first letters of up to 2 words. */

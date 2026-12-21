@@ -44,7 +44,7 @@ export function IdentifyForm() {
   const inputRef = useRef<HTMLInputElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  const [typed, setTyped] = useState('') // 9 digits max, no leading 0
+  const [typed, setTyped] = useState('') // digits after +60, no leading 0
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [submitting, setSubmitting] = useState(false)
   const [activeOrders, setActiveOrders] = useState<ActiveOrder[]>([])
@@ -53,8 +53,8 @@ export function IdentifyForm() {
   //      pre-fill so a returning customer is one tap away from continuing).
   useEffect(() => {
     if (storedCustomer?.phone) {
-      const stripped = fromStorageFormat(storedCustomer.phone).slice(0, 9)
-      if (stripped.length === 9) {
+      const stripped = fromStorageFormat(storedCustomer.phone)
+      if (isValidTyped(stripped)) {
         setTyped(stripped)
       }
     }
@@ -63,7 +63,7 @@ export function IdentifyForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ---- Lookup whenever we have 9 digits. AbortController guards against
+  // ---- Lookup whenever the number is complete. AbortController guards against
   //      stale results: if the user keeps typing or backspaces, the
   //      in-flight request gets cancelled before its result lands.
   useEffect(() => {

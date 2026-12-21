@@ -137,6 +137,32 @@ export function IdentifyPageClient() {
     )
   }
 
+  // No ?r= and nothing remembered from an earlier visit: there is no shop
+  // to order from.
+  if (!subdomain && !stored) {
+    return (
+      <div className="phone-page">
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            minHeight: '60dvh',
+            textAlign: 'center',
+            padding: '0 24px',
+          }}
+        >
+          <p style={{ fontSize: 18, fontWeight: 600 }}>Kedai tidak dikenal pasti</p>
+          <p style={{ opacity: 0.6, fontSize: 14 }}>
+            Sila buka pautan pesanan dari laman web kedai.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="phone-page">
       {table && (

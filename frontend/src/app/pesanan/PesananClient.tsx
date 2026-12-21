@@ -248,7 +248,12 @@ export default function PesananClient() {
         return false;
       }
       const ts = new Date(o.created_at).getTime();
-      if (ts < bounds.start || ts >= bounds.end) return false;
+      // "Hari ini" is the default view. An order placed before midnight
+      // that is still being prepared or delivered must stay on it, or the
+      // shop loses sight of it at 12:00 am.
+      const stillOpen =
+        dateRange === 'today' && ['baru', 'aktif'].includes(statusMeta(o.status).tab);
+      if (!stillOpen && (ts < bounds.start || ts >= bounds.end)) return false;
       if (q) {
         const hay = `${o.order_number} ${o.customer_name} ${o.customer_phone}`.toLowerCase();
         if (!hay.includes(q)) return false;

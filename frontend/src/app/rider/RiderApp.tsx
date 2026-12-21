@@ -22,6 +22,7 @@ import {
   ApiError,
   fetchRiderOrders,
   setOnAuthError,
+  setRiderOnline,
   updateOrderStatus as apiUpdateStatus,
   updateRiderLocation,
 } from './lib/api';
@@ -35,6 +36,7 @@ import {
   clearRider,
   loadBatterySaverPref,
   loadCachedOrders,
+  loadOnlinePref,
   loadRejectedOrderIds,
   loadRider,
   loadSoundPref,
@@ -173,6 +175,16 @@ export default function RiderApp() {
   useEffect(() => {
     riderRef.current = rider;
   }, [rider]);
+
+  // The app shows "online" by default, but a new rider's row on the server
+  // starts offline, so the shop's live view showed a working rider as
+  // offline until they flipped the switch off and on. Tell the server once
+  // per sign-in what the app is showing.
+  const riderId = rider?.id ?? null;
+  useEffect(() => {
+    if (!riderId || demoMode || !online) return;
+    void setRiderOnline(riderId, loadOnlinePref()).catch(() => {});
+  }, [riderId, demoMode, online]);
 
   // Broadcast order ids already seen this session — used to detect brand-new
   // orders for the sound/vibration alert. `null` until the first fetch so
