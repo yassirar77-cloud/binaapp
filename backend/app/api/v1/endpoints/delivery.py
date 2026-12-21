@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from supabase import Client
+import re
 from typing import Any, List, Optional
 from loguru import logger
 from decimal import Decimal
@@ -26,7 +27,7 @@ from app.core.geocoder import (
 from app.core.supabase import get_supabase_client
 from app.core.security import get_current_user, get_optional_current_user, create_access_token, decode_access_token
 from app.core import scoped_access
-from app.core.rate_limit import DistinctLimit, client_address, enforce_distinct, scope_key
+from app.core.rate_limit import DistinctLimit, Limit, client_address, enforce, enforce_distinct, scope_key
 from app.services import order_refs
 from app.middleware.subscription_guard import SubscriptionGuard
 from app.services.subscription_service import subscription_service
@@ -157,6 +158,67 @@ def _require_rider_self(current_rider: dict, rider_id: str) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Token does not match rider",
         )
+
+
+# An order in one of these states is over: nothing more happens to it.
+FINISHED_ORDER_STATUSES = ("delivered", "completed", "cancelled", "rejected")
+
+
+def _phone_key(raw: Any) -> str:
+    """The digits that identify a Malaysian phone number however it was
+    typed: "+60 12-345 6789", "60123456789" and "0123456789" are one
+    number. Country code and the leading zero are dropped."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if digits.startswith("60"):
+        digits = digits[2:]
+    return digits.lstrip("0")
+
+
+def _is_dine_in_order(order: dict) -> bool:
+    """A table order (migration 064). Told by the table label the schema
+    writes into delivery_address and the missing coordinates, both of which
+    exist on every database, with or without the order_type column."""
+    if (order or {}).get("order_type") == "dine_in":
+        return True
+    return (
+        (order or {}).get("delivery_latitude") is None
+        and parse_dine_in_label((order or {}).get("delivery_address")) is not None
+    )
+
+
+def _remove_rider(supabase: Client, rider_id: str) -> None:
+    """Delete a rider row.
+
+    delivery_orders.rider_id and chat_conversations.rider_id point at the
+    rider without ON DELETE, so deleting a rider who had ever delivered an
+    order failed on the foreign key and the owner saw a 500, with the rider
+    still using a slot of the plan. Finished orders and their chats are
+    detached first; a rider who still carries an unfinished order has to be
+    taken off it before they can be deleted.
+    """
+    busy = (
+        supabase.table("delivery_orders")
+        .select("id, order_number, status")
+        .eq("rider_id", rider_id)
+        .not_.in_("status", list(FINISHED_ORDER_STATUSES))
+        .limit(1)
+        .execute()
+    )
+    busy_rows = busy.data if isinstance(busy.data, list) else []
+    if busy_rows:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Rider ini masih membawa pesanan #{busy_rows[0].get('order_number')}. "
+                "Tukar rider pesanan itu dahulu, kemudian padam."
+            ),
+        )
+    for table in ("delivery_orders", "chat_conversations"):
+        try:
+            supabase.table(table).update({"rider_id": None}).eq("rider_id", rider_id).execute()
+        except Exception as detach_err:
+            logger.warning(f"Could not detach rider {rider_id} from {table}: {detach_err}")
+    supabase.table("riders").delete().eq("id", rider_id).execute()
 
 
 def _verify_rider_ownership(
@@ -1193,7 +1255,7 @@ async def create_order(
 
 
 @router.get("/orders/my")
-async def get_my_orders(
+def get_my_orders(
     status_filter: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
@@ -1451,7 +1513,7 @@ async def get_my_business_orders(
 
 
 @router.get("/orders/business/{user_id}", response_model=List[OrderResponse])
-async def get_business_orders(
+def get_business_orders(
     user_id: str,
     status_filter: Optional[str] = None,
     current_user: dict = Depends(get_current_user),
@@ -1634,7 +1696,7 @@ def allowed_order_transitions(order: dict) -> dict:
 
 
 @router.put("/orders/{order_id}/status", response_model=OrderResponse)
-async def update_order_status(
+def update_order_status(
     order_id: str,
     status_update: OrderStatusUpdate,
     current_user: dict = Depends(get_current_user),
@@ -1894,6 +1956,7 @@ async def assign_rider_to_order(
 @router.get("/admin/websites/{website_id}/riders", response_model=List[RiderResponse])
 async def list_riders(
     website_id: str,
+    include_inactive: bool = False,
     current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_rider_admin_client),
 ):
@@ -1947,14 +2010,19 @@ async def list_riders(
         if not owner_website_ids:
             riders_data: list = []
         else:
-            resp = (
+            # The order screens only want riders that can be assigned. The
+            # rider management screen passes include_inactive: a rider the
+            # owner switched off used to vanish from every list, so it could
+            # never be switched back on or deleted while it still used up a
+            # rider slot of the plan.
+            riders_query = (
                 supabase.table("riders")
                 .select("*")
                 .in_("website_id", owner_website_ids)
-                .eq("is_active", True)
-                .order("created_at", desc=True)
-                .execute()
             )
+            if not include_inactive:
+                riders_query = riders_query.eq("is_active", True)
+            resp = riders_query.order("created_at", desc=True).execute()
             riders_data = resp.data or []
 
         logger.info(f"[Rider LIST] Found {len(riders_data)} riders")
@@ -1966,6 +2034,8 @@ async def list_riders(
             logger.warning(f"[Rider LIST] No riders found for owner={user_id}")
 
         return [convert_db_row_to_dict(r) for r in riders_data]
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[Rider LIST] Error listing riders: {e}")
         raise HTTPException(
@@ -2190,8 +2260,7 @@ async def delete_rider(
         rider = _verify_rider_ownership(supabase, rider_id, current_user["sub"])
         rider_name = rider.get("name", "Unknown")
 
-        # Delete the rider
-        resp = supabase.table("riders").delete().eq("id", rider_id).execute()
+        _remove_rider(supabase, rider_id)
 
         logger.info(f"✅ Rider {rider_name} ({rider_id}) deleted permanently")
 
@@ -2653,7 +2722,7 @@ async def get_widget_config(
 # =====================================================
 
 @router.get("/website/{website_id}/orders", response_model=List[OrderResponse])
-async def get_website_orders(
+def get_website_orders(
     website_id: str,
     status_filter: Optional[str] = None,
     limit: int = 50,
@@ -2689,6 +2758,8 @@ async def get_website_orders(
 
         orders_response = query.execute()
         return [convert_db_row_to_dict(o) for o in (orders_response.data or [])]
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching website orders: {e}")
         raise HTTPException(
@@ -2741,6 +2812,8 @@ async def get_website_riders(
             rider["current_longitude"] = None
 
         return riders
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching website riders: {e}")
         raise HTTPException(
@@ -2755,50 +2828,23 @@ async def create_website_rider(
     rider: RiderCreateBusiness,
     current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_rider_admin_client),
+    _limit_check: dict = Depends(SubscriptionGuard.check_limit("add_rider")),
 ):
     """
     Create a rider for a website (authenticated, owner-only).
 
-    Requires a valid owner JWT and verifies the website belongs to the
-    caller before inserting — mirrors create_rider (/admin/websites/...).
+    Older address of create_rider (/admin/websites/...). It used to insert
+    the rider without the plan's rider limit, so calling this address
+    instead of the dashboard's gave unlimited riders without buying a
+    slot. Both addresses now run the same code.
     """
-    try:
-        user_id = current_user.get("sub") or current_user.get("id")
-        if not user_id:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User ID not found in token")
-
-        website_check = supabase.table("websites").select("id").eq("id", website_id).eq("user_id", user_id).execute()
-        if not website_check.data:
-            logger.warning(f"[Rider CREATE] User {user_id} attempted to create rider for unauthorized website: {website_id}")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied: You don't own this website"
-            )
-
-        data = rider.dict()
-        data["website_id"] = website_id
-
-        # Hash password before storing (SECURITY FIX)
-        password = data.pop("password", None)
-        if password:
-            data["password_hash"] = hash_password(password)
-            logger.info("Creating rider with hashed password")
-
-        resp = supabase.table("riders").insert(data).execute()
-        if not resp.data:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to create rider"
-            )
-        return convert_db_row_to_dict(resp.data[0])
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating rider: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to create rider: {str(e)}",
-        )
+    return await create_rider(
+        website_id=website_id,
+        rider=rider,
+        current_user=current_user,
+        supabase=supabase,
+        _limit_check=_limit_check,
+    )
 
 
 @router.put("/website/{website_id}/riders/{rider_id}", response_model=RiderResponse)
@@ -2927,7 +2973,7 @@ async def delete_website_rider(
 
         rider_name = check_resp.data[0].get("name", "Unknown")
 
-        supabase.table("riders").delete().eq("id", rider_id).eq("website_id", website_id).execute()
+        _remove_rider(supabase, rider_id)
 
         logger.info(f"✅ Rider {rider_name} ({rider_id}) deleted")
 
@@ -2964,7 +3010,7 @@ async def assign_rider_to_order_public(
     """
     try:
         order_resp = supabase.table("delivery_orders").select(
-            "id, order_number, website_id, status"
+            "id, order_number, website_id, status, delivery_address, delivery_latitude"
         ).eq("id", order_id).execute()
 
         if not order_resp.data:
@@ -2979,8 +3025,22 @@ async def assign_rider_to_order_public(
         new_status = order.get("status")
 
         if rider_id:
+            # A rider on an order that is over, or on a table order, would
+            # get a delivery job (with the customer's phone) that does not
+            # exist. Taking a rider OFF such an order stays allowed.
+            if new_status in FINISHED_ORDER_STATUSES:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Pesanan ini sudah selesai atau dibatalkan. Rider tidak boleh ditugaskan.",
+                )
+            if _is_dine_in_order(order):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Pesanan makan di kedai tidak memerlukan rider.",
+                )
+
             rider_resp = supabase.table("riders").select(
-                "id, name, website_id, is_active"
+                "id, name, phone, website_id, is_active"
             ).eq("id", rider_id).execute()
 
             if not rider_resp.data:
@@ -3203,7 +3263,7 @@ def get_status_message(status: str, has_rider: bool) -> str:
 # =====================================================
 
 @router.put("/riders/{rider_id}/location")
-async def update_rider_location(
+def update_rider_location(
     rider_id: str,
     location: RiderLocationUpdate,
     order_id: Optional[str] = None,
@@ -3280,11 +3340,6 @@ async def update_rider_location(
             # Log error but don't fail the request
             logger.warning(f"Failed to log rider location history: {history_error}")
 
-        logger.info(
-            f"✅ Rider {rider.get('name')} location updated: "
-            f"{location.latitude}, {location.longitude}"
-        )
-
         return {
             "success": True,
             "message": "Location updated successfully",
@@ -3304,16 +3359,29 @@ async def update_rider_location(
         )
 
 
+def _require_rider_or_owner(supabase: Client, rider_id: str, current_user: dict) -> None:
+    """The rider themself, or the owner of the rider's restaurant."""
+    if current_user.get("role") == "rider":
+        _require_rider_self(current_user, rider_id)
+        return
+    _verify_rider_ownership(supabase, rider_id, _caller_id(current_user))
+
+
 @router.get("/riders/{rider_id}/location")
-async def get_rider_location(
+def get_rider_location(
     rider_id: str,
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
     Get rider's current GPS location (Phase 2).
 
-    Returns current location from riders table.
+    Returns current location from riders table. For the rider and the
+    restaurant that employs them: this address used to answer anyone who
+    had a rider id, and a customer's tracking page shows that id. Customers
+    get the position of their own order's rider from /orders/{ref}/track.
     """
+    _require_rider_or_owner(supabase, rider_id, current_user)
     try:
         rider_response = supabase.table("riders").select(
             "id, name, current_latitude, current_longitude, last_location_update, is_online"
@@ -3347,17 +3415,20 @@ async def get_rider_location(
 
 
 @router.get("/riders/{rider_id}/location/history")
-async def get_rider_location_history(
+def get_rider_location_history(
     rider_id: str,
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=500),
+    current_user: dict = Depends(get_current_user),
     supabase: Client = Depends(get_supabase_client),
 ):
     """
     Get rider's GPS location history (Phase 2).
 
-    Returns recent location updates from rider_locations table.
-    Useful for debugging and analytics.
+    Returns recent location updates from rider_locations table. Same
+    callers as the current position: it used to hand a rider's whole
+    movement history, of any length, to anyone with the rider id.
     """
+    _require_rider_or_owner(supabase, rider_id, current_user)
     try:
         history_response = supabase.table("rider_locations").select(
             "latitude, longitude, recorded_at, order_id"
@@ -3422,7 +3493,7 @@ def _rider_order_view(row: dict) -> dict:
 
 
 @router.get("/riders/{rider_id}/orders")
-async def get_rider_orders(
+def get_rider_orders(
     rider_id: str,
     status_filter: Optional[str] = None,
     current_rider: dict = Depends(get_current_rider),
@@ -3449,7 +3520,7 @@ async def get_rider_orders(
     try:
         # Validate rider exists (website_id scopes the broadcast list)
         rider_response = supabase.table("riders").select(
-            "id, name, website_id"
+            "id, name, website_id, is_active"
         ).eq("id", rider_id).execute()
 
         if not rider_response.data:
@@ -3458,6 +3529,15 @@ async def get_rider_orders(
                 detail="Rider not found"
             )
         rider_row = rider_response.data[0]
+
+        # A rider login lasts 30 days. A rider the owner has switched off
+        # must stop seeing customers' names, phones and addresses at once;
+        # 401 makes the rider app end the session.
+        if rider_row.get("is_active") is False:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Akaun rider tidak aktif. Sila hubungi pemilik kedai.",
+            )
 
         # Assigned orders
         query = supabase.table("delivery_orders").select(
@@ -3487,8 +3567,13 @@ async def get_rider_orders(
             ).eq("status", "pending").order(
                 "created_at", desc=True
             ).limit(50).execute()
+            # Table orders are also unassigned and pending, but there is
+            # nothing to deliver: they were offered to riders, and accepting
+            # one confirmed the order and took it away from the kitchen flow.
             available = [
-                _rider_order_view(o) for o in (avail_response.data or [])
+                _rider_order_view(o)
+                for o in (avail_response.data or [])
+                if not _is_dine_in_order(o)
             ]
 
         return {
@@ -3514,9 +3599,26 @@ async def get_rider_orders(
 RIDER_ALLOWED_STATUSES = {"picked_up", "delivering", "delivered", "completed"}
 COD_PAYMENT_METHODS = {"cod", "cash"}
 
+# What a rider may move an order to, by the order's current status. A rider
+# only moves an order forward, and never an order that is over: without this
+# a rider could mark a cancelled order "delivered" (it then counted as a
+# delivery and as earnings), or pull a delivered order back to "picked_up".
+# The rider app offers ready → picked_up → delivering → delivered; the
+# earlier statuses are accepted for picked_up because a kitchen that hands
+# the food over does not always press "ready" first.
+RIDER_ORDER_TRANSITIONS = {
+    "confirmed":  {"picked_up"},
+    "assigned":   {"picked_up"},
+    "preparing":  {"picked_up"},
+    "ready":      {"picked_up"},
+    "picked_up":  {"delivering", "delivered"},
+    "delivering": {"delivered"},
+    "delivered":  {"completed"},
+}
+
 
 @router.put("/riders/{rider_id}/orders/{order_id}/status")
-async def update_order_status_by_rider(
+def update_order_status_by_rider(
     rider_id: str,
     order_id: str,
     status_update: dict,
@@ -3588,6 +3690,24 @@ async def update_order_status_by_rider(
                 detail="Order not assigned to this rider"
             )
 
+        current_status = order.get("status")
+        if new_status == current_status:
+            # A repeated tap, or a retry after a lost reply: nothing to do.
+            return {
+                "success": True,
+                "message": "Order status updated",
+                "order_id": order_id,
+                "order_number": order["order_number"],
+                "new_status": new_status,
+                "updated_at": datetime.utcnow().isoformat(),
+            }
+        if new_status not in RIDER_ORDER_TRANSITIONS.get(current_status, set()):
+            if current_status in ("cancelled", "rejected"):
+                detail = "Pesanan ini telah dibatalkan."
+            else:
+                detail = f"Pesanan berstatus '{current_status}' tidak boleh ditukar ke '{new_status}'."
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
         # Update order status
         update_data = {"status": new_status}
 
@@ -3618,15 +3738,23 @@ async def update_order_status_by_rider(
                     f"(only allowed on COD delivered)"
                 )
 
+        # Only if the order is still where it was read: a customer or the
+        # restaurant may have cancelled it in between.
         updated_order = supabase.table("delivery_orders").update(update_data).eq(
             "id", order_id
-        ).execute()
+        ).eq("status", current_status).execute()
+        if not updated_order.data:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Status pesanan telah berubah. Sila muat semula.",
+            )
 
         # Log to order history
         history_entry = {
             "order_id": order_id,
             "status": new_status,
             "notes": notes or "Updated by rider",
+            "updated_by": "rider",
             "created_at": now
         }
 
@@ -3698,7 +3826,7 @@ async def accept_order_by_rider(
 
         # Load the order and validate it's still claimable.
         order_resp = supabase.table("delivery_orders").select(
-            "id, order_number, website_id, rider_id, status"
+            "id, order_number, website_id, rider_id, status, delivery_address, delivery_latitude"
         ).eq("id", order_id).execute()
         if not order_resp.data:
             raise HTTPException(
@@ -3723,7 +3851,7 @@ async def accept_order_by_rider(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Order already taken by another rider",
             )
-        if order.get("status") != "pending":
+        if order.get("status") != "pending" or _is_dine_in_order(order):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Order is no longer available",
@@ -3737,7 +3865,9 @@ async def accept_order_by_rider(
             "status": "confirmed",
             "assigned_at": now,
             "confirmed_at": now,
-        }).eq("id", order_id).is_("rider_id", "null").execute()
+        }).eq("id", order_id).is_("rider_id", "null").eq("status", "pending").execute()
+        # (still pending as well as unclaimed: a customer who cancelled in
+        # the same moment used to get the order confirmed again.)
 
         if not claim.data:
             raise HTTPException(
@@ -3801,7 +3931,7 @@ async def accept_order_by_rider(
 
 
 @router.get("/riders/{rider_id}/today")
-async def get_rider_today(
+def get_rider_today(
     rider_id: str,
     current_rider: dict = Depends(get_current_rider),
 ):
@@ -3849,7 +3979,7 @@ async def get_rider_today(
 
 
 @router.put("/riders/{rider_id}/online")
-async def set_rider_online(
+def set_rider_online(
     rider_id: str,
     body: RiderStatusUpdate,
     current_rider: dict = Depends(get_current_rider),
@@ -3953,14 +4083,16 @@ async def cancel_order_by_customer(
             "cancelled_at": datetime.utcnow().isoformat()
         }
 
+        # Only while it is still cancellable: the kitchen may have started
+        # on it between the read above and this write.
         updated_response = supabase.table("delivery_orders").update(
             update_data
-        ).eq("id", order["id"]).execute()
+        ).eq("id", order["id"]).in_("status", cancellable_statuses).execute()
 
         if not updated_response.data:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to cancel order"
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Pesanan sedang disediakan dan tidak boleh dibatalkan lagi."
             )
 
         # 4. Add to order status history
@@ -4002,9 +4134,17 @@ class RiderLoginRequest(BaseModel):
     password: str
 
 
+# Wrong passwords for one phone number from one address, and logins from
+# one address across numbers. Like the other limits this is a brake, kept
+# in process memory.
+rider_login_limit = Limit("rider-login", cap=10, window_seconds=600)
+rider_login_address_limit = Limit("rider-login-address", cap=40, window_seconds=600)
+
+
 @router.post("/riders/login")
-async def rider_login(
+def rider_login(
     credentials: RiderLoginRequest,
+    request: Request,
     supabase: Client = Depends(get_supabase_client),
 ):
     """
@@ -4015,9 +4155,14 @@ async def rider_login(
     - password: Rider's password
 
     Returns rider info if authentication successful.
+
+    The number is matched by its digits, not by how it was typed. The owner
+    types the rider's number freely when adding the rider ("012-345 6789",
+    "+60123456789") and it is stored as typed, while the rider app's field
+    shows "+60" and expects "0123456789": compared as text, those riders
+    could never log in.
     """
     try:
-        # Clean phone number (remove spaces, dashes, etc.)
         phone = credentials.phone.replace(" ", "").replace("-", "").strip()
 
         if not phone or not credentials.password:
@@ -4026,18 +4171,43 @@ async def rider_login(
                 detail="Phone number and password are required"
             )
 
-        # Find rider by phone number
+        wrong = HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Nombor telefon atau kata laluan salah"
+        )
+        key = _phone_key(phone)
+        if len(key) < 7:
+            raise wrong
+
+        address = client_address(request)
+        enforce(
+            (rider_login_limit, scope_key(phone=key, ip=address)),
+            (rider_login_address_limit, scope_key(ip=address)),
+            message="Terlalu banyak cubaan log masuk. Sila cuba sebentar lagi.",
+        )
+
+        # Rows whose phone holds these digits in this order, whatever sits
+        # between them; the exact comparison is done on the digits below.
         rider_response = supabase.table("riders").select(
             "id, name, phone, password_hash, website_id, vehicle_type, vehicle_plate, is_active"
-        ).eq("phone", phone).execute()
+        ).ilike("phone", "%" + "%".join(key) + "%").limit(50).execute()
 
-        if not rider_response.data or len(rider_response.data) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Nombor telefon atau kata laluan salah"
-            )
+        candidates = [
+            r for r in (rider_response.data or [])
+            if isinstance(r, dict) and _phone_key(r.get("phone")) == key
+        ]
+        if not candidates:
+            raise wrong
 
-        rider = rider_response.data[0]
+        # One person can ride for two restaurants under the same number:
+        # the password decides which account this is. Active accounts first.
+        candidates.sort(key=lambda r: r.get("is_active") is False)
+        rider = next(
+            (r for r in candidates if verify_password(credentials.password, r.get("password_hash") or "")),
+            None,
+        )
+        if rider is None:
+            raise wrong
 
         # Check if rider is active
         if rider.get("is_active") is False:
@@ -4046,13 +4216,7 @@ async def rider_login(
                 detail="Akaun rider tidak aktif. Sila hubungi pentadbir."
             )
 
-        # Verify password
         stored_password = rider.get("password_hash", "")
-        if not verify_password(credentials.password, stored_password):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Nombor telefon atau kata laluan salah"
-            )
 
         # Auto-rehash plain text passwords to bcrypt for security
         if stored_password and not stored_password.startswith(('$2a$', '$2b$', '$2y$')):

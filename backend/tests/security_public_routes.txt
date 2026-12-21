@@ -69,8 +69,6 @@ GET /api/v1/delivery/orders/{order_number}/status
 GET /api/v1/delivery/orders/{order_number}/track
 POST /api/v1/delivery/purge-widget-cache/{website_id}
 POST /api/v1/delivery/riders/login
-GET /api/v1/delivery/riders/{rider_id}/location
-GET /api/v1/delivery/riders/{rider_id}/location/history
 GET /api/v1/delivery/validate-widget/{website_id}
 GET /api/v1/delivery/zones/{website_id}
 GET /api/v1/delivery/zones/{website_id}/cover
