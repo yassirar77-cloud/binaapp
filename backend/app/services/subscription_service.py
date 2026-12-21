@@ -764,9 +764,10 @@ class SubscriptionService:
         # Preview-only plans (Free) cannot publish, so an extra slot would
         # be wasted money: send them to the Starter upgrade, never the
         # add-on purchase.
-        from app.services.plan_features import can_publish_subdomain
+        from app.services.plan_features import has_paid_publish_plan
 
-        if not await can_publish_subdomain(user_id):
+        # A publish trial does not count: the slot would be useless after it.
+        if not await has_paid_publish_plan(user_id):
             return {
                 **base,
                 "allowed": False,

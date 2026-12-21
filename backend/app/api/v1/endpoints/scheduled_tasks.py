@@ -169,6 +169,15 @@ async def reset_monthly_usage():
         )
 
 
+@router.post("/publish-trial-reminders", dependencies=[Depends(require_cron_or_admin)])
+async def run_publish_trial_reminders():
+    """Send the "trial ends in 2 days" email now (normally run daily by the
+    subscription cron). Each trial is reminded once."""
+    from app.services.publish_trial import send_trial_ending_reminders
+
+    return await send_trial_ending_reminders()
+
+
 @router.get("/health")
 async def scheduled_tasks_health():
     """Health check for scheduled tasks service"""

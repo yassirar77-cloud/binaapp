@@ -69,6 +69,10 @@ async def get_subscription_status(current_user: dict = Depends(get_current_user)
     try:
         user_id = current_user.get("sub")
         status_data = await subscription_service.get_subscription_status(user_id)
+        # 7-day publish trial (Free plan): lets the dashboard offer publishing.
+        if isinstance(status_data, dict):
+            from app.services.publish_trial import get_publish_trial, trial_summary
+            status_data["publish_trial"] = trial_summary(await get_publish_trial(user_id))
         return status_data
     except Exception as e:
         logger.error(f"Error getting subscription status: {e}")

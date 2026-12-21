@@ -28,14 +28,14 @@ FAKE_USER = {"sub": "user-free-1", "email": "free@example.com"}
 class TestAddonRequiresPaidPlan:
     @pytest.mark.asyncio
     async def test_website_and_hero_video_gated_on_free(self):
-        with patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=False)):
+        with patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)):
             assert await plan_features.addon_requires_paid_plan("u", "website") is True
             assert await plan_features.addon_requires_paid_plan("u", "hero_video") is True
 
     @pytest.mark.asyncio
     async def test_other_addons_never_consult_the_plan(self):
         with patch.object(
-            plan_features, "can_publish_subdomain",
+            plan_features, "has_paid_publish_plan",
             AsyncMock(side_effect=AssertionError("plan looked up for a non-gated addon")),
         ):
             assert await plan_features.addon_requires_paid_plan("u", "zone") is False
@@ -43,7 +43,7 @@ class TestAddonRequiresPaidPlan:
 
     @pytest.mark.asyncio
     async def test_paid_plan_passes(self):
-        with patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=True)):
+        with patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=True)):
             assert await plan_features.addon_requires_paid_plan("u", "website") is False
 
 
@@ -52,7 +52,7 @@ class TestPurchaseEndpointsRefuseOnFree:
     async def test_subscription_endpoint_rejects_website_slot_on_free(self):
         from app.api.v1.endpoints.subscription import purchase_addon, AddonPurchaseRequest
 
-        with patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=False)):
+        with patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await purchase_addon(
                     AddonPurchaseRequest(addon_type="website", quantity=1), FAKE_USER
@@ -64,7 +64,7 @@ class TestPurchaseEndpointsRefuseOnFree:
     async def test_subscription_endpoint_rejects_hero_video_on_free(self):
         from app.api.v1.endpoints.subscription import purchase_addon, AddonPurchaseRequest
 
-        with patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=False)):
+        with patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await purchase_addon(
                     AddonPurchaseRequest(addon_type="hero_video", quantity=1), FAKE_USER
@@ -76,7 +76,7 @@ class TestPurchaseEndpointsRefuseOnFree:
         from app.api.v1.endpoints.payments import purchase_addon, AddonPurchaseRequest
 
         with patch("app.api.v1.endpoints.payments.settings") as mock_settings, patch.object(
-            plan_features, "can_publish_subdomain", AsyncMock(return_value=False)
+            plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)
         ):
             mock_settings.EMAIL_VERIFICATION_ENABLED = False
             with pytest.raises(HTTPException) as exc:
@@ -91,7 +91,7 @@ class TestPurchaseEndpointsRefuseOnFree:
         from app.api.v1.endpoints.payments import purchase_addon, AddonPurchaseRequest
 
         with patch("app.api.v1.endpoints.payments.settings") as mock_settings, patch.object(
-            plan_features, "can_publish_subdomain", AsyncMock(return_value=False)
+            plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)
         ):
             mock_settings.EMAIL_VERIFICATION_ENABLED = False
             with pytest.raises(HTTPException) as exc:
@@ -119,7 +119,7 @@ class TestCheckLimitOnFreePlan:
                 svc, "get_website_slot_purchases",
                 AsyncMock(return_value={"purchased": 0, "available": 0, "rows": []}),
             ),
-            patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=can_publish)),
+            patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=can_publish)),
         )
 
     @pytest.mark.asyncio
@@ -146,7 +146,7 @@ class TestHeroVideoAccessOnFreePlan:
     @pytest.mark.asyncio
     async def test_reports_requires_upgrade_without_free_access(self):
         with patch.object(plan_features, "can_use_hero_video", AsyncMock(return_value=False)), patch.object(
-            plan_features, "can_publish_subdomain", AsyncMock(return_value=False)
+            plan_features, "has_paid_publish_plan", AsyncMock(return_value=False)
         ), patch.object(
             subscription_service, "get_available_addon_credits",
             AsyncMock(return_value={"hero_video": 1}),
@@ -160,7 +160,7 @@ class TestHeroVideoAccessOnFreePlan:
     @pytest.mark.asyncio
     async def test_paid_plan_does_not_require_upgrade(self):
         with patch.object(plan_features, "can_use_hero_video", AsyncMock(return_value=False)), patch.object(
-            plan_features, "can_publish_subdomain", AsyncMock(return_value=True)
+            plan_features, "has_paid_publish_plan", AsyncMock(return_value=True)
         ), patch.object(
             subscription_service, "get_available_addon_credits",
             AsyncMock(return_value={}),
@@ -172,7 +172,7 @@ class TestHeroVideoAccessOnFreePlan:
     @pytest.mark.asyncio
     async def test_free_access_never_requires_upgrade(self):
         with patch.object(plan_features, "can_use_hero_video", AsyncMock(return_value=True)), patch.object(
-            plan_features, "can_publish_subdomain",
+            plan_features, "has_paid_publish_plan",
             AsyncMock(side_effect=AssertionError("plan looked up for a free-access account")),
         ):
             access = await plan_features.hero_video_access("admin-1")
