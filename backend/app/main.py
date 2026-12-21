@@ -3606,7 +3606,7 @@ MANDATORY REQUIREMENTS:
     if not _rate.allowed:
         return JSONResponse(status_code=_rate.status, content=_rate.response_content(),
                             headers={"Retry-After": str(_rate.retry_after)})
-    _running = _access.count_processing_jobs(supabase, user_id)
+    _running = await asyncio.to_thread(_access.count_processing_jobs, supabase, user_id)
     _conc = _access.check_concurrency(identity, _running, is_admin=_is_admin_caller)
     if not _conc.allowed:
         return JSONResponse(status_code=_conc.status, content=_conc.response_content(),
@@ -3680,6 +3680,18 @@ MANDATORY REQUIREMENTS:
             _sub_data = _sub_resp.json()[0]
             websites_limit = _sub_data["subscription_plans"]["websites_limit"]
             plan_name = _sub_data["subscription_plans"]["plan_name"]
+
+            # Daily build allowance by plan, counted from generation_jobs so
+            # a restart does not reset it. A multi-style pick (refine,
+            # preferred_plan set) finishes a build already counted.
+            if preferred_plan is None:
+                _used, _oldest = await asyncio.to_thread(
+                    _access.count_builds_last_day, supabase, user_id
+                )
+                _daily = _access.check_daily_builds(identity, _used, _oldest, plan_name)
+                if not _daily.allowed:
+                    return JSONResponse(status_code=_daily.status, content=_daily.response_content(),
+                                        headers={"Retry-After": str(_daily.retry_after)})
 
             # 3. Website slot add-ons (None websites_limit = unlimited plan,
             #    skip). A purchased slot is permanent capacity and keeps

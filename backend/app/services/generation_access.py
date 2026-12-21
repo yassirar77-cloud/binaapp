@@ -14,7 +14,12 @@ Every start is also rate limited, before any model is called:
 - per client IP: ``GENERATE_RATE_IP_PER_HOUR`` starts in an hour (several
   accounts from one machine);
 - per user: at most ``GENERATE_MAX_CONCURRENT`` jobs still processing,
-  counted from ``generation_jobs`` so a restart does not reset it.
+  counted from ``generation_jobs`` so a restart does not reset it;
+- per user, per plan: builds started in the last 24 hours, counted from
+  ``generation_jobs`` (failed builds do not count) so a restart does not
+  reset it either. The free plan gets ``GENERATE_FREE_BUILDS_PER_DAY``
+  (default 5), paid plans ``GENERATE_RATE_USER_PER_DAY``. A multi-style
+  pick (refine) finishes a build already counted and is not counted again.
 
 Admins (``subscription_service._is_admin``) skip the per-user limits.
 The windows are in-process memory: Render runs one uvicorn worker, so
@@ -44,6 +49,19 @@ AUTH_REQUIRED_MESSAGE = "Sila log masuk semula untuk menjana website."
 RATE_LIMITED_MESSAGE = "Terlalu banyak penjanaan dalam masa singkat. Sila cuba lagi dalam {minutes} minit."
 CONCURRENT_MESSAGE = "Anda sudah ada {n} penjanaan sedang berjalan. Tunggu sehingga ia siap, kemudian cuba lagi."
 NOT_YOUR_JOB_MESSAGE = "Pratonton ini bukan milik akaun anda."
+FREE_DAILY_MESSAGE = (
+    "Pelan Percuma membenarkan {cap} penjanaan website sehari. Had hari ini sudah "
+    "dicapai — cuba lagi dalam {hours} jam, atau naik taraf ke pelan berbayar "
+    "untuk menjana lebih banyak."
+)
+PAID_DAILY_MESSAGE = (
+    "Anda sudah menjana {cap} website dalam 24 jam yang lalu. Sila cuba lagi "
+    "dalam {hours} jam."
+)
+
+#: Plans that get the free daily build allowance. No plan at all (a lookup
+#: that found nothing) is treated as free.
+FREE_PLAN_NAMES = frozenset({"free", ""})
 
 
 def _env_int(name: str, default: int) -> int:
@@ -64,6 +82,7 @@ def limits() -> Dict[str, int]:
         "user_per_day": _env_int("GENERATE_RATE_USER_PER_DAY", 30),
         "ip_per_hour": _env_int("GENERATE_RATE_IP_PER_HOUR", 20),
         "max_concurrent": _env_int("GENERATE_MAX_CONCURRENT", 2),
+        "free_builds_per_day": _env_int("GENERATE_FREE_BUILDS_PER_DAY", 5),
     }
 
 
@@ -288,3 +307,67 @@ def count_processing_jobs(supabase: Any, user_id: str, *, stale_seconds: int = 1
     except Exception as err:
         logger.warning(f"🚦 Could not count running jobs for {user_id}: {err}")
         return 0
+
+
+def daily_build_cap(plan_name: Optional[str]) -> int:
+    lim = limits()
+    if (plan_name or "").strip().lower() in FREE_PLAN_NAMES:
+        return lim["free_builds_per_day"]
+    return lim["user_per_day"]
+
+
+def count_builds_last_day(supabase: Any, user_id: str, *, now: Optional[Any] = None) -> Tuple[int, Optional[str]]:
+    """(builds this user started in the last 24 hours that did not fail,
+    created_at of the oldest of them). Read from ``generation_jobs`` so the
+    count survives a restart; the in-memory window used to be the only
+    daily cap, and every deploy reset it. (0, None) when the table cannot
+    be read: a database hiccup must not stop merchants building."""
+    if not supabase or not user_id or user_id == ANONYMOUS:
+        return 0, None
+    try:
+        from datetime import datetime, timedelta
+        current = now or datetime.now()
+        cutoff = (current - timedelta(hours=24)).isoformat()
+        res = (
+            supabase.table("generation_jobs")
+            .select("created_at")
+            .eq("user_id", user_id)
+            .gte("created_at", cutoff)
+            .neq("status", "failed")
+            .order("created_at")
+            .limit(200)
+            .execute()
+        )
+        rows = res.data or []
+        return len(rows), (rows[0].get("created_at") if rows else None)
+    except Exception as err:
+        logger.warning(f"🚦 Could not count today's builds for {user_id}: {err}")
+        return 0, None
+
+
+def check_daily_builds(identity: Identity, used: int, oldest_created_at: Optional[str],
+                       plan_name: Optional[str], *, is_admin: bool = False,
+                       now: Optional[Any] = None) -> Decision:
+    if is_admin or identity.anonymous:
+        return Decision(True)
+    cap = daily_build_cap(plan_name)
+    if cap <= 0 or used < cap:
+        return Decision(True)
+    from datetime import datetime, timedelta
+    current = now or datetime.now()
+    retry = 3600
+    if oldest_created_at:
+        try:
+            oldest = datetime.fromisoformat(str(oldest_created_at).replace("Z", "+00:00"))
+            if oldest.tzinfo is not None:
+                oldest = oldest.replace(tzinfo=None)
+            retry = max(60, int((oldest + timedelta(hours=24) - current).total_seconds()))
+        except ValueError:
+            pass
+    hours = max(1, (retry + 3599) // 3600)
+    free = (plan_name or "").strip().lower() in FREE_PLAN_NAMES
+    logger.warning(
+        f"🚦 GENERATE_DAILY_CAP user={identity.user_id} plan={plan_name!r} used={used} cap={cap} retry={retry}s"
+    )
+    message = (FREE_DAILY_MESSAGE if free else PAID_DAILY_MESSAGE).format(cap=cap, hours=hours)
+    return Decision(False, "daily_build_limit", retry, message, 429)

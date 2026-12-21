@@ -23,7 +23,7 @@ describe('/create sends the auth token to generation', () => {
 
   it('shows the 401 and 429 messages instead of a generic failure', () => {
     expect(src).toMatch(/startResponse\.status === 401 \|\| errorData\.error === 'auth_required'/)
-    expect(src).toMatch(/startResponse\.status === 429 && \(errorData\.error === 'rate_limited' \|\| errorData\.error === 'too_many_running'\)/)
+    expect(src).toMatch(/startResponse\.status === 429 && \(errorData\.error === 'rate_limited' \|\| errorData\.error === 'too_many_running' \|\| errorData\.error === 'daily_build_limit'\)/)
   })
 })
 

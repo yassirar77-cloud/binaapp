@@ -265,3 +265,76 @@ def test_count_processing_jobs_ignores_stale_rows_and_survives_errors():
     assert ga.count_processing_jobs(sb, "u-1") == 0
     assert ga.count_processing_jobs(None, "u-1") == 0
     assert ga.count_processing_jobs(sb, "anonymous") == 0
+
+
+# ---------------------------------------------------------------------------
+# Daily build allowance by plan (counted from generation_jobs)
+# ---------------------------------------------------------------------------
+
+def _plan_client(plan_name):
+    def factory(*a, **k):
+        c = _quota_client()
+        c.get.return_value.json.return_value = [
+            {"plan_id": "p", "subscription_plans": {"websites_limit": 1, "plan_name": plan_name}}
+        ]
+        return c
+    return factory
+
+
+def test_free_plan_daily_cap_survives_a_restart(client, started, monkeypatch):
+    """The cap is read from the job table, so the in-memory windows being
+    empty (as after a deploy) does not reset it."""
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", _plan_client("free"))
+    earliest = (datetime.now() - timedelta(hours=20)).isoformat()
+    monkeypatch.setattr(ga, "count_builds_last_day", lambda sb, uid, **k: (5, earliest))
+    ga.reset_windows()
+    r = client.post("/api/generate/start", json=BODY, headers=generation_auth("free-1"))
+    assert r.status_code == 429
+    body = r.json()
+    assert body["error"] == "daily_build_limit"
+    assert "Pelan Percuma" in body["message"] and "4 jam" in body["message"]
+    assert started == []
+
+
+def test_free_plan_under_the_cap_builds(client, started, monkeypatch):
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", _plan_client("free"))
+    monkeypatch.setattr(ga, "count_builds_last_day", lambda sb, uid, **k: (4, None))
+    assert client.post("/api/generate/start", json=BODY, headers=generation_auth("free-2")).status_code == 200
+
+
+def test_paid_plan_keeps_the_larger_allowance(client, started, monkeypatch):
+    monkeypatch.setattr(main_module.httpx, "AsyncClient", _plan_client("pro"))
+    monkeypatch.setattr(ga, "count_builds_last_day", lambda sb, uid, **k: (5, None))
+    assert client.post("/api/generate/start", json=BODY, headers=generation_auth("pro-1")).status_code == 200
+    monkeypatch.setattr(ga, "count_builds_last_day", lambda sb, uid, **k: (30, None))
+    r = client.post("/api/generate/start", json=BODY, headers=generation_auth("pro-1"))
+    assert r.status_code == 429 and r.json()["error"] == "daily_build_limit"
+
+
+def test_admin_has_no_daily_cap(client, started, monkeypatch):
+    monkeypatch.setattr(main_module.sub_service, "_is_admin", AsyncMock(return_value=True))
+    monkeypatch.setattr(ga, "count_builds_last_day", lambda sb, uid, **k: (500, None))
+    assert client.post("/api/generate/start", json=BODY, headers=generation_auth("admin-2")).status_code == 200
+
+
+def test_free_cap_is_configurable(monkeypatch):
+    monkeypatch.setenv("GENERATE_FREE_BUILDS_PER_DAY", "2")
+    assert ga.daily_build_cap("free") == 2
+    assert ga.daily_build_cap(None) == 2
+    assert ga.daily_build_cap("pro") == ga.limits()["user_per_day"]
+
+
+def test_count_builds_last_day_skips_failed_and_survives_errors():
+    sel = MagicMock()
+    for name in ("eq", "gte", "neq", "order", "limit"):
+        getattr(sel, name).return_value = sel
+    sel.execute.return_value = MagicMock(data=[{"created_at": "2026-12-21T01:00:00"}, {"created_at": "2026-12-21T02:00:00"}])
+    sb = MagicMock()
+    sb.table.return_value.select.return_value = sel
+    assert ga.count_builds_last_day(sb, "u-1") == (2, "2026-12-21T01:00:00")
+    sel.neq.assert_called_with("status", "failed")
+    cutoff = sel.gte.call_args[0][1]
+    assert datetime.fromisoformat(cutoff) > datetime.now() - timedelta(hours=24, minutes=1)
+    sb.table.side_effect = RuntimeError("db down")
+    assert ga.count_builds_last_day(sb, "u-1") == (0, None)
+    assert ga.count_builds_last_day(sb, "anonymous") == (0, None)
