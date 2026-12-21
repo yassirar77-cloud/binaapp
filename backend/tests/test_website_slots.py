@@ -123,7 +123,7 @@ class TestCheckLimitWebsiteSlots:
                 AsyncMock(side_effect=AssertionError("credit path used for websites")),
             ),
             # A paid plan: the blocked branch may offer the slot add-on.
-            patch.object(plan_features, "can_publish_subdomain", AsyncMock(return_value=True)),
+            patch.object(plan_features, "has_paid_publish_plan", AsyncMock(return_value=True)),
         )
 
     async def _check(self, **kw):

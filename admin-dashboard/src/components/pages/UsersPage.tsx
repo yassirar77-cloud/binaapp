@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { Card, SearchInput, FilterChip, Badge, LoadingSpinner, EmptyState } from '@/components/ui/Card'
 import { formatDate } from '@/lib/utils'
+import { TrialOfferPanel } from './TrialOfferPanel'
 
 type User = {
   id: string
@@ -39,6 +40,7 @@ export function UsersPage() {
   const [search, setSearch] = useState('')
   const [planFilter, setPlanFilter] = useState('')
   const [expandedUser, setExpandedUser] = useState<string | null>(null)
+  const [showTrialOffer, setShowTrialOffer] = useState(false)
 
   const fetchUsers = useCallback(async () => {
     try {
@@ -63,12 +65,23 @@ export function UsersPage() {
     return () => clearTimeout(timeout)
   }, [fetchUsers])
 
+  if (showTrialOffer) {
+    return <TrialOfferPanel onClose={() => setShowTrialOffer(false)} />
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold text-white">Users</h2>
         <span className="text-sm text-gray-400">{total} pengguna berdaftar</span>
       </div>
+
+      <button
+        onClick={() => setShowTrialOffer(true)}
+        className="w-full rounded-xl border border-orange-600/40 bg-orange-600/10 px-4 py-3 text-left text-sm text-orange-300"
+      >
+        Email free users a 7-day publish trial →
+      </button>
 
       <SearchInput
         value={search}

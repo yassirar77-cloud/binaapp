@@ -4644,6 +4644,9 @@ async def publish_website(
                     "upgrade_url": "/dashboard/billing"
                 }
             )
+        # A granted publish trial starts its 7 days at the first publish.
+        from app.services.publish_trial import start_publish_trial_clock
+        await start_publish_trial_clock(user_id)
 
         # Ensure HTML uses the database record website_id
         html_content = fix_website_id_in_html(html_content, website_id)

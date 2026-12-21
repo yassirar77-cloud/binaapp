@@ -1132,6 +1132,8 @@ async def publish_website(
                     "upgrade_url": "/dashboard/billing",
                 },
             )
+        from app.services.publish_trial import start_publish_trial_clock
+        await start_publish_trial_clock(current_user.get("sub"))
 
         # Check if website is ready to publish
         if website["status"] != WebsiteStatus.DRAFT:

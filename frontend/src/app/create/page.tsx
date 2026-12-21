@@ -349,6 +349,8 @@ export default function CreatePage() {
   } | null>(null)
   const [targetTier, setTargetTier] = useState<string>('starter')
   const [currentTier, setCurrentTier] = useState<string>('free')
+  // Free plan with an admin-granted 7-day publish trial may publish.
+  const [hasPublishTrial, setHasPublishTrial] = useState(false)
   const [limitWarning, setLimitWarning] = useState<string | null>(null)
   const [hasActiveSubscription, setHasActiveSubscription] = useState<boolean | null>(null)
   const [subscriptionLoading, setSubscriptionLoading] = useState(true)
@@ -968,6 +970,7 @@ export default function CreatePage() {
         const isActive = data.status === 'active' && !data.is_expired
         setHasActiveSubscription(isActive)
         setCurrentTier((data.tier || data.plan_name || 'free').toLowerCase())
+        setHasPublishTrial(['offered', 'active'].includes(data.publish_trial?.state))
       } else {
         console.error('[Create] Failed to get subscription status:', response.status)
         setHasActiveSubscription(false)
@@ -1929,7 +1932,7 @@ export default function CreatePage() {
     // Guarded by !subscriptionLoading so a slow status fetch doesn't
     // misfire on paid users (race: default currentTier is 'free').
     // Backend 403 'subscription_required' catches the race case below.
-    if (!subscriptionLoading && currentTier === 'free') {
+    if (!subscriptionLoading && currentTier === 'free' && !hasPublishTrial) {
       setShowPublishModal(false)
       setTargetTier('starter')
       setShowUpgradeModal(true)

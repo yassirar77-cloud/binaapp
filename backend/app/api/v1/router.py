@@ -9,6 +9,7 @@ from app.api.v1.endpoints import auth, websites, payments, templates, delivery, 
 from app.api.admin import repair as admin_repair
 from app.api.admin import make_good as admin_make_good
 from app.api.admin import unstick_generation as admin_unstick
+from app.api.admin import publish_trial as admin_publish_trial
 
 api_router = APIRouter()
 
@@ -49,6 +50,8 @@ api_router.include_router(admin_make_good.router, tags=["Admin: Make-good"])
 # scheduled sweeper in core/scheduler.py handles the common case
 # automatically; this endpoint is for the long tail.
 api_router.include_router(admin_unstick.router, tags=["Admin: Unstick"])
+# 7-day publish trial offer for Free users: /api/v1/admin/publish-trial/*
+api_router.include_router(admin_publish_trial.router)
 # Report Issue → Free Regeneration (flag-gated: ISSUE_REPORT_ENABLED).
 # User endpoint shares the /websites prefix (POST /websites/{id}/report-issue);
 # admin endpoints live at /admin/issue-reports. With the flag off, every

@@ -77,10 +77,11 @@ async def _is_admin_user(user_id: str) -> bool:
     return False
 
 
-async def can_publish_subdomain(user_id: str) -> bool:
+async def has_paid_publish_plan(user_id: str) -> bool:
     """
-    True if the user's plan permits publishing to *.binaapp.my.
-    Admin (founder) accounts always pass.
+    True if the user's *plan* permits publishing to *.binaapp.my.
+    Admin (founder) accounts always pass. A publish trial does NOT count:
+    use this where the answer must outlive the trial (selling add-ons).
     Fails closed — returns False on any error.
     """
     if await _is_admin_user(user_id):
@@ -89,6 +90,21 @@ async def can_publish_subdomain(user_id: str) -> bool:
     if features is None:
         return False
     return bool(features.get("can_publish_subdomain", False))
+
+
+async def can_publish_subdomain(user_id: str) -> bool:
+    """
+    True if the user may publish to, and be served from, *.binaapp.my now:
+    a paid plan, an admin account, or a running 7-day publish trial
+    (see app.services.publish_trial). When a trial ends this turns False
+    again and the serve-time gate shows the upgrade page.
+    Fails closed — returns False on any error.
+    """
+    if await has_paid_publish_plan(user_id):
+        return True
+    from app.services.publish_trial import has_active_publish_trial
+
+    return await has_active_publish_trial(user_id)
 
 
 #: Either key unlocks the hero video background; ``can_use_hero_video`` is
@@ -147,7 +163,9 @@ async def addon_requires_paid_plan(user_id: str, addon_type: str) -> bool:
     cannot publish (Free / no active plan). Admin accounts never trip it."""
     if addon_type not in PAID_PLAN_ADDONS:
         return False
-    return not await can_publish_subdomain(user_id)
+    # A publish trial is not a paid plan: an add-on bought during it would
+    # be useless once it ends.
+    return not await has_paid_publish_plan(user_id)
 
 
 async def hero_video_access(user_id: str) -> Dict[str, Any]:
@@ -163,7 +181,7 @@ async def hero_video_access(user_id: str) -> Dict[str, Any]:
     requires_upgrade = False
     if not free:
         # Preview-only plans cannot buy a clip; existing credits stay usable.
-        requires_upgrade = not await can_publish_subdomain(user_id)
+        requires_upgrade = not await has_paid_publish_plan(user_id)
         try:
             from app.services.subscription_service import subscription_service
 
