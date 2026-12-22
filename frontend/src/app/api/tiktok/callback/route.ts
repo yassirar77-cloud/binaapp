@@ -20,6 +20,15 @@ export const dynamic = 'force-dynamic';
 
 const ADMIN_PATH = '/admin/tiktok';
 
+/** Relative, so it stays on the public host when the app runs behind a
+ * proxy (there request.nextUrl holds the server's localhost address). */
+function redirectTo(target: URL): NextResponse {
+  return new NextResponse(null, {
+    status: 302,
+    headers: { Location: `${target.pathname}${target.search}` },
+  });
+}
+
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const target = request.nextUrl.clone();
@@ -35,13 +44,13 @@ export async function GET(request: NextRequest) {
     target.searchParams.set('reason', error);
     const description = params.get('error_description');
     if (description) target.searchParams.set('description', description.slice(0, 300));
-    return NextResponse.redirect(target, { status: 302 });
+    return redirectTo(target);
   }
 
   if (!code || !state) {
     target.searchParams.set('tiktok', 'error');
     target.searchParams.set('reason', 'missing_code_or_state');
-    return NextResponse.redirect(target, { status: 302 });
+    return redirectTo(target);
   }
 
   target.searchParams.set('tiktok', 'callback');
@@ -50,7 +59,7 @@ export async function GET(request: NextRequest) {
   const scopes = params.get('scopes');
   if (scopes) target.searchParams.set('scopes', scopes);
 
-  const res = NextResponse.redirect(target, { status: 302 });
+  const res = redirectTo(target);
   res.headers.set('Cache-Control', 'no-store');
   return res;
 }
