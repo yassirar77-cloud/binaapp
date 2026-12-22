@@ -60,6 +60,10 @@ const nextConfig = {
   // Headers for PWA manifests and service workers
   async headers() {
     return [
+      // Set NOINDEX=1 on test copies so search engines ignore them.
+      ...(process.env.NOINDEX === '1'
+        ? [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
+        : []),
       {
         source: '/manifest.json',
         headers: [

@@ -12,6 +12,8 @@ export async function GET(request: Request) {
     await supabase.auth.exchangeCodeForSession(code);
   }
 
-  // Redirect to profile page after confirmation
-  return NextResponse.redirect(new URL('/profile', requestUrl.origin));
+  // Redirect to profile page after confirmation. The Location is relative
+  // because behind a proxy (Render) request.url carries the server's own
+  // localhost address, not the public host.
+  return new NextResponse(null, { status: 307, headers: { Location: '/profile' } });
 }

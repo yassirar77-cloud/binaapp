@@ -1,0 +1,64 @@
+# Lives in the PRIVATE repository binaapp-backups as
+# .github/workflows/backup.yml. Never enable it in the public binaapp repo:
+# the backups are stored as releases of the repository it runs in.
+name: Daily backup
+
+on:
+  schedule:
+    - cron: "23 19 * * *" # 03:23 Malaysia time
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SUPABASE_URL: https://wjaztxkbaeqjabybxhct.supabase.co
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      KEEP_DAYS: "30"
+    steps:
+      - name: Refuse to run in a public repository
+        run: |
+          if [ "$(gh api "repos/$GH_REPO" --jq .private)" != "true" ]; then
+            echo "::error::This repository is public. Backups contain customer data."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - name: Install Postgres 17 tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -yq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Back up the database
+        run: |
+          STAMP=$(date -u +%Y%m%d-%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          ./backup_db.sh work/db
+          tar -czf "db-$STAMP.tar.gz" -C work db
+          gh release create "db-$STAMP" "db-$STAMP.tar.gz" --title "Database $STAMP" --notes "Daily database backup"
+      - name: Back up new and changed files
+        run: |
+          LAST=$(gh release list --limit 1000 --json tagName --jq '[.[].tagName | select(startswith("files-"))] | sort | last // ""')
+          if [ -n "$LAST" ]; then gh release download "$LAST" -p manifest.json -O previous.json; fi
+          python3 backup_files.py work previous.json
+          if [ -z "$LAST" ] || ! cmp -s work/manifest.json previous.json; then
+            tar -czf "files-$STAMP.tar.gz" -C work files
+            gh release create "files-$STAMP" "files-$STAMP.tar.gz" work/manifest.json --title "Files $STAMP" --notes "Files added or changed since the previous files backup. Keep all of these."
+          fi
+      - name: Delete database backups older than KEEP_DAYS
+        run: |
+          CUTOFF=$(date -u -d "$KEEP_DAYS days ago" +db-%Y%m%d-%H%M)
+          gh release list --limit 1000 --json tagName --jq '.[].tagName | select(startswith("db-"))' | while read -r TAG; do
+            if [[ "$TAG" < "$CUTOFF" ]]; then gh release delete "$TAG" --yes --cleanup-tag; fi
+          done
