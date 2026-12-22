@@ -23,6 +23,7 @@ import { RiderCard, type Rider } from './components/RiderCard'
 import { DisputeCard, type Dispute } from './components/DisputeCard'
 import { ReferralCard } from './components/ReferralCard'
 import { Toast, type ToastTone } from './components/primitives/Toast'
+import { loadOwnerRiders } from '@/lib/ownerRiders'
 import { RiderFormModal } from '@/components/riders/RiderFormModal'
 import type { RiderFormRider } from '@/components/riders/RiderForm'
 import type { VehicleType, RiderLimitInfo } from '@/components/riders/useRiderMutations'
@@ -283,28 +284,22 @@ export function ProfileHub({
         return
       }
 
-      const results = await Promise.all(
-        websiteList.map(async (w) => {
-          try {
-            const res = await fetch(
-              `${API_URL}/api/v1/delivery/admin/websites/${w.id}/riders?include_inactive=true`,
-              { headers },
-            )
-            if (!res.ok) return [] as RawRider[]
-            const data = await res.json()
-            return Array.isArray(data) ? (data as RawRider[]) : []
-          } catch (err) {
-            console.warn(`[Profile] Failed to load riders for website ${w.id}:`, err)
-            return [] as RawRider[]
-          }
-        }),
+      const riderList = await loadOwnerRiders<RawRider>(
+        websiteList.map((w) => w.id),
+        async (websiteId) => {
+          const res = await fetch(
+            `${API_URL}/api/v1/delivery/admin/websites/${websiteId}/riders?include_inactive=true`,
+            { headers },
+          )
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          const data = await res.json()
+          return Array.isArray(data) ? (data as RawRider[]) : []
+        },
       )
 
       const dedupedById = new Map<string, RawRider>()
-      for (const list of results) {
-        for (const r of list) {
-          if (r?.id && !dedupedById.has(r.id)) dedupedById.set(r.id, r)
-        }
+      for (const r of riderList) {
+        if (r?.id) dedupedById.set(r.id, r)
       }
       const mapped = Array.from(dedupedById.values()).map(mapRider)
       setRiders(mapped)
