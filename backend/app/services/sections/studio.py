@@ -279,7 +279,7 @@ body{counter-reset:bs-sec}
 .bs-contact .bs-h2{font-size:var(--h1);line-height:var(--h1-lh)}
 /* footer wordmark */
 .bs-footer-word{overflow:hidden;margin-top:clamp(2.5rem,6vw,5rem);padding:0 var(--gutter);user-select:none}
-.bs-footer-word span{display:block;padding-top:.08em;white-space:nowrap;font-family:var(--font-heading);font-weight:var(--hw);font-size:var(--fw,12vw);line-height:.86;letter-spacing:var(--track);text-transform:var(--h-case);color:#F5F0E8}
+.bs-footer-word span{display:block;padding:.08em 0 .24em;white-space:nowrap;font-family:var(--font-heading);font-weight:var(--hw);font-size:var(--fw,12vw);line-height:.86;letter-spacing:var(--track);text-transform:var(--h-case);color:#F5F0E8}
 /* arriving as the page is scrolled: the hidden states exist only once the script has put bs-m on <html> */
 @media (prefers-reduced-motion:no-preference){
 html.bs-m .bs-r{opacity:0;transform:translate3d(0,2rem,0)}
