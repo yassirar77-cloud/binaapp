@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Request, Depends, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, HTMLResponse, Response
+from fastapi.responses import JSONResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional
@@ -5307,42 +5307,22 @@ async def admin_republish_websites(
 
 @app.get("/api/site/{subdomain}")
 async def serve_published_site(subdomain: str):
-    """Serve a published website by subdomain"""
+    """Send the visitor to the site's own address.
 
-    if not supabase:
-        return HTMLResponse(content="<h1>Service unavailable</h1>", status_code=500)
+    The subdomain host is the only place that serves a merchant's page: it
+    applies the lock and plan checks and knows the site's chosen domain.
+    """
+    from app.middleware.subdomain import _get_not_found_html
+    from app.production.sanitization import SUBDOMAIN_PATTERN
+    from app.services.site_domains import site_url
 
     subdomain = subdomain.lower().strip()
-    logger.info(f"🌐 Serving site: {subdomain}")
 
-    try:
-        # Try to get HTML from database first (faster)
-        result = supabase.table("websites").select("html_code").eq("subdomain", subdomain).eq("is_published", True).execute()
+    # Only a plain host label may go into the redirect target.
+    if not SUBDOMAIN_PATTERN.fullmatch(subdomain):
+        return HTMLResponse(content=_get_not_found_html(subdomain), status_code=404)
 
-        if result.data and result.data[0].get("html_code"):
-            logger.info("✅ Serving from database")
-            return HTMLResponse(content=result.data[0]["html_code"])
-
-        # Fallback: get from storage
-        file_path = f"{subdomain}/index.html"
-        try:
-            html_bytes = supabase.storage.from_("websites").download(file_path)
-            logger.info("✅ Serving from storage")
-            return HTMLResponse(content=html_bytes.decode('utf-8'))
-        except Exception as storage_error:
-            logger.warning(f"⚠️ Storage download failed: {storage_error}")
-
-        # Not found: the same branded page the subdomain host shows
-        from app.middleware.subdomain import _get_not_found_html
-
-        return HTMLResponse(
-            content=_get_not_found_html(subdomain),
-            status_code=404
-        )
-
-    except Exception as e:
-        logger.error(f"❌ Serve site error: {e}")
-        return HTMLResponse(content="<h1>Error loading site</h1><p>Please try again shortly.</p>", status_code=500)
+    return RedirectResponse(url=site_url(subdomain), status_code=302)
 
 
 @app.get("/api/subdomain/check/{subdomain}")
