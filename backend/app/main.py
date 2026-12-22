@@ -5332,25 +5332,17 @@ async def serve_published_site(subdomain: str):
         except Exception as storage_error:
             logger.warning(f"⚠️ Storage download failed: {storage_error}")
 
-        # Not found
+        # Not found: the same branded page the subdomain host shows
+        from app.middleware.subdomain import _get_not_found_html
+
         return HTMLResponse(
-            content=f"""
-            <!DOCTYPE html>
-            <html>
-            <head><title>Site Not Found</title></head>
-            <body style="font-family: Arial; text-align: center; padding: 50px;">
-                <h1>🔍 Site Not Found</h1>
-                <p>The site <strong>{subdomain}.binaapp.my</strong> does not exist.</p>
-                <p><a href="https://binaapp.my">Create your own website with BinaApp</a></p>
-            </body>
-            </html>
-            """,
+            content=_get_not_found_html(subdomain),
             status_code=404
         )
 
     except Exception as e:
         logger.error(f"❌ Serve site error: {e}")
-        return HTMLResponse(content=f"<h1>Error loading site</h1><p>{str(e)}</p>", status_code=500)
+        return HTMLResponse(content="<h1>Error loading site</h1><p>Please try again shortly.</p>", status_code=500)
 
 
 @app.get("/api/subdomain/check/{subdomain}")
