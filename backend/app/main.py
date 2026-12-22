@@ -2965,6 +2965,24 @@ def _auth_required_response() -> JSONResponse:
     )
 
 
+def _picked_design_style(body: dict) -> Optional[str]:
+    """The merchant's style pick, or None ("auto") when it is not one.
+
+    Checked against the direction library's own tags, so a style added to
+    the picker cannot be dropped here for want of an older-system entry.
+    """
+    from app.services.design_directions import STYLE_TAGS
+
+    raw = body.get("design_style") or body.get("designStyle")
+    if not raw:
+        return None
+    style = str(raw).strip().lower()
+    if style not in STYLE_TAGS:
+        logger.warning(f"🎨 Unknown design_style {style[:40]!r} — ignoring")
+        return None
+    return style
+
+
 @app.post("/api/generate/start")
 async def start_generation(request: Request):
     """Start async generation using asyncio.create_task.
@@ -3321,17 +3339,9 @@ async def _start_generation_from_body(
     if color_mode not in ("light", "dark"):
         color_mode = "light"
 
-    # Explicit design-style pick (e.g. the Doodle Cartoon look). Validated
-    # against the design system's picker keys; anything else means "auto".
-    design_style = body.get("design_style") or body.get("designStyle") or None
-    if design_style:
-        try:
-            from app.services.design_system import _STYLE_HINT_TO_PERSONALITY
-            if design_style not in _STYLE_HINT_TO_PERSONALITY:
-                logger.warning(f"🎨 Unknown design_style '{design_style}' — ignoring")
-                design_style = None
-        except Exception:
-            design_style = None
+    # Explicit design-style pick (Doodle Kartun, Studio Premium, ...).
+    # Anything the picker does not offer means "auto".
+    design_style = _picked_design_style(body)
 
     # Template gallery: optional design template selection
     template_id = body.get("template_id") or body.get("templateId") or None
