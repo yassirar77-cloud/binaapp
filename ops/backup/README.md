@@ -16,12 +16,12 @@ Render, Vercel and Supabase.
 
 ## Setup
 
-1. In the private `binaapp-backups` repository, put the four scripts at the
+1. In the private `binaapp-backups` repository, put the scripts at the
    top level and `backup-workflow.yml` at `.github/workflows/backup.yml`.
 2. Settings → Secrets and variables → Actions → New repository secret:
    - `SUPABASE_DB_URL`: Supabase → Connect → **Session pooler** (port 5432),
      with the database password filled in. The direct connection does not work
-     from GitHub, and special characters in the password must be URL-encoded.
+     from GitHub.
    - `SUPABASE_SERVICE_ROLE_KEY`: Supabase → Project Settings → API Keys.
 3. Actions → Daily backup → Run workflow, and check that it turns green.
 

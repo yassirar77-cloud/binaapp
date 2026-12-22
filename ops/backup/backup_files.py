@@ -18,6 +18,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from db_url import normalize
+
 QUERY = """select coalesce(json_agg(json_build_object(
   'bucket', bucket_id, 'name', name, 'version', updated_at::text,
   'type', metadata->>'mimetype') order by bucket_id, name), '[]')
@@ -26,7 +28,7 @@ QUERY = """select coalesce(json_agg(json_build_object(
 
 def list_objects() -> list[dict]:
     out = subprocess.run(
-        ["psql", os.environ["SUPABASE_DB_URL"], "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", QUERY],
+        ["psql", normalize(os.environ["SUPABASE_DB_URL"])[0], "-X", "-v", "ON_ERROR_STOP=1", "-At", "-c", QUERY],
         check=True, capture_output=True, text=True,
     ).stdout
     return json.loads(out)

@@ -4,7 +4,7 @@
 # version or newer.
 set -euo pipefail
 OUT="${1:?usage: backup_db.sh OUTPUT_DIR}"
-: "${SUPABASE_DB_URL:?SUPABASE_DB_URL is not set}"
+SUPABASE_DB_URL=$(python3 "$(dirname "$0")/db_url.py")
 mkdir -p "$OUT"
 
 q() { psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -At -c "$1"; }
