@@ -85,8 +85,8 @@ calibration page (`scripts/gate_calibration.py`) is now built by the
 composer with real photo slots instead of being patched together.
 Pinned by `tests/test_composer_v2.py`.
 
-**Studio looks (2026-12).** Eleven complete page dressings on top of the
-same sections (`sections/studio.py`), for the feel of an agency-built
+**Studio looks (2026-12).** Seventeen complete page dressings on top of the
+same sections (`sections/studio.py`, `sections/studio_signature.py`), for the feel of an agency-built
 site: display type at poster scale, a floating navigation pill, pill
 buttons with a round arrow, numbered sections, whole-colour bands, a band
 of the merchant's words under the hero, a wordmark the width of the page
@@ -106,8 +106,14 @@ pieces that suit it (`quiet` takes almost none).
 | `block` | street food, neighbourhood, brand kit | every section a rounded colour tile, hero and contact in the second colour, round number badges, a sticker seal |
 | `quiet` | Nordic kitchen, perfumer, lab | small type, wide margins, hairlines between sections, text-link second button, no band, no wordmark |
 | `raw` | streetwear, record shop, zine | 2px ink borders on everything, label-face capitals, boxed numbers, buttons that invert, an ink ticker |
+| `dial` | watches, jewellery, spa, plated food | round photographs in a ring of minute marks, one mark that goes round in a minute, subdial section numbers |
+| `plate` | crafts, plants, heirloom recipes | mounted photographs with paper corners, headings in the left margin, "Fig. 1" numbers, the story down a dated line, no band |
+| `cinema` | photographers, weddings, retro eateries | black bars round a full photograph or a perforated strip at 2.39:1, film-leader numbers, prices and hours as credits |
+| `atlas` | tours, boats, food trucks | contour lines, a map-framed photograph, sections as numbered stops on a dotted route |
+| `pulse` | gyms, classes, juice bars, developers | a dot field and a turning ring, a ruler with a playhead on every section, beating bars in the band |
+| `window` | computer repair, sweets, streetwear | every section a window with a title bar on a dotted desktop, the photo window lying over the headline window |
 
-- *How a page gets one.* 48 studio directions (`STUDIO_DIRECTIONS`, each
+- *How a page gets one.* 75 studio directions (`STUDIO_DIRECTIONS`, each
   with a `look`) join the library, so Auto can pick them and they answer
   to the existing style chips through their tags. The new **Studio
   Premium** chip (`design_style: "studio"`) narrows the plan to them. A
@@ -115,7 +121,7 @@ pieces that suit it (`quiet` takes almost none).
   the direction's look, else (under Studio Premium) the plan's surface,
   else `index`. A look fixes its own alignment and tone.
 - *Drawn from references, not copied.* The directions were drawn while
-  studying two batches of award-level reference sites (20, then 30). Each
+  studying three batches of award-level reference sites. Each
   is an original in a style family: no direction carries another brand's
   name, mark, artwork or exact palette, and the WebGL/3D scenes some of
   those sites are built around are outside what a composed page does.
