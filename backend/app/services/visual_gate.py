@@ -1596,7 +1596,75 @@ def drop_item_photos(html: str, item_names: Sequence[str]) -> Tuple[str, int]:
         cls = card.get("class") or []
         if "bmf-text-only" not in cls:
             card["class"] = list(cls) + ["bmf-text-only"]
+    if n and _SMART_MENU_CSS in html:
+        _relist_photo_free_cards(soup)
     return (str(soup) if n else html), n
+
+
+#: Only a composed page styles the price list; on any other page a card
+#: without its photo stays where it is.
+_SMART_MENU_CSS = ".bmf-grid.bmf-list{"
+
+
+def _relist_photo_free_cards(soup: Any) -> int:
+    """Put cards that have lost their photo where ``render_menu_block``
+    (layout="smart") puts items without one: in the category's price list.
+    Left in the photo grid they stretch to the height of the cards beside
+    them, as tall empty boxes. Returns the number of cards moved."""
+    from app.services.menu_fidelity import COMPACT_PHOTO_MENU_FROM, MIXED_BESIDE_MAX_PHOTOS
+
+    moved = 0
+    for grid in soup.select("#menu .binaapp-menu-block .bmf-grid:not(.bmf-list)"):
+        cards = grid.find_all("li", class_="bmf-card", recursive=False)
+        bare = [c for c in cards if c.find("img") is None]
+        if not bare:
+            continue
+        photos = len(cards) - len(bare)
+        for card in bare:
+            media = card.select_one(".bmf-media")
+            if media is not None:  # a broken photo leaves its frame and label
+                media.decompose()
+            if "bmf-text-only" not in (card.get("class") or []):
+                card["class"] = list(card.get("class") or []) + ["bmf-text-only"]
+        price_list = grid.find_next_sibling()
+        if price_list is None or "bmf-list" not in (price_list.get("class") or []):
+            price_list = soup.new_tag("ul", attrs={"class": ["bmf-grid", "bmf-list"]})
+            grid.insert_after(price_list)
+        for i, card in enumerate(bare):
+            price_list.insert(i, card.extract())
+        moved += len(bare)
+
+        parent = grid.parent
+        wrapper = parent if parent is not None and "bmf-mixed" in (parent.get("class") or []) else None
+        if not photos:
+            grid.decompose()
+            if wrapper is not None:
+                wrapper.unwrap()
+        elif photos <= MIXED_BESIDE_MAX_PHOTOS:
+            if wrapper is None:
+                wrapper = soup.new_tag("div")
+                grid.insert_before(wrapper)
+                wrapper.append(grid.extract())
+                wrapper.append(price_list.extract())
+            wrapper["class"] = ["bmf-mixed", f"bmf-mixed-{photos}"]
+    if moved:
+        for block in soup.select("#menu .binaapp-menu-block"):
+            if len(block.select(".bmf-card img")) <= COMPACT_PHOTO_MENU_FROM:
+                for grid in block.select(".bmf-compact"):
+                    grid["class"] = [c for c in grid["class"] if c != "bmf-compact"]
+    return moved
+
+
+def relist_photo_free_cards(html: str) -> str:
+    """``_relist_photo_free_cards`` for a page held as text."""
+    if _SMART_MENU_CSS not in html:
+        return html
+    try:
+        from bs4 import BeautifulSoup
+    except Exception:
+        return html
+    soup = BeautifulSoup(html, "html.parser")
+    return str(soup) if _relist_photo_free_cards(soup) else html
 
 
 _HERO_FALLBACK_CSS = """
@@ -1801,6 +1869,7 @@ def auto_fix(html: str, report: GateReport) -> Tuple[str, List[str]]:
         srcs = [i.get("src", "") for i in failed["images_load"].items if isinstance(i, dict)]
         out, n = _drop_images(out, srcs)
         if n:
+            out = relist_photo_free_cards(out)
             fixes.append(f"dropped_broken_images({n})")
     if "photo_matches_name" in failed:
         out, n = drop_item_photos(out, report.photo_mismatches)
