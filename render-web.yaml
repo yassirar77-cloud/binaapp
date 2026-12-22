@@ -1,0 +1,18 @@
+# The website (frontend/) on Render. Its own Blueprint, separate from
+# render.yaml, so syncing it can never change the backend.
+# Environment variables are kept in the Render dashboard.
+services:
+  - type: web
+    name: binaapp-web-test
+    runtime: node
+    plan: starter
+    region: singapore
+    branch: main
+    rootDir: frontend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /login
+    autoDeployTrigger: commit
+    # Render also adds binaapp.my and redirects it here.
+    domains:
+      - www.binaapp.my
