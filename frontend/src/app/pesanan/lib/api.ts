@@ -5,6 +5,7 @@
 // Malay error text from the API `detail` field when present.
 
 import { supabase, ensureValidToken } from '@/lib/supabase';
+import { loadOwnerRiders } from '@/lib/ownerRiders';
 import type { Order, OrderStatus, Rider, Website } from './types';
 
 const API_BASE =
@@ -128,27 +129,9 @@ export function getRiders(websiteId: string): Promise<Rider[]> {
   );
 }
 
-/** Fetch riders across multiple outlets, dedup by id. Sequential to keep the
- *  load light on small fleets; switch to Promise.all if outlet count grows. */
-export async function getRidersForWebsites(
-  websiteIds: string[],
-): Promise<Rider[]> {
-  const seen = new Set<string>();
-  const out: Rider[] = [];
-  for (const id of websiteIds) {
-    try {
-      const list = await getRiders(id);
-      for (const r of list ?? []) {
-        if (!seen.has(r.id)) {
-          seen.add(r.id);
-          out.push(r);
-        }
-      }
-    } catch {
-      // One outlet's rider call failing shouldn't blank the whole list.
-    }
-  }
-  return out;
+/** All of the owner's riders. One request covers every outlet. */
+export function getRidersForWebsites(websiteIds: string[]): Promise<Rider[]> {
+  return loadOwnerRiders(websiteIds, getRiders);
 }
 
 export function updateOrderStatus(
