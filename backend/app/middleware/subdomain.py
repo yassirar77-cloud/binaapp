@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 import asyncio
 import contextvars
 import hashlib
+import html as html_lib
 import httpx
 from loguru import logger
 import re
@@ -235,7 +236,11 @@ def _get_upgrade_required_html() -> str:
 
 
 def _get_not_found_html(subdomain: str, domain: Optional[str] = None) -> str:
-    """Return a friendly 404 page for missing websites"""
+    """Return a friendly 404 page for missing websites.
+
+    The name comes from the visitor's URL or Host header, so it is escaped.
+    """
+    host = html_lib.escape(f"{subdomain}.{domain or default_site_domain()}")
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -260,7 +265,7 @@ def _get_not_found_html(subdomain: str, domain: Optional[str] = None) -> str:
 <body>
     <div class="container">
         <h1>Website Not Found</h1>
-        <p>The website <span class="subdomain">{subdomain}.{domain or default_site_domain()}</span> doesn't exist yet.</p>
+        <p>The website <span class="subdomain">{host}</span> doesn't exist yet.</p>
         <p>It may have been removed or the URL is incorrect.</p>
         <a href="https://binaapp.my">Create Your Own Website</a>
     </div>

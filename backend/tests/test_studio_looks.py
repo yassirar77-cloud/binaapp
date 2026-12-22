@@ -1,8 +1,8 @@
-"""Studio looks: eleven complete page dressings on top of the composer.
+"""Studio looks: seventeen complete page dressings on top of the composer.
 
 ``grand``, ``atelier``, ``lab``, ``console``, ``index``, ``resort``,
-``gazette``, ``sprint``, ``block``, ``quiet`` and ``raw`` give a composed
-page the furniture of an agency-built site: display type at poster scale, a
+``gazette``, ``sprint``, ``block``, ``quiet``, ``raw``, ``dial``, ``plate``,
+``cinema``, ``atlas``, ``pulse`` and ``window`` give a composed page the furniture of an agency-built site: display type at poster scale, a
 floating navigation pill, a band of the merchant's own words, a seal, a
 wordmark that closes the footer, and motion as the page is scrolled (each
 look takes the pieces that suit it). These tests pin what must stay true of
@@ -36,6 +36,7 @@ from app.services import design_plan as dp  # noqa: E402
 from app.services.sections import build_spec, compose_page, fallback_copy, theme_from_plan  # noqa: E402
 from app.services.sections import studio  # noqa: E402
 from app.services.sections.compose import section_order  # noqa: E402
+from app.services.sections.studio_signature import SIGNATURE_LOOKS  # noqa: E402
 from app.services.sections.theme import (  # noqa: E402
     AA_TEXT, HOUSE_VARIANTS, VARIANTS, align_for, derived_colours, render_css, served_weights, tone_for, variant_for,
 )
@@ -44,7 +45,7 @@ from app.services.theme_patcher import contrast_ratio  # noqa: E402
 HERO = "https://res.cloudinary.com/x/image/upload/hero.jpg"
 STUDIO_KEYS = sorted(d.key for d in dd.STUDIO_DIRECTIONS)
 #: Looks that carry no band of words under the hero.
-BANDLESS = ("lab", "quiet")
+BANDLESS = ("lab", "quiet", "plate")
 FIXTURE_FOR = {"food": "mamak", "bakery": "kek", "salon": "salon", "services": "kedai_telefon", "general": "kedai_telefon",
                "clothing": "kedai_telefon"}
 
@@ -78,7 +79,7 @@ def _page(key: str, fixture: str = "", *, hero: bool = True, style=None):
 # ---------------------------------------------------------------------------
 
 def test_studio_directions_are_complete_and_distinct():
-    assert len(dd.STUDIO_DIRECTIONS) == 48 and len(set(STUDIO_KEYS)) == 48
+    assert len(dd.STUDIO_DIRECTIONS) == 75 and len(set(STUDIO_KEYS)) == 75
     assert {d.look for d in dd.STUDIO_DIRECTIONS} == set(dd.LOOKS) == set(studio.STUDIO_VARIANTS)
     for d in dd.STUDIO_DIRECTIONS:
         assert d.look in dd.LOOKS and "studio" in d.styles, d.key
@@ -176,7 +177,7 @@ def test_studio_page_carries_its_furniture(key):
         assert footer.index("bs-footer-word") < footer.rindex("bs-footer-end")
     # the script runs last, once
     assert body.count('id="binaapp-studio-js"') == 1 and body.index("binaapp-studio-js") > body.index("</footer>")
-    # the band sits right under the hero (lab and quiet have none)
+    # the band sits right under the hero (lab, quiet and plate have none)
     assert body.count('class="bs-marquee"') == (0 if look in BANDLESS else 1)
     if look not in BANDLESS:
         hero_end = body.index("</section>")
@@ -237,7 +238,7 @@ def test_a_house_page_is_untouched():
 def test_label_font_is_loaded_only_where_it_is_used():
     for key in STUDIO_KEYS:
         theme = _theme(key)
-        mono = theme.variant in ("console", "index", "sprint", "raw")
+        mono = theme.variant in ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window")
         assert bool(theme.label_font) == mono
         assert ("JetBrains+Mono" in theme.fonts_href) == mono, key
         css = render_css(theme)
@@ -324,3 +325,56 @@ def test_long_names_get_a_smaller_wordmark():
 
     assert size(long) < size(short) <= 30
     assert 'aria-hidden="true"' in studio.render_wordmark(short, "serif")
+
+
+# ---------------------------------------------------------------------------
+# The six signature looks (studio_signature.py)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("look", SIGNATURE_LOOKS)
+def test_a_signature_stylesheet_is_whole(look):
+    css = studio.css_for(look)
+    assert css.count("{") == css.count("}")
+    assert not re.search(r"__[A-Z_]+__", css), "a placeholder was left unfilled"
+    # The devices carry numbers, never words the merchant did not write.
+    for text in re.findall(r'content:"([^"]*)"', css):
+        assert not re.search(r"[A-Za-z]{2,}", re.sub(r"\\[0-9A-Fa-f]{4}", "", text)) or text == "Fig. ", text
+    # Colours come from the palette (black and white only ever sit on a photo or a mask).
+    assert set(re.findall(r"#[0-9A-Fa-f]{3,6}\b", css[len(studio._SHARED_CSS):])) <= {"#000", "#fff"}
+
+
+@pytest.mark.parametrize("look", SIGNATURE_LOOKS)
+def test_signature_looks_move_only_when_motion_is_welcome(look):
+    css = studio.css_for(look)[len(studio._SHARED_CSS):]
+    guarded = "".join(re.findall(r"@media \(prefers-reduced-motion:no-preference\)\{(.*?)\n\}", css, re.S))
+    for name in re.findall(r"animation:(bs-(?:hand|spin|beat|play))", css):
+        assert f"animation:{name}" in guarded, name
+
+
+def test_the_closing_band_keeps_its_own_colour_where_sections_are_repainted():
+    """``.bs-section{background}`` outranks ``.bs-contact{background}``: a look
+    that repaints its sections has to give the band its colour back, or the
+    band's light text lands on the page colour."""
+    for look in ("atlas", "pulse"):
+        css = studio.css_for(look)
+        assert re.search(r"\.bs-section\.bs-contact\{[^}]*background:var\(--band-bg\)", css), look
+
+
+def test_phone_menu_text_stays_off_the_thumbnail():
+    css = studio.css_for("cinema")
+    assert ".bmf-grid.bmf-compact:not(.bmf-list) .bmf-card .bmf-body{padding:.85rem .95rem}" in css
+
+
+def test_new_keywords_do_not_fire_on_everyday_words():
+    """Keywords are matched as substrings, so a short one can hide inside a
+    common word ("antik" in "cantik") and send every such shop to one look."""
+    everyday = (
+        "nampak cantik setiap hari. vegetarian menu available. for more information whatsapp us. free wifi. "
+        "hidangan ayam goreng, nasi ayam, laksa dan jus dengan sambal. rawatan kulit dan solekan. dinner. "
+        "menurut pelanggan kami. attendance. masukkan pesanan. ikan bakar satu pinggan"
+    )
+    hits = {
+        d.key: [k for k in d.keywords if k in everyday and k != "ikan bakar"]
+        for d in dd.STUDIO_DIRECTIONS if d.look in SIGNATURE_LOOKS
+    }
+    assert not {k: v for k, v in hits.items() if v}

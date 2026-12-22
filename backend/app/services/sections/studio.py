@@ -1,4 +1,4 @@
-"""The studio looks: eleven complete dressings of the composed page.
+"""The studio looks: seventeen complete dressings of the composed page.
 
 The house variants (soft / outline / editorial) change how the same
 layout is drawn: corners, borders, shadows. A studio look changes the
@@ -19,6 +19,16 @@ closing the footer, and sections that arrive as they are scrolled to.
     quiet    small type, wide margins, text links, nothing that moves across
     raw      ink boxes, a ticker in ink, nothing softened
 
+Six more are each built round one device and live in
+``studio_signature.py``:
+
+    dial     round photographs inside a ring of minute marks
+    plate    mounted photographs, headings in the margin, a dated line
+    cinema   a letterboxed picture, a perforated strip, credits
+    atlas    contour lines, a dotted route from stop to stop
+    pulse    a ruler, a playhead, a dot field, a turning ring
+    window   every section a window with a title bar
+
 Nothing here is written by a model and nothing is invented: the word
 band, the seal and the wordmark are made of the business's own name, its
 town and its own category names. Everything that moves stops under
@@ -32,22 +42,29 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from app.services.sections.spec import SiteSpec
+from app.services.sections.studio_signature import (
+    ATLAS_CSS, CINEMA_CSS, DIAL_CSS, PLATE_CSS, PULSE_CSS, SIGNATURE_LOOKS, SIGNATURE_VARIANT_TOKENS, WINDOW_CSS, signature_type,
+)
 
-STUDIO_VARIANTS = ("grand", "atelier", "lab", "console", "index", "resort", "gazette", "sprint", "block", "quiet", "raw")
+STUDIO_VARIANTS = (
+    "grand", "atelier", "lab", "console", "index", "resort", "gazette", "sprint", "block", "quiet", "raw",
+) + SIGNATURE_LOOKS
 
 #: Looks whose section numbers and meta rows are set in the label face.
 LABEL_FONT = "JetBrains Mono"
 LABEL_FONT_WEIGHTS = (400, 500)
-_LABEL_LOOKS = ("console", "index", "sprint", "raw")
+_LABEL_LOOKS = ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window")
 
 #: Heading alignment and closing-band tone belong to the look.
 LOOK_ALIGN = {
     "grand": "left", "atelier": "center", "lab": "left", "console": "left", "index": "left",
     "resort": "center", "gazette": "center", "sprint": "left", "block": "left", "quiet": "left", "raw": "left",
+    "dial": "center", "plate": "left", "cinema": "center", "atlas": "left", "pulse": "left", "window": "left",
 }
 LOOK_TONE = {
     "grand": "bold", "atelier": "quiet", "lab": "quiet", "console": "bold", "index": "quiet",
     "resort": "quiet", "gazette": "quiet", "sprint": "bold", "block": "bold", "quiet": "quiet", "raw": "bold",
+    "dial": "quiet", "plate": "quiet", "cinema": "bold", "atlas": "bold", "pulse": "bold", "window": "bold",
 }
 
 #: Looks that turn the business's name round a seal on the hero, and looks
@@ -67,6 +84,7 @@ VARIANT_TOKENS: Dict[str, Dict[str, str]] = {
     "block": {"radius": "1.25rem", "radius_lg": "1.75rem", "btn_radius": "999px", "card_border": "0"},
     "quiet": {"radius": "2px", "radius_lg": "2px", "btn_radius": "0", "card_border": "1px solid var(--line)"},
     "raw": {"radius": "0", "radius_lg": "0", "btn_radius": "0", "card_border": "2px solid var(--text-color)"},
+    **SIGNATURE_VARIANT_TOKENS,
 }
 for _tokens in VARIANT_TOKENS.values():
     _tokens.update({"card_shadow": "none", "card_shadow_hover": "none"})
@@ -131,7 +149,9 @@ def root_tokens(variant: str, display_class: str, label_stack: str, display_font
     serif = display_class == "serif"
     wide = display_font in _WIDE_FACES
     section = "clamp(4.5rem,10vw,9rem)"
-    if variant == "grand":
+    if variant in SIGNATURE_LOOKS:
+        h1, h2, track, lh, case, long = signature_type(variant, display_class, wide)
+    elif variant == "grand":
         if condensed:
             h1, h2, track, lh, case, long = "clamp(3.1rem,.5rem + 11vw,10rem)", "clamp(2.3rem,1rem + 5.4vw,5.25rem)", "-0.012em", ".92", "uppercase", ".6"
         else:
@@ -245,6 +265,8 @@ body{counter-reset:bs-sec}
 #menu .binaapp-menu-block .bmf-cat h3{font-size:clamp(1.6rem,1.2rem + 2vw,2.75rem);line-height:1.05;text-transform:var(--h-case)}
 #menu .binaapp-menu-block .bmf-card{box-shadow:none}
 @media (hover:hover){#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card:hover{transform:none;box-shadow:none}#menu .binaapp-menu-block .bmf-grid:not(.bmf-list) .bmf-card:hover img{transform:scale(1.06)}}
+/* a look without card chrome still keeps the text off the thumbnail on a phone */
+@media (max-width:639px){#menu .binaapp-menu-block .bmf-grid.bmf-compact:not(.bmf-list) .bmf-card .bmf-body{padding:.85rem .95rem}}
 .bs-fact strong{font-size:clamp(2rem,1.4rem + 2.4vw,3.5rem)}
 /* word band */
 .bs-marquee{overflow:hidden;white-space:nowrap;padding:clamp(.9rem,2vw,1.5rem) 0;background:var(--bg-color);color:var(--text-color);border-top:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
@@ -257,7 +279,7 @@ body{counter-reset:bs-sec}
 .bs-contact .bs-h2{font-size:var(--h1);line-height:var(--h1-lh)}
 /* footer wordmark */
 .bs-footer-word{overflow:hidden;margin-top:clamp(2.5rem,6vw,5rem);padding:0 var(--gutter);user-select:none}
-.bs-footer-word span{display:block;white-space:nowrap;font-family:var(--font-heading);font-weight:var(--hw);font-size:var(--fw,12vw);line-height:.86;letter-spacing:var(--track);text-transform:var(--h-case);color:#F5F0E8}
+.bs-footer-word span{display:block;padding-top:.08em;white-space:nowrap;font-family:var(--font-heading);font-weight:var(--hw);font-size:var(--fw,12vw);line-height:.86;letter-spacing:var(--track);text-transform:var(--h-case);color:#F5F0E8}
 /* arriving as the page is scrolled: the hidden states exist only once the script has put bs-m on <html> */
 @media (prefers-reduced-motion:no-preference){
 html.bs-m .bs-r{opacity:0;transform:translate3d(0,2rem,0)}
@@ -731,6 +753,12 @@ _LOOK_CSS = {
     "block": _PILL_NAV_CSS + _STACKED_HERO_CSS + _BLOCK_CSS,
     "quiet": _QUIET_CSS,
     "raw": _STACKED_HERO_CSS + _RAW_CSS,
+    "dial": DIAL_CSS,
+    "plate": PLATE_CSS.replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\2192")),
+    "cinema": CINEMA_CSS,
+    "atlas": _PILL_NAV_CSS + _STACKED_HERO_CSS + ATLAS_CSS,
+    "pulse": _PILL_NAV_CSS + _STACKED_HERO_CSS + PULSE_CSS.replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\2192")),
+    "window": WINDOW_CSS,
 }
 
 
@@ -753,6 +781,7 @@ def _esc(text: Any) -> str:
 _BAND_MIN_CHARS = {
     "index": 26, "grand": 48, "atelier": 70, "console": 220,
     "resort": 200, "gazette": 220, "sprint": 60, "block": 56, "raw": 220,
+    "dial": 190, "cinema": 110, "atlas": 120, "pulse": 56, "window": 210,
 }
 _BAND_MAX_WORDS = 7
 _BAND_WORD_MAX = 32
@@ -774,7 +803,7 @@ def band_words(spec: SiteSpec) -> List[str]:
 
 def render_band(spec: SiteSpec, variant: str) -> str:
     """The band under the hero. ``index`` shows the name alone, as a
-    wordmark; ``lab`` and ``quiet`` have no band."""
+    wordmark; ``lab``, ``quiet`` and ``plate`` have no band."""
     if variant not in _BAND_MIN_CHARS:
         return ""
     words = band_words(spec)
