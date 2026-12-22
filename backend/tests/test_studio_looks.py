@@ -378,3 +378,21 @@ def test_new_keywords_do_not_fire_on_everyday_words():
         for d in dd.STUDIO_DIRECTIONS if d.look in SIGNATURE_LOOKS
     }
     assert not {k: v for k, v in hits.items() if v}
+
+
+# ---------------------------------------------------------------------------
+# The pick reaches the designer
+# ---------------------------------------------------------------------------
+
+def test_every_style_the_picker_offers_survives_the_generate_endpoint():
+    """/api/generate/start checked picks against the older personality table,
+    which has no "studio", so a Studio Premium pick was silently dropped."""
+    from app.main import _picked_design_style
+    from app.mcp_server.server import DESIGN_STYLES
+
+    for style in {*DESIGN_STYLES, *dd.STYLE_TAGS}:
+        assert _picked_design_style({"design_style": style}) == style
+        assert _picked_design_style({"designStyle": style}) == style
+    assert _picked_design_style({"design_style": " Studio "}) == "studio"
+    for junk in ({}, {"design_style": None}, {"design_style": "neon"}, {"design_style": ["studio"]}):
+        assert _picked_design_style(junk) is None

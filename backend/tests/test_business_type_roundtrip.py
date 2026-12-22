@@ -115,6 +115,17 @@ class TestEndpointHandsTheVerticalToTheTask:
         assert captured.get("business_type") == "salon"
         assert captured.get("hero_image_prompt") == HERO_PROMPT
 
+    @pytest.mark.parametrize("style", ["studio", "doodle", "elegant"])
+    def test_the_style_pick_reaches_the_task(self, client, style):
+        """"studio" used to be dropped here as unknown."""
+        resp, captured = self._post(client, {
+            "description": SALON_DESC,
+            "design_style": style,
+            "user_id": "u-1",
+        })
+        assert resp.status_code == 200, resp.text
+        assert captured.get("design_style") == style
+
     def test_picker_auto_means_no_explicit_pick(self, client):
         resp, captured = self._post(client, {
             "description": SALON_DESC,
