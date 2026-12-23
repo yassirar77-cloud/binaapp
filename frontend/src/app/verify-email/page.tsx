@@ -11,7 +11,7 @@
 import { useState, useEffect, Suspense } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { verifyEmail, resendVerification } from '@/lib/supabase'
+import { verifyEmail, resendVerification, changeEmail } from '@/lib/supabase'
 import toast from 'react-hot-toast'
 import AuthLayout from '@/components/auth/AuthLayout'
 import AuthLogo from '@/components/auth/AuthLogo'
@@ -24,7 +24,10 @@ function VerifyEmailContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const redirectUrl = safeRedirectTarget(searchParams.get('redirect')) || '/dashboard'
-  const email = searchParams.get('email') || ''
+  const [email, setEmail] = useState(searchParams.get('email') || '')
+  const [editingEmail, setEditingEmail] = useState(false)
+  const [newEmail, setNewEmail] = useState('')
+  const [changing, setChanging] = useState(false)
 
   const [code, setCode] = useState('')
   const [loading, setLoading] = useState(false)
@@ -72,6 +75,34 @@ function VerifyEmailContent() {
     }
   }
 
+  const handleChangeEmail = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const next = newEmail.trim().toLowerCase()
+    if (!next) return
+    setChanging(true)
+    try {
+      const data = await changeEmail(next)
+      const updated = data.email || next
+      setEmail(updated)
+      setCode('')
+      setEditingEmail(false)
+      setNewEmail('')
+      setCooldown(RESEND_COOLDOWN_SECONDS)
+      const params = new URLSearchParams(searchParams.toString())
+      params.set('email', updated)
+      router.replace(`/verify-email?${params.toString()}`)
+      if (data.verification_email_sent === false) {
+        toast.error('E-mel ditukar, tetapi kod gagal dihantar. Sila tekan "Hantar semula".')
+      } else {
+        toast.success(`Kod baharu telah dihantar ke ${updated}`)
+      }
+    } catch (error: any) {
+      toast.error(error.message || 'Gagal menukar e-mel')
+    } finally {
+      setChanging(false)
+    }
+  }
+
   return (
     <AuthLayout>
       <div className="text-center mb-8">
@@ -81,10 +112,65 @@ function VerifyEmailContent() {
       <h1 className="font-geist font-extrabold text-3xl sm:text-4xl text-white tracking-[-0.045em] text-center mb-3">
         Sahkan E-mel Anda
       </h1>
-      <p className="font-geist text-base text-ink-300 text-center mb-8">
-        Kami telah menghantar kod 6 digit{email ? ` ke ${email}` : ' ke e-mel anda'}.
+      <p className="font-geist text-base text-ink-300 text-center mb-3">
+        Kami telah menghantar kod 6 digit ke{' '}
+        {email ? <span className="text-white font-semibold break-all">{email}</span> : 'e-mel anda'}.
         Masukkannya untuk menerbitkan website dan membuat pembayaran.
       </p>
+
+      <div className="mb-8">
+        {editingEmail ? (
+          <form
+            onSubmit={handleChangeEmail}
+            className="bg-ink-800 border border-white/[.08] rounded-2xl p-5 space-y-4"
+          >
+            <AuthInput
+              label="E-mel yang betul"
+              id="new-email"
+              name="new-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="nama@gmail.com"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+              required
+              helperText="Kami akan hantar kod baharu ke e-mel ini"
+            />
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setEditingEmail(false)}
+                disabled={changing}
+                className="flex-1 font-geist font-semibold text-sm text-ink-200 border border-white/[.12] px-4 py-3 rounded-xl hover:bg-white/[.04] disabled:opacity-50 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={changing}
+                className="flex-1 font-geist font-bold text-sm text-ink-950 bg-volt-400 px-4 py-3 rounded-xl hover:bg-volt-300 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {changing ? 'Menukar...' : 'Tukar & hantar kod'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <p className="font-geist text-sm text-ink-400 text-center">
+            Salah taip e-mel?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setNewEmail(email)
+                setEditingEmail(true)
+              }}
+              className="text-brand-300 hover:text-brand-200 font-medium transition-colors"
+            >
+              Tukar e-mel
+            </button>
+          </p>
+        )}
+      </div>
 
       <div className="bg-ink-800 border border-white/[.08] rounded-2xl p-6 sm:p-8">
         <form onSubmit={handleVerify} className="space-y-5">
