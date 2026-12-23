@@ -91,7 +91,7 @@ export default function FounderDashboard() {
   const loadData = async () => {
     try {
       const token = getStoredToken()
-      if (!token) { router.push('/auth/login'); return }
+      if (!token) { router.push('/login?redirect=/founder'); return }
       const headers = { 'Authorization': `Bearer ${token}` }
 
       const [ovResp, revResp, usrResp, aiResp, credResp] = await Promise.all([

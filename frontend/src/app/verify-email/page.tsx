@@ -16,13 +16,14 @@ import toast from 'react-hot-toast'
 import AuthLayout from '@/components/auth/AuthLayout'
 import AuthLogo from '@/components/auth/AuthLogo'
 import AuthInput from '@/components/auth/AuthInput'
+import { safeRedirectTarget } from '@/lib/loginRedirect'
 
 const RESEND_COOLDOWN_SECONDS = 30
 
 function VerifyEmailContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirectUrl = searchParams.get('redirect') || '/dashboard'
+  const redirectUrl = safeRedirectTarget(searchParams.get('redirect')) || '/dashboard'
   const email = searchParams.get('email') || ''
 
   const [code, setCode] = useState('')

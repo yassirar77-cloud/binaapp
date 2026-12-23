@@ -57,7 +57,7 @@ export default function WebhooksPage() {
   const loadEndpoints = async () => {
     try {
       const token = getStoredToken()
-      if (!token) { router.push('/auth/login'); return }
+      if (!token) { router.push('/login?redirect=/webhooks'); return }
 
       const response = await fetch(`${API_BASE_URL}/api/v1/webhooks`, {
         headers: { 'Authorization': `Bearer ${token}` }

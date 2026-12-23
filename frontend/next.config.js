@@ -44,6 +44,9 @@ const nextConfig = {
       { source: '/privacy', destination: '/privacy-policy', permanent: true },
       { source: '/terma', destination: '/terma-perkhidmatan', permanent: true },
       { source: '/privasi', destination: '/polisi-privasi', permanent: true },
+      // /auth/login never existed as a page; several pages linked to it.
+      // Kept so an old link or bookmark lands on the real login page.
+      { source: '/auth/login', destination: '/login', permanent: false },
       // Old dashboard routes (the mobile drawer used to link to them).
       ...Object.entries(LEGACY_DASHBOARD_ROUTES).map(([source, destination]) => ({
         source, destination, permanent: false,
