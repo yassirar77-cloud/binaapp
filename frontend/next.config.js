@@ -1,4 +1,15 @@
 const { LEGACY_DASHBOARD_ROUTES } = require('./legacy-routes');
+
+// Sent with every page. SAMEORIGIN / frame-ancestors stop other sites from
+// showing our pages (login, payment) inside their own.
+const SECURITY_HEADERS = [
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+  { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -8,6 +19,14 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts'],
   },
+
+  // Turns off /_next/image. The image optimizer in Next 14 has remote code
+  // execution bugs that are only fixed in Next 15, and we host it ourselves.
+  // Only a few logos use next/image, so they are served as they are.
+  images: { unoptimized: true },
+
+  // Don't advertise the framework (X-Powered-By).
+  poweredByHeader: false,
 
   typescript: {
     ignoreBuildErrors: true
@@ -60,6 +79,7 @@ const nextConfig = {
   // Headers for PWA manifests and service workers
   async headers() {
     return [
+      { source: '/:path*', headers: SECURITY_HEADERS },
       // Set NOINDEX=1 on test copies so search engines ignore them.
       ...(process.env.NOINDEX === '1'
         ? [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
