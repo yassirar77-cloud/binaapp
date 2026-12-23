@@ -11,6 +11,7 @@ import VisualImageUpload from './components/VisualImageUpload'
 import DevicePreview from './components/DevicePreview'
 import MultiDevicePreview from './components/MultiDevicePreview'
 import LiveBuildStudio from './components/LiveBuildStudio'
+import VoiceStoryButton from './components/VoiceStoryButton'
 import { UpgradeModal } from '@/components/UpgradeModal'
 import InstallAppButton from '@/components/pwa/InstallAppButton'
 import { AddonPurchaseModal } from '@/components/AddonPurchaseModal'
@@ -34,6 +35,7 @@ import {
 import { checkCreateWebsiteAllowed } from '@/lib/quota'
 import { GENERATION_POLL_INTERVAL_MS, afterSleep, initialLiveness, observePoll, pollGiveUpMessage, pollVerdict } from '@/lib/generationPoll'
 import { normalizePriceInput } from '@/lib/priceInput'
+import { appendTranscript } from '@/lib/voiceStory'
 import {
   emptyTestimonialRow, promoForRequest, testimonialsForRequest, PROMO_MAX_TEXT, TESTIMONIAL_MAX_NAME,
   TESTIMONIAL_MAX_ROWS, TESTIMONIAL_MAX_TEXT, type TestimonialRow,
@@ -2660,6 +2662,16 @@ export default function CreatePage() {
                       </div>
                     </div>
                   </div>
+                  <VoiceStoryButton
+                    language={language === 'ms' ? 'ms' : 'en'}
+                    signedIn={!authLoading && !!user}
+                    getToken={async () => (await getApiAuthToken()) || getStoredToken()}
+                    onText={(spoken) => {
+                      const next = appendTranscript(description, spoken, DESC_MAX)
+                      setDescription(next.text)
+                      return next.truncated
+                    }}
+                  />
                   <div className="cr-starters" data-testid="story-starters">
                     <span className="cr-starters-label">{language === 'ms' ? 'Tak tahu nak tulis apa? Tekan:' : 'Not sure what to write? Tap:'}</span>
                     {STORY_STARTERS.map((st) => {
