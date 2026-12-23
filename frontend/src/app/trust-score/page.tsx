@@ -64,7 +64,7 @@ export default function TrustScorePage() {
   const loadData = async () => {
     try {
       const token = getStoredToken()
-      if (!token) { router.push('/auth/login'); return }
+      if (!token) { router.push('/login?redirect=/trust-score'); return }
 
       const response = await fetch(`${API_BASE_URL}/api/v1/trust/my-score`, {
         headers: { 'Authorization': `Bearer ${token}` }

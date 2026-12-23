@@ -58,7 +58,7 @@ export default function AIChatSettingsPage() {
   const loadWebsites = async () => {
     try {
       const token = getStoredToken()
-      if (!token) { router.push('/auth/login'); return }
+      if (!token) { router.push('/login?redirect=/ai-chat-settings'); return }
 
       const response = await fetch(`${API_BASE_URL}/api/v1/websites`, {
         headers: { 'Authorization': `Bearer ${token}` }

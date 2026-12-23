@@ -52,7 +52,7 @@ export default function SLAPage() {
   const loadData = async () => {
     try {
       const token = getStoredToken()
-      if (!token) { router.push('/auth/login'); return }
+      if (!token) { router.push('/login?redirect=/sla'); return }
 
       const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
 

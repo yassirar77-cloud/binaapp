@@ -12,11 +12,12 @@ import toast from 'react-hot-toast'
 import AuthLayout from '@/components/auth/AuthLayout'
 import AuthLogo from '@/components/auth/AuthLogo'
 import AuthInput from '@/components/auth/AuthInput'
+import { safeRedirectTarget } from '@/lib/loginRedirect'
 
 function LoginPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirectUrl = searchParams.get('redirect')
+  const redirectUrl = safeRedirectTarget(searchParams.get('redirect'))
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
