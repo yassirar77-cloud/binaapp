@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
   VOICE_MAX_SECONDS, appendTranscript, formatElapsed, micErrorKey, pickRecorderMime,
-  transcribeErrorKey, voiceFileName, voiceMessage,
+  tidySpokenInstruction, transcribeErrorKey, voiceEditRoute, voiceFileName, voiceMessage,
 } from './voiceStory'
 
 describe('pickRecorderMime', () => {
@@ -78,7 +78,7 @@ describe('messages', () => {
 
 describe('/create wires the voice button into the story step', () => {
   const page = readFileSync(resolve(__dirname, '../app/create/page.tsx'), 'utf-8')
-  const button = readFileSync(resolve(__dirname, '../app/create/components/VoiceStoryButton.tsx'), 'utf-8')
+  const button = readFileSync(resolve(__dirname, '../hooks/useVoiceToText.ts'), 'utf-8')
   it('adds spoken text to the description within its limit', () => {
     expect(page).toMatch(/<VoiceStoryButton[\s\S]{0,400}appendTranscript\(description, spoken, DESC_MAX\)/)
   })
@@ -89,5 +89,43 @@ describe('/create wires the voice button into the story step', () => {
   })
   it('releases the microphone when recording ends', () => {
     expect(button).toMatch(/getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\)/)
+  })
+})
+
+describe('voiceEditRoute — what a spoken instruction may do by itself', () => {
+  it('applies a small, specific edit straight away', () => {
+    expect(voiceEditRoute('Tukar warna butang jadi hijau')).toBe('apply')
+    expect(voiceEditRoute('Tambah alamat kedai di bawah')).toBe('apply')
+  })
+  it('never starts a full regenerate (it spends a credit and replaces the page)', () => {
+    expect(voiceEditRoute('Warna terlalu gelap, saya nak nampak lagi modern')).toBe('confirm_regenerate')
+    expect(voiceEditRoute('Buat semula laman web ni')).toBe('confirm_regenerate')
+    expect(voiceEditRoute('Saya tak berapa suka')).toBe('confirm_regenerate')
+    expect(voiceEditRoute('Tukar tajuk. ' + 'Tambah cerita panjang tentang kedai kami. '.repeat(3))).toBe('confirm_regenerate')
+  })
+  it('never changes the WhatsApp number from a recording alone', () => {
+    expect(voiceEditRoute('Tukar nombor WhatsApp jadi 012-3456789')).toBe('confirm_contact')
+  })
+})
+
+describe('tidySpokenInstruction', () => {
+  it('drops the closing full stop and extra spaces', () => {
+    expect(tidySpokenInstruction('  Tukar warna  butang\njadi hijau. ')).toBe('Tukar warna butang jadi hijau')
+    expect(tidySpokenInstruction('Harga RM7.50')).toBe('Harga RM7.50')
+    expect(tidySpokenInstruction(' . ')).toBe('')
+  })
+})
+
+describe('the editor wires "Cakap untuk ubah" safely', () => {
+  const editor = readFileSync(resolve(__dirname, '../app/editor/[id]/page.tsx'), 'utf-8')
+  it('runs only the quick edit by itself', () => {
+    expect(editor).toMatch(/if \(route === 'apply'\) \{\s*runQuickEdit\(spoken\);\s*return;\s*\}/)
+    const handler = editor.slice(editor.indexOf('function handleSpoken'), editor.indexOf('function undoLastEdit'))
+    expect(handler).not.toMatch(/runRegenerate|runContactUpdate|setShowRegenerateConfirm/)
+  })
+  it('shows what was heard and offers an undo for the last edit', () => {
+    expect(editor).toMatch(/data-testid="voice-heard"/)
+    expect(editor).toMatch(/setLastEdit\(\{ before: html, after: data\.html \}\)/)
+    expect(editor).toMatch(/lastEdit && html === lastEdit\.after/)
   })
 })

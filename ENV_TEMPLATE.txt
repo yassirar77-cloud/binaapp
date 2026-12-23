@@ -183,7 +183,7 @@ DASHSCOPE_API_URL=https://dashscope-intl.aliyuncs.com/api/v1
 # DASHSCOPE_VIDEO_MODEL.
 DASHSCOPE_T2V_MODEL=happyhorse-1.1-t2v   # text-to-video (no photo supplied)
 DASHSCOPE_VIDEO_MODEL=wan3.0-video       # image-to-video (animates the hero photo)
-# Speech to text for the create page's "Cakap je" button (uses the same key).
+# Speech to text for the voice buttons on the create page and in the editor (uses the same key).
 # VOICE_ASR_MODEL=qwen-audio-3.1-asr-flash
 DASHSCOPE_VIDEO_RESOLUTION=720P     # 480P / 720P / 1080P (priced per second: 480P cheapest)
 DASHSCOPE_VIDEO_RATIO=16:9          # 16:9 / 9:16 / 1:1 / 4:3 / 3:4 (a photo job uses 'adaptive')
