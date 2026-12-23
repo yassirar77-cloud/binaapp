@@ -8,8 +8,13 @@ interface Message {
     content: string;
 }
 
-// Routes where BinaBot should NOT appear (customer-facing pages with their own chat)
-const HIDDEN_ROUTES = ['/delivery', '/tempah/'];
+// Routes where BinaBot should NOT appear: customer-facing pages, and full-screen
+// chat pages whose send button sits in the same corner as the BinaBot button.
+const HIDDEN_ROUTES = ['/delivery', '/tempah/', '/chat', '/dashboard/chat', '/ai-support/chat'];
+
+export function isSupportChatHidden(pathname: string | null): boolean {
+    return HIDDEN_ROUTES.some(route => pathname?.startsWith(route));
+}
 
 /**
  * A random id kept for this browser tab. The support chat counts its
@@ -46,8 +51,7 @@ export default function ChatWidget() {
     const [loading, setLoading] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
-    // Don't render on customer-facing routes that have their own chat widget
-    const shouldHide = HIDDEN_ROUTES.some(route => pathname?.startsWith(route));
+    const shouldHide = isSupportChatHidden(pathname);
 
     // Auto scroll to bottom - MUST be before any conditional returns
     useEffect(() => {
