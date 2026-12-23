@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getConversation, uploadChatImage, type ChatMessage as ApiChatMessage } from '@/lib/chatApi';
+import { parseServerTime } from '@/lib/serverTime';
 import { conversationPassHeaders } from '@/lib/conversationPass';
 import { getApiAuthToken } from '@/lib/supabase';
 import { checkImageSafety } from '@/utils/imageModeration';
@@ -621,7 +622,7 @@ export default function BinaChat({
                                     <div className="text-xs text-green-400 mt-2">
                                         &#9989; Disahkan oleh pemilik
                                         {msg.metadata?.verified_at && (
-                                            <> &middot; {new Date(msg.metadata.verified_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}</>
+                                            <> &middot; {parseServerTime(msg.metadata.verified_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}</>
                                         )}
                                     </div>
                                 )}
@@ -651,7 +652,7 @@ export default function BinaChat({
                     </div>
 
                     <div className={`text-[10px] text-white/30 mt-1 ${isOwn ? 'text-right mr-2' : 'ml-2'}`}>
-                        {new Date(msg.created_at).toLocaleTimeString('ms-MY', {
+                        {parseServerTime(msg.created_at).toLocaleTimeString('ms-MY', {
                             hour: '2-digit',
                             minute: '2-digit'
                         })}
@@ -736,13 +737,13 @@ export default function BinaChat({
 
             {/* Map (collapsible) */}
             {shouldRenderMap && (
-                <div className={`bg-white/[0.04] border-b border-white/[0.06] transition-all duration-300 ${mapExpanded ? 'h-64' : 'h-32'}`}>
+                <div className={`relative isolate bg-white/[0.04] border-b border-white/[0.06] transition-all duration-300 ${mapExpanded ? 'h-64' : 'h-32'}`}>
                     <div
                         ref={mapContainerRef}
                         className="w-full h-full"
                         style={{ minHeight: mapExpanded ? '256px' : '128px' }}
                     />
-                    <div className="absolute bottom-2 left-2 right-2 flex justify-between items-center px-2">
+                    <div className="absolute bottom-2 left-2 right-2 z-[1000] flex justify-between items-center px-2 pointer-events-none [&>button]:pointer-events-auto">
                         {riderLocation && (
                             <div className="text-xs text-white/70 bg-black/60 px-2 py-1 rounded shadow">
                                 &#128757; Rider sedang dalam perjalanan
@@ -848,13 +849,13 @@ export default function BinaChat({
                             }
                         }}
                         placeholder="Taip mesej..."
-                        className="flex-1 bg-white/[0.06] rounded-full px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-orange-500/40 text-white text-sm"
+                        className="flex-1 min-w-0 bg-white/[0.06] rounded-full px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-orange-500/40 text-white text-sm"
                     />
 
                     <button
                         onClick={() => sendMessage('text', inputText)}
                         disabled={!inputText.trim() || !isConnected}
-                        className="bg-orange-500 hover:bg-orange-600 disabled:bg-white/10 disabled:cursor-not-allowed text-white rounded-full w-10 h-10 flex items-center justify-center transition-colors shadow-sm"
+                        className="bg-orange-500 hover:bg-orange-600 disabled:bg-white/10 disabled:cursor-not-allowed text-white rounded-full w-10 h-10 shrink-0 flex items-center justify-center transition-colors shadow-sm"
                     >
                         <svg className="w-5 h-5 transform rotate-90" fill="currentColor" viewBox="0 0 24 24">
                             <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />

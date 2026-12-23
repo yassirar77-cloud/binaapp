@@ -65,21 +65,21 @@ export default function CustomerChatPage() {
     }
 
     return (
-        <div className="min-h-screen bg-gray-50">
+        <div className="min-h-screen bg-[#0a0e1a] text-white">
             {/* Header */}
-            <div className="bg-white shadow-sm border-b sticky top-0 z-10">
+            <div className="bg-[#0a0e1a] border-b border-white/[0.08] sticky top-0 z-10">
                 <div className="max-w-4xl mx-auto px-4 py-3">
                     <div className="flex items-center gap-3">
                         <button
                             onClick={() => window.close()}
-                            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                            className="p-2 hover:bg-white/10 rounded-lg transition-colors"
                             title="Tutup"
                         >
                             ✕
                         </button>
                         <div>
                             <h1 className="font-bold text-lg">💬 Chat BinaApp</h1>
-                            <p className="text-xs text-gray-500">{customerName}</p>
+                            <p className="text-xs text-white/60">{customerName}</p>
                         </div>
                     </div>
                 </div>
