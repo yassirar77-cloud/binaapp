@@ -7,7 +7,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Up
 from fastapi.concurrency import run_in_threadpool
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import uuid
 import os
@@ -23,6 +23,12 @@ from app.services import chat_roles
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def utc_now_iso() -> str:
+    """Current UTC time with its offset. Without one, browsers read the time
+    as local, so live messages showed 8 hours off in Malaysia."""
+    return datetime.now(timezone.utc).isoformat()
 
 # Configure Cloudinary
 CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", "")
@@ -475,8 +481,8 @@ async def create_conversation(request: CreateConversationRequest, http_request: 
             "customer_name": request.customer_name,
             "customer_phone": request.customer_phone,
             "status": "active",
-            "created_at": datetime.utcnow().isoformat(),
-            "updated_at": datetime.utcnow().isoformat()
+            "created_at": utc_now_iso(),
+            "updated_at": utc_now_iso()
         }
 
         result = _insert_with_column_fallback(supabase, "chat_conversations", conv_data)
@@ -493,7 +499,7 @@ async def create_conversation(request: CreateConversationRequest, http_request: 
                 "user_id": customer_user_id,
                 "user_name": request.customer_name,
                 "is_online": True,
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": utc_now_iso()
             }).execute()
             logger.info("[Chat] Added customer participant")
         except Exception as part_err:
@@ -506,7 +512,7 @@ async def create_conversation(request: CreateConversationRequest, http_request: 
                 "user_id": None,
                 "user_name": "Pemilik Kedai",
                 "is_online": False,
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": utc_now_iso()
             }).execute()
             logger.info("[Chat] Added owner participant")
         except Exception as part_err:
@@ -522,7 +528,7 @@ async def create_conversation(request: CreateConversationRequest, http_request: 
                 "message_text": welcome_text,
                 "message_type": "text",
                 "is_read": False,
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": utc_now_iso()
             }).execute()
         except Exception as msg_err:
             logger.warning(f"[Chat] Welcome message insert failed (non-critical): {msg_err}")
@@ -844,7 +850,7 @@ async def _deliver_message(request: SendMessageRequest):
             "message_type": request.message_type,
             "message_text": message_text,  # Correct column name
             "is_read": False,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": utc_now_iso()
         }
 
         # Add optional fields only if they have values
@@ -861,7 +867,7 @@ async def _deliver_message(request: SendMessageRequest):
         # Best-effort: bump conversation updated_at (some schemas have trigger; some don't)
         try:
             supabase.table("chat_conversations").update({
-                "updated_at": datetime.utcnow().isoformat()
+                "updated_at": utc_now_iso()
             }).eq("id", request.conversation_id).execute()
         except Exception:
             pass
@@ -878,7 +884,7 @@ async def _deliver_message(request: SendMessageRequest):
             "media_url": request.media_url,
             "metadata": request.metadata,
             "is_read": False,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": utc_now_iso()
         }
 
         # Broadcast to WebSocket clients
@@ -1136,7 +1142,7 @@ async def _mark_read(request: MarkReadRequest):
         try:
             update_result = supabase.table("chat_messages").update({
                 "is_read": True,
-                "read_at": datetime.utcnow().isoformat()
+                "read_at": utc_now_iso()
             }).eq("conversation_id", request.conversation_id).neq(
                 "sender_type", request.user_type
             ).execute()
@@ -1235,7 +1241,7 @@ async def verify_payment(
             raise HTTPException(status_code=400, detail="Pembayaran sudah disahkan")
 
         # 4. Update message metadata
-        verified_at = datetime.utcnow().isoformat()
+        verified_at = utc_now_iso()
         metadata["status"] = "verified"
         metadata["verified_at"] = verified_at
         metadata["verified_by"] = user_id
@@ -1259,7 +1265,7 @@ async def verify_payment(
             "message_text": system_text,
             "metadata": {"verified_message_id": message_id},
             "is_read": False,
-            "created_at": datetime.utcnow().isoformat(),
+            "created_at": utc_now_iso(),
         }
         try:
             _insert_with_column_fallback(supabase, "chat_messages", sys_row)
@@ -1325,7 +1331,7 @@ async def update_rider_location(
         supabase.table("riders").update({
             "current_latitude": request.latitude,
             "current_longitude": request.longitude,
-            "last_location_update": datetime.utcnow().isoformat()
+            "last_location_update": utc_now_iso()
         }).eq("id", request.rider_id).execute()
 
         # Find conversation for this order and broadcast location
@@ -1343,7 +1349,7 @@ async def update_rider_location(
                             "longitude": request.longitude,
                             "heading": request.heading,
                             "speed": request.speed,
-                            "timestamp": datetime.utcnow().isoformat()
+                            "timestamp": utc_now_iso()
                         }
                     }
                 )
@@ -1400,7 +1406,7 @@ async def close_conversation(
                 "message_text": system_text,
                 "message_type": "text",
                 "is_read": False,
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": utc_now_iso()
             }).execute()
         except Exception as msg_err:
             logger.warning(f"[Chat] Close message insert failed: {msg_err}")
@@ -1442,7 +1448,7 @@ async def add_rider_to_conversation(
             "user_id": rider_id,
             "user_name": rider_name,
             "is_online": True,
-            "created_at": datetime.utcnow().isoformat()
+            "created_at": utc_now_iso()
         }).execute()
 
         # Send system message
@@ -1455,7 +1461,7 @@ async def add_rider_to_conversation(
                 "message_text": system_text,
                 "message_type": "text",
                 "is_read": False,
-                "created_at": datetime.utcnow().isoformat()
+                "created_at": utc_now_iso()
             }).execute()
         except Exception as msg_err:
             logger.warning(f"[Chat] Rider message insert failed: {msg_err}")
@@ -1559,7 +1565,7 @@ async def create_or_get_phone_conversation(data: ConversationCreate, request: Re
             'customer_phone': data.customer_phone,
             'customer_id': customer_id,
             'status': 'active',
-            'created_at': datetime.utcnow().isoformat()
+            'created_at': utc_now_iso()
         }
 
         result = supabase.table('chat_conversations').insert(conv_data).execute()
@@ -1613,7 +1619,7 @@ async def send_chat_message(
             'message_text': text,  # Correct column name
             'message_type': 'text',
             'is_read': False,
-            'created_at': datetime.utcnow().isoformat()
+            'created_at': utc_now_iso()
         }
 
         result = supabase.table('chat_messages').insert(message_data).execute()
@@ -1801,7 +1807,7 @@ async def websocket_endpoint(
                             "data": {
                                 "rider_id": user_id,
                                 **location_data,
-                                "timestamp": datetime.utcnow().isoformat()
+                                "timestamp": utc_now_iso()
                             }
                         }
                     )

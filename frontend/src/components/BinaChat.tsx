@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { getConversation, uploadChatImage, type ChatMessage as ApiChatMessage } from '@/lib/chatApi';
+import { parseServerTime } from '@/lib/serverTime';
 import { conversationPassHeaders } from '@/lib/conversationPass';
 import { getApiAuthToken } from '@/lib/supabase';
 import { checkImageSafety } from '@/utils/imageModeration';
@@ -621,7 +622,7 @@ export default function BinaChat({
                                     <div className="text-xs text-green-400 mt-2">
                                         &#9989; Disahkan oleh pemilik
                                         {msg.metadata?.verified_at && (
-                                            <> &middot; {new Date(msg.metadata.verified_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}</>
+                                            <> &middot; {parseServerTime(msg.metadata.verified_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })}</>
                                         )}
                                     </div>
                                 )}
@@ -651,7 +652,7 @@ export default function BinaChat({
                     </div>
 
                     <div className={`text-[10px] text-white/30 mt-1 ${isOwn ? 'text-right mr-2' : 'ml-2'}`}>
-                        {new Date(msg.created_at).toLocaleTimeString('ms-MY', {
+                        {parseServerTime(msg.created_at).toLocaleTimeString('ms-MY', {
                             hour: '2-digit',
                             minute: '2-digit'
                         })}
