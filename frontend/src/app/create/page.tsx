@@ -3392,7 +3392,7 @@ export default function CreatePage() {
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {([
                       { key: null, label: 'Auto', hint: 'Ikut bisnes anda' },
-                      { key: 'studio', label: '✦ Studio Premium', hint: 'Gaya agensi · tipografi besar · animasi' },
+                      { key: 'studio', label: '✦ Studio Premium', hint: 'Gaya agensi · tipografi besar · animasi · 3D' },
                       { key: 'doodle', label: '✏️ Doodle Kartun', hint: 'Lukisan tangan · gambar kartun' },
                       { key: 'elegant', label: 'Mewah', hint: 'Premium · elegan' },
                       { key: 'minimal', label: 'Minimalis', hint: 'Bersih · ringkas' },

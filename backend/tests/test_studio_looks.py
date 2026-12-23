@@ -1,12 +1,13 @@
-"""Studio looks: seventeen complete page dressings on top of the composer.
+"""Studio looks: thirty-seven complete page dressings on top of the composer.
 
 ``grand``, ``atelier``, ``lab``, ``console``, ``index``, ``resort``,
 ``gazette``, ``sprint``, ``block``, ``quiet``, ``raw``, ``dial``, ``plate``,
 ``cinema``, ``atlas``, ``pulse`` and ``window`` give a composed page the furniture of an agency-built site: display type at poster scale, a
 floating navigation pill, a band of the merchant's own words, a seal, a
 wordmark that closes the footer, and motion as the page is scrolled (each
-look takes the pieces that suit it). These tests pin what must stay true of
-them:
+look takes the pieces that suit it). Twenty more (``studio_depth.py``) are
+drawn in depth: perspective, layers at different distances, a picture that
+turns with the pointer. These tests pin what must stay true of all of them:
 
 * every look is reachable (by direction, by the "Studio Premium" style, by
   the plan's ``surface``) and every style x theme still has two directions;
@@ -36,6 +37,7 @@ from app.services import design_plan as dp  # noqa: E402
 from app.services.sections import build_spec, compose_page, fallback_copy, theme_from_plan  # noqa: E402
 from app.services.sections import studio  # noqa: E402
 from app.services.sections.compose import section_order  # noqa: E402
+from app.services.sections.studio_depth import DEPTH_LABEL_LOOKS, DEPTH_LOOKS, DEPTH_SCRIPT  # noqa: E402
 from app.services.sections.studio_signature import SIGNATURE_LOOKS  # noqa: E402
 from app.services.sections.theme import (  # noqa: E402
     AA_TEXT, HOUSE_VARIANTS, VARIANTS, align_for, derived_colours, render_css, served_weights, tone_for, variant_for,
@@ -45,7 +47,7 @@ from app.services.theme_patcher import contrast_ratio  # noqa: E402
 HERO = "https://res.cloudinary.com/x/image/upload/hero.jpg"
 STUDIO_KEYS = sorted(d.key for d in dd.STUDIO_DIRECTIONS)
 #: Looks that carry no band of words under the hero.
-BANDLESS = ("lab", "quiet", "plate")
+BANDLESS = ("lab", "quiet", "plate", "wall", "slab")
 FIXTURE_FOR = {"food": "mamak", "bakery": "kek", "salon": "salon", "services": "kedai_telefon", "general": "kedai_telefon",
                "clothing": "kedai_telefon"}
 
@@ -79,7 +81,7 @@ def _page(key: str, fixture: str = "", *, hero: bool = True, style=None):
 # ---------------------------------------------------------------------------
 
 def test_studio_directions_are_complete_and_distinct():
-    assert len(dd.STUDIO_DIRECTIONS) == 75 and len(set(STUDIO_KEYS)) == 75
+    assert len(dd.STUDIO_DIRECTIONS) == 135 and len(set(STUDIO_KEYS)) == 135
     assert {d.look for d in dd.STUDIO_DIRECTIONS} == set(dd.LOOKS) == set(studio.STUDIO_VARIANTS)
     for d in dd.STUDIO_DIRECTIONS:
         assert d.look in dd.LOOKS and "studio" in d.styles, d.key
@@ -177,7 +179,7 @@ def test_studio_page_carries_its_furniture(key):
         assert footer.index("bs-footer-word") < footer.rindex("bs-footer-end")
     # the script runs last, once
     assert body.count('id="binaapp-studio-js"') == 1 and body.index("binaapp-studio-js") > body.index("</footer>")
-    # the band sits right under the hero (lab, quiet and plate have none)
+    # the band sits right under the hero (lab, quiet, plate, wall and slab have none)
     assert body.count('class="bs-marquee"') == (0 if look in BANDLESS else 1)
     if look not in BANDLESS:
         hero_end = body.index("</section>")
@@ -225,7 +227,8 @@ def test_a_house_page_is_untouched():
     for name in ("agp", "kek"):
         spec = build_spec(_req(name), image_urls={"hero": HERO})
         html = compose_page(spec, theme_from_plan(_plan("warung_cerah")), fallback_copy(spec))
-        for mark in ("bs-marquee", "bs-seal", "bs-footer-word", "binaapp-studio-js", "bs-m ", "--h-spill", "--font-label", "JetBrains"):
+        for mark in ("bs-marquee", "bs-seal", "bs-footer-word", "binaapp-studio-js", "binaapp-depth-js", "bs-m ", "--h-spill", "--font-label",
+                     "JetBrains"):
             assert mark not in html, mark
         assert html.rstrip().endswith("</script>\n</body>\n</html>")
     assert section_order(build_spec(_req("agp")))[:3] == ["nav", "hero", "options"]
@@ -238,7 +241,7 @@ def test_a_house_page_is_untouched():
 def test_label_font_is_loaded_only_where_it_is_used():
     for key in STUDIO_KEYS:
         theme = _theme(key)
-        mono = theme.variant in ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window")
+        mono = theme.variant in ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window") + DEPTH_LABEL_LOOKS
         assert bool(theme.label_font) == mono
         assert ("JetBrains+Mono" in theme.fonts_href) == mono, key
         css = render_css(theme)
@@ -377,6 +380,88 @@ def test_new_keywords_do_not_fire_on_everyday_words():
         d.key: [k for k in d.keywords if k in everyday and k != "ikan bakar"]
         for d in dd.STUDIO_DIRECTIONS if d.look in SIGNATURE_LOOKS
     }
+    assert not {k: v for k, v in hits.items() if v}
+
+
+# ---------------------------------------------------------------------------
+# The twenty looks drawn in depth (studio_depth.py)
+# ---------------------------------------------------------------------------
+
+def test_every_depth_look_is_a_studio_look_with_a_bright_and_a_dark_direction():
+    assert len(DEPTH_LOOKS) == 20 and set(DEPTH_LOOKS) <= set(dd.LOOKS)
+    assert not set(DEPTH_LOOKS) & set(SIGNATURE_LOOKS)
+    for look in DEPTH_LOOKS:
+        themes = [d.theme for d in dd.STUDIO_DIRECTIONS if d.look == look]
+        assert len(themes) >= 3 and {"bright", "dark"} <= set(themes), look
+
+
+@pytest.mark.parametrize("look", DEPTH_LOOKS)
+def test_a_depth_stylesheet_is_whole(look):
+    css = studio.css_for(look)
+    assert css.count("{") == css.count("}")
+    assert not re.search(r"__[A-Z_]+__", css), "a placeholder was left unfilled"
+    # The devices carry numbers and marks, never words the merchant did not write.
+    for text in re.findall(r'content:"([^"]*)"', css):
+        assert not re.search(r"[A-Za-z]{2,}", re.sub(r"\\[0-9A-Fa-f]{4}", "", text)), text
+    # Colours come from the palette (black and white only ever sit on a photo, a mask or a highlight),
+    # in a form the visual gate can measure.
+    assert "color-mix(" not in css
+    assert set(re.findall(r"#[0-9A-Fa-f]{3,6}\b", css[len(studio._SHARED_CSS):])) <= {"#000", "#fff"}
+
+
+@pytest.mark.parametrize("look", DEPTH_LOOKS)
+def test_depth_looks_move_only_when_motion_is_welcome(look):
+    css = studio.css_for(look)[len(studio._SHARED_CSS):]
+    guarded = "".join(re.findall(r"@media \(prefers-reduced-motion:no-preference\)\{(.*?)\n\}", css, re.S))
+    names = set(re.findall(r"animation:(bs-[a-z-]+)", css))
+    assert css.count("animation:") == guarded.count("animation:") == sum(css.count(f"animation:{n} ") for n in names)
+    for name in names:
+        assert f"@keyframes {name}{{" in css or f"@keyframes {name}{{" in studio._SHARED_CSS, name
+
+
+@pytest.mark.parametrize("look", DEPTH_LOOKS)
+def test_a_depth_page_stands_still_without_its_script(look):
+    """The pointer and the scroll only ever move a layer from where the
+    stylesheet already put it: the variables rest at zero, and a picture
+    that the scroll brings upright or closer starts that way unless the
+    script has said it runs."""
+    css = studio.css_for(look)
+    assert ".bs-hero{--mx:0;--my:0;--sy:0}" in css
+    for rule in re.findall(r"([^{}]+)\{[^{}]*\(1 - var\(--sy\)\)[^{}]*\}", css):
+        assert rule.strip().startswith("html.bs-d "), rule
+
+
+def test_the_depth_script_is_added_to_depth_looks_only_and_fails_open():
+    for key in STUDIO_KEYS:
+        look = dd.look_of(key)
+        if look not in ("grand", "window", "orbit", "slab"):
+            continue
+        _spec, _theme_, html = _page(key)
+        body = html[html.index("<body"):]
+        assert body.count('id="binaapp-depth-js"') == (1 if look in DEPTH_LOOKS else 0), key
+        if look in DEPTH_LOOKS:
+            assert body.index("binaapp-depth-js") > body.index("binaapp-studio-js") > body.index("</footer>")
+    assert studio.scripts_for("soft") == "" and studio.scripts_for("grand") == studio.STUDIO_SCRIPT
+    assert studio.scripts_for("orbit") == studio.STUDIO_SCRIPT + "\n" + DEPTH_SCRIPT
+    js = DEPTH_SCRIPT
+    assert js.startswith('<script id="binaapp-depth-js">') and js.endswith("</script>")
+    assert "</script" not in js[len('<script id="binaapp-depth-js">'):-len("</script>")]
+    # nothing moves for a visitor who asked for none; the class that lets the
+    # scroll move a picture is taken back if anything throws
+    assert js.index("prefers-reduced-motion: reduce") < js.index('classList.add("bs-d")')
+    assert 'catch(err){root.classList.remove("bs-d")}' in js
+    # the pointer is followed only where there is one
+    assert js.index("(hover: hover) and (pointer: fine)") < js.index('"pointermove"')
+    assert "{passive:true}" in js
+
+
+def test_depth_keywords_do_not_fire_on_everyday_words():
+    everyday = (
+        "nampak cantik setiap hari. vegetarian menu available. for more information whatsapp us. free wifi. "
+        "hidangan ayam goreng, nasi ayam, laksa dan jus dengan sambal. rawatan kulit dan solekan. dinner. "
+        "menurut pelanggan kami. attendance. masukkan pesanan. ikan bakar satu pinggan"
+    )
+    hits = {d.key: [k for k in d.keywords if k in everyday] for d in dd.STUDIO_DIRECTIONS if d.look in DEPTH_LOOKS}
     assert not {k: v for k, v in hits.items() if v}
 
 

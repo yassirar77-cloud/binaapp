@@ -1,4 +1,4 @@
-"""The studio looks: seventeen complete dressings of the composed page.
+"""The studio looks: thirty-seven complete dressings of the composed page.
 
 The house variants (soft / outline / editorial) change how the same
 layout is drawn: corners, borders, shadows. A studio look changes the
@@ -29,6 +29,10 @@ Six more are each built round one device and live in
     pulse    a ruler, a playhead, a dot field, a turning ring
     window   every section a window with a title bar
 
+Twenty more are drawn in depth (perspective, layers at different
+distances, a picture that turns with the pointer) and live in
+``studio_depth.py``, with a second small script of their own.
+
 Nothing here is written by a model and nothing is invented: the word
 band, the seal and the wordmark are made of the business's own name, its
 town and its own category names. Everything that moves stops under
@@ -42,29 +46,35 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from app.services.sections.spec import SiteSpec
+from app.services.sections.studio_depth import (
+    DEPTH_ALIGN, DEPTH_BAND_MIN_CHARS, DEPTH_CSS, DEPTH_LABEL_LOOKS, DEPTH_LOOKS, DEPTH_PILL_LOOKS, DEPTH_SCRIPT,
+    DEPTH_STACKED_LOOKS, DEPTH_TEXT_ARROW, DEPTH_TONE, DEPTH_VARIANT_TOKENS, depth_type,
+)
 from app.services.sections.studio_signature import (
     ATLAS_CSS, CINEMA_CSS, DIAL_CSS, PLATE_CSS, PULSE_CSS, SIGNATURE_LOOKS, SIGNATURE_VARIANT_TOKENS, WINDOW_CSS, signature_type,
 )
 
 STUDIO_VARIANTS = (
     "grand", "atelier", "lab", "console", "index", "resort", "gazette", "sprint", "block", "quiet", "raw",
-) + SIGNATURE_LOOKS
+) + SIGNATURE_LOOKS + DEPTH_LOOKS
 
 #: Looks whose section numbers and meta rows are set in the label face.
 LABEL_FONT = "JetBrains Mono"
 LABEL_FONT_WEIGHTS = (400, 500)
-_LABEL_LOOKS = ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window")
+_LABEL_LOOKS = ("console", "index", "sprint", "raw", "plate", "atlas", "pulse", "window") + DEPTH_LABEL_LOOKS
 
 #: Heading alignment and closing-band tone belong to the look.
 LOOK_ALIGN = {
     "grand": "left", "atelier": "center", "lab": "left", "console": "left", "index": "left",
     "resort": "center", "gazette": "center", "sprint": "left", "block": "left", "quiet": "left", "raw": "left",
     "dial": "center", "plate": "left", "cinema": "center", "atlas": "left", "pulse": "left", "window": "left",
+    **DEPTH_ALIGN,
 }
 LOOK_TONE = {
     "grand": "bold", "atelier": "quiet", "lab": "quiet", "console": "bold", "index": "quiet",
     "resort": "quiet", "gazette": "quiet", "sprint": "bold", "block": "bold", "quiet": "quiet", "raw": "bold",
     "dial": "quiet", "plate": "quiet", "cinema": "bold", "atlas": "bold", "pulse": "bold", "window": "bold",
+    **DEPTH_TONE,
 }
 
 #: Looks that turn the business's name round a seal on the hero, and looks
@@ -85,6 +95,7 @@ VARIANT_TOKENS: Dict[str, Dict[str, str]] = {
     "quiet": {"radius": "2px", "radius_lg": "2px", "btn_radius": "0", "card_border": "1px solid var(--line)"},
     "raw": {"radius": "0", "radius_lg": "0", "btn_radius": "0", "card_border": "2px solid var(--text-color)"},
     **SIGNATURE_VARIANT_TOKENS,
+    **DEPTH_VARIANT_TOKENS,
 }
 for _tokens in VARIANT_TOKENS.values():
     _tokens.update({"card_shadow": "none", "card_shadow_hover": "none"})
@@ -104,6 +115,15 @@ def has_seal(variant: str) -> bool:
 
 def has_wordmark(variant: str) -> bool:
     return is_studio(variant) and variant not in _NO_WORDMARK_LOOKS
+
+
+def scripts_for(variant: str) -> str:
+    """The scripts a studio look ends the page with: the studio script, and
+    for the looks drawn in depth the one that feeds them the pointer and the
+    scroll."""
+    if not is_studio(variant):
+        return ""
+    return STUDIO_SCRIPT + ("\n" + DEPTH_SCRIPT if variant in DEPTH_LOOKS else "")
 
 
 #: How tall a line of each display face is drawn, as a multiple of its font
@@ -151,6 +171,8 @@ def root_tokens(variant: str, display_class: str, label_stack: str, display_font
     section = "clamp(4.5rem,10vw,9rem)"
     if variant in SIGNATURE_LOOKS:
         h1, h2, track, lh, case, long = signature_type(variant, display_class, wide)
+    elif variant in DEPTH_LOOKS:
+        h1, h2, track, lh, case, long = depth_type(variant, display_class, wide)
     elif variant == "grand":
         if condensed:
             h1, h2, track, lh, case, long = "clamp(3.1rem,.5rem + 11vw,10rem)", "clamp(2.3rem,1rem + 5.4vw,5.25rem)", "-0.012em", ".92", "uppercase", ".6"
@@ -760,6 +782,13 @@ _LOOK_CSS = {
     "pulse": _PILL_NAV_CSS + _STACKED_HERO_CSS + PULSE_CSS.replace("__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", "\\2192")),
     "window": WINDOW_CSS,
 }
+for _look in DEPTH_LOOKS:
+    _LOOK_CSS[_look] = (
+        (_PILL_NAV_CSS if _look in DEPTH_PILL_LOOKS else "")
+        + (_STACKED_HERO_CSS if _look in DEPTH_STACKED_LOOKS else "")
+        + DEPTH_CSS[_look].replace(
+            "__ARROW_RULE__", _TEXT_ARROW.replace("__GLYPH__", DEPTH_TEXT_ARROW[_look]) if _look in DEPTH_TEXT_ARROW else "")
+    )
 
 
 def css_for(variant: str) -> str:
@@ -782,6 +811,7 @@ _BAND_MIN_CHARS = {
     "index": 26, "grand": 48, "atelier": 70, "console": 220,
     "resort": 200, "gazette": 220, "sprint": 60, "block": 56, "raw": 220,
     "dial": 190, "cinema": 110, "atlas": 120, "pulse": 56, "window": 210,
+    **DEPTH_BAND_MIN_CHARS,
 }
 _BAND_MAX_WORDS = 7
 _BAND_WORD_MAX = 32
