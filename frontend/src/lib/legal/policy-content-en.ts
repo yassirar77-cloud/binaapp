@@ -22,7 +22,7 @@ import type { PrivacyPolicy } from './policy-content-bm';
 export const privacyPolicyEN: PrivacyPolicy = {
   version: '3.1',
   effectiveDate: '21 October 2026',
-  lastUpdated: '3 December 2026',
+  lastUpdated: '23 December 2026',
   estimatedReadingMinutes: 40,
 
   executiveSummary: {
@@ -938,7 +938,7 @@ If you are not satisfied with our response, you may file a complaint with the Pe
 - Qwen (Alibaba Cloud International) — AI delivery photo verification.
 
 **(b) Singapore (continued):**
-- Qwen (Alibaba Cloud International) — generated-image safety and category checks, and fallback for the design critique.
+- Qwen (Alibaba Cloud International) — generated-image safety and category checks, fallback for the design critique, and turning a voice recording into text when you use the "Cakap je" button on the create page (the recording is not stored).
 
 **(c) United States:**
 - Stability AI — AI image generation;
@@ -1293,6 +1293,7 @@ Each version update is listed with version number, date, and a summary of materi
         'Section 20 rewritten as an honest status report on the v3.0 60-day commitments: Do-Not-Track support was delivered and exceeded (cookieless analytics and Global Privacy Control were not promised), while the AI consent UI and the visitor notice banner were NOT delivered by the 20 July 2026 deadline and are recommitted to 31 January 2027.',
         'New Section 18A disclosing the TikTok integration for BinaApp\u2019s official account (@binaapp.my): the data accessed through TikTok Login Kit (basic profile, posting permissions), its purpose (publishing BinaApp\u2019s own marketing content only), storage of OAuth tokens in encrypted form with service-role-only access, and how to disconnect (the "Disconnect TikTok" button, which revokes and deletes the tokens). No merchant or customer data is sent to TikTok.',
         'Minor update (3 December 2026) — the website-generation model was upgraded from Z.ai glm-5.3 to Z.ai glm-5.4. The provider (Z.ai / Zhipu AI), the place of processing (People\u2019s Republic of China) and the data sent are unchanged (Section 6).',
+        'Minor update (23 December 2026) — new optional voice input on the create page ("Cakap je"). When you choose to use it, your recording is sent to Qwen (Alibaba Cloud International, Singapore) to be turned into text and is not stored by BinaApp (Section 16).',
       ],
     },
     {
