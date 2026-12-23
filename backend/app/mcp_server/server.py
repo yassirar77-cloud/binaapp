@@ -364,7 +364,7 @@ async def start_website_generation(
     )] = None,
     design_style: Annotated[
         Optional[Literal["elegant", "minimal", "playful", "bold", "classic", "doodle", "studio"]],
-        Field(description="A preset look. 'studio' is the agency-grade set (big type, floating nav, motion). Omit to let the designer choose."),
+        Field(description="A preset look. 'studio' is the agency-grade set (big type, floating nav, motion, 3D depth). Omit to let the designer choose."),
     ] = None,
     color_mode: Literal["light", "dark"] = "light",
     images: Annotated[Literal["ai", "none"], Field(

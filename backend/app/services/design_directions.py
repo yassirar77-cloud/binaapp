@@ -201,7 +201,7 @@ STYLE_LABELS_MS = {
     "studio": "Studio Premium",
 }
 
-#: The studio looks: seventeen complete page dressings (navigation, type scale,
+#: The studio looks: thirty-seven complete page dressings (navigation, type scale,
 #: hero composition, section furniture, motion) the composer renders on top
 #: of the same sections. A direction names the one it is drawn for.
 #:   grand   – poster-scale condensed capitals, floating pill navigation,
@@ -222,9 +222,34 @@ STYLE_LABELS_MS = {
 #:   atlas   – contour lines, a dotted route from stop to stop
 #:   pulse   – a ruler, a playhead, a dot field, a turning ring
 #:   window  – every section a window with a title bar
+#: and twenty drawn in depth (``sections/studio_depth.py``):
+#:   orbit   – a small round world, a tilted orbit, a moon going round
+#:   frost   – cut corners, a frosted pane floating over the picture
+#:   fluid   – the picture in a slow-moving blob, outlines at other depths
+#:   expand  – the picture lies back and rises as the page is scrolled
+#:   iso     – the picture as the top tile of a stack seen from above
+#:   stage   – the picture turning on a round podium under a light
+#:   hud     – a cut-cornered frame, scan lines, floating brackets
+#:   relic   – stepped battlements, fluted columns, carved capitals
+#:   cosmos  – three layers of stars, a planet's edge
+#:   dune    – the picture as a sun going down behind layered ridges
+#:   saga    – a pointed arch inside deeper arches, mist on the ground
+#:   thread  – stitched swatches, a thread running down the page
+#:   aura    – the picture afloat over a turning glow, rings of sound
+#:   gloss   – a capsule under glass, glossy beads at three depths
+#:   beam    – a floor grid running to the horizon, beams of light
+#:   wall    – the picture framed and hung on a wall, a floor under it
+#:   echo    – letters and a picture with a side that swings with the pointer
+#:   prism   – a gradient-edged card that tilts, a sheen crossing it
+#:   slab    – the picture as a standing slab with a side, a ruled grid
+#:   tier    – the picture on a flight of steps, centred capitals
 LOOKS = (
     "grand", "atelier", "lab", "console", "index", "resort", "gazette", "sprint", "block", "quiet", "raw",
     "dial", "plate", "cinema", "atlas", "pulse", "window",
+    "orbit", "frost", "fluid", "expand", "iso",
+    "stage", "hud", "relic", "cosmos", "dune",
+    "saga", "thread", "aura", "gloss", "beam",
+    "wall", "echo", "prism", "slab", "tier",
 )
 
 THEMES = ("bright", "dark")
@@ -752,7 +777,8 @@ DIRECTIONS: Tuple[Direction, ...] = (
 # ============================================================================
 # STUDIO DIRECTIONS
 #
-# Seventy-five directions drawn for the seventeen studio looks (``LOOKS``). They
+# Seventy-five directions drawn for the first seventeen studio looks (``LOOKS``;
+# the sixty for the looks drawn in depth follow under DEPTH DIRECTIONS). They
 # are the library's answer to "make it look like an agency built it": type at
 # poster scale, one confident colour idea per page, a navigation pill
 # instead of a bar, numbered sections, a band of the merchant's own words
@@ -2189,6 +2215,900 @@ STUDIO_DIRECTIONS: Tuple[Direction, ...] = (
         image_cue="one product under pink and blue light against a plain wall",
     ),
 )
+
+
+# ============================================================================
+# DEPTH DIRECTIONS
+#
+# Directions drawn for the twenty studio looks that are built in depth
+# (``sections/studio_depth.py``): perspective, layers at different
+# distances that slide past each other as the pointer moves, tiles and
+# slabs with a thickness, a picture that turns to face the reader as the
+# page is scrolled. Each look is an original drawn in the manner of one
+# kind of immersive, award-list site (a small world to explore, a sheet of
+# ice, a turntable for one product, a temple, a night sky, a gallery wall):
+# none carries another brand's name, mark, artwork or exact palette, and
+# none needs a 3D engine: everything is a stylesheet and thirty lines of
+# script, and stands still for a visitor who asked for less motion.
+# ============================================================================
+
+#: A tile, a block or a letter with a thickness has a hard edge; a soft
+#: shadow is still out.
+_EDGE_AVOID = tuple(a for a in _STUDIO_AVOID if a != "a drop shadow on anything") + (
+    "a soft or blurred shadow",
+)
+#: A glow is the whole point of these; a grey drop shadow is still out.
+_GLOW_AVOID = tuple(a for a in _STUDIO_AVOID if a != "a drop shadow on anything") + (
+    "a grey drop shadow under a card",
+    "more than one glow on a screen",
+)
+
+#: What every direction of a look shares: how the hero is built, the layout
+#: note the composer reads, how the page moves, what it must not do.
+_DEPTH_LOOK: Dict[str, Dict[str, object]] = {
+    "orbit": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is a round world beside the headline, a tilted orbit ring around it and a small moon going round; a floating pill navigation; round numbered section marks with their own orbit; a quiet band of the merchant's words; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the moon goes round its orbit; the world and its ring shift a little against each other with the pointer; sections rise as they are reached",
+    },
+    "frost": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "headline first at full width on a sheet of ice with two cracks, the photograph wide beneath it with two corners cut off, a second block behind it and a frosted pane floating in front; cut corners on every card and button; labels in a typewriter face; section headings left-aligned",
+        "motion": "the headline rises word by word on load; fine dust comes down behind it; the block, the pane and the picture turn a few degrees with the pointer, each at its own distance; sections rise as they are reached",
+    },
+    "fluid": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph sits in a slow-moving blob beside the headline, a filled blob behind it and an outlined one in front; a floating pill navigation; blob-shaped section numbers; a full-colour band of the merchant's words; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the three blobs change shape slowly and slide past each other with the pointer; the band moves steadily; sections rise as they are reached",
+    },
+    "expand": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "headline first at poster scale, the photograph a wide rounded panel beneath it that lies back in perspective; plus-sign section numbers; every other section a rounded panel; a rounded closing block with a margin; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the photograph panel rises from lying back to upright and grows to full width as the page is scrolled; a card leans back a little under the pointer; sections rise as they are reached",
+    },
+    "iso": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is the top tile of a stack of three seen from above and to one side, on a floor grid, beside the headline; cube section marks; ink-bordered cards and buttons with a hard thickness that press down; a full-colour band; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the tiles float up and down on the stack and the stack turns a little with the pointer; buttons press down when clicked; sections rise as they are reached",
+        "avoid": _EDGE_AVOID,
+    },
+    "stage": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "everything centred: the headline, then the photograph standing upright on a round podium of rings under a cone of light; a plain navigation bar; ruled section numbers; a thin band of small tracked capitals; section headings centred",
+        "motion": "the headline rises word by word on load; the photograph turns slowly from side to side on its podium like a product on a turntable, and further with the pointer; sections rise as they are reached",
+    },
+    "hud": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "headline first at full width on a fine grid, the photograph wide beneath it with two corners cut off, scan lines across it and two corner brackets floating in front; labels in a typewriter face; corner brackets on every card; cut-cornered buttons; section headings left-aligned",
+        "motion": "the headline rises word by word on load and leaves a ghost in the second colour as the pointer moves; a beam of light runs down the grid; the frame tilts with the pointer and its brackets float above it; sections rise as they are reached",
+    },
+    "relic": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "everything centred in tracked capitals: the headline, then the photograph between two fluted columns under a row of stepped battlements; roman-numeral section numbers; every band of the page crowned with battlements in its own colour; section headings centred",
+        "motion": "the headline rises word by word on load; the columns stand nearer than the photograph and slide across it as the pointer moves; the band of capitals moves slowly; sections rise as they are reached",
+    },
+    "cosmos": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "headline first at full width over three layers of stars, the photograph beneath it as the lit edge of a planet coming up over the bottom of the screen, a thin rim of light and a small moon above it; star-marked section numbers and labels in a typewriter face; a floating pill navigation; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the far stars drift, the near ones slide with the pointer; the planet rises into place as the page is scrolled; sections rise as they are reached",
+    },
+    "dune": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is a round sun beside the headline, two ridges of hills in the page's colours crossing in front of it; a floating pill navigation; a rising-sun section mark; sections with a domed top edge that come up like the next ridge; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the two ridges slide past the sun at different speeds with the pointer; the sun sinks behind them as the page is scrolled; sections rise as they are reached",
+    },
+    "saga": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "everything centred in tracked capitals: the headline, then the photograph in a pointed arch with two deeper arches behind it, mist lying over their feet; dagger-marked roman-numeral section numbers; double rules; section headings centred",
+        "motion": "the headline rises word by word on load; the two arches behind the photograph slide at different speeds with the pointer; the mist drifts; sections rise as they are reached",
+    },
+    "thread": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is the top piece of three swatches of cloth lying on each other beside the headline, each stitched round its edge; fine warp threads hang behind; a dashed thread runs down the margin through every section with a two-hole button at each heading; stitched cards and buttons; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the three swatches tilt with the pointer and fan apart; the band moves slowly; sections rise as they are reached",
+    },
+    "aura": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph floats beside the headline over a blurred, slowly turning glow in the page's colours, arcs of sound going out to both sides; a floating pill navigation; cards and section numbers with a fine gradient edge; a large band of the merchant's words; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the glow turns, the arcs pulse, the photograph rises and sinks and tilts with the pointer; sections rise as they are reached",
+        "avoid": _GLOW_AVOID,
+    },
+    "gloss": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is a tall capsule under a glass highlight beside the headline, a glossy bead in front of it and a larger one behind; a floating pill navigation; glossy round section numbers and buttons; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the capsule floats and turns a few degrees with the pointer while the two beads slide past it at different speeds; sections rise as they are reached",
+        "avoid": _GLOW_AVOID,
+    },
+    "beam": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "headline first at full width over a floor grid that runs to the horizon and slanted beams of light, the photograph wide beneath it under a lit top edge; labels in a typewriter face; a lit lamp before every section number; a ruled navigation bar; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the floor runs steadily towards the reader; the beams lean with the pointer; the photograph comes closer as the page is scrolled; sections rise as they are reached",
+        "avoid": _GLOW_AVOID,
+    },
+    "wall": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph hangs framed and mounted on a gallery wall beside the headline, turned a little towards the reader, a wire above it and a small label beside it; a skirting board and a floor run under the first screen; a large numeral beside each section; no moving band; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the framed photograph turns on the wall with the pointer; menu cards turn a few degrees under the pointer; sections rise as they are reached",
+    },
+    "echo": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "a very large headline first, its letters given a hard coloured side; the photograph wide beneath it as a thick slab with the same side; a floating pill navigation; buttons and cards that stand on a hard edge; a large extruded band of the merchant's words; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the sides of the letters and of the photograph swing round with the pointer; buttons and cards press down under it; sections rise as they are reached",
+        "avoid": _EDGE_AVOID,
+    },
+    "prism": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph is a card with a gradient edge held at a slant beside the headline, a glass wedge behind it and a smaller one in front, faint rays fanning out behind; a floating pill navigation; gradient-edged cards; a large band between two gradient rules; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the card turns in the hand with the pointer while a sheen crosses it; the wedges slide at different speeds; menu cards turn under the pointer; sections rise as they are reached",
+    },
+    "slab": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "the photograph stands beside the headline as a tall, narrow slab turned to show a coloured side, a soft shadow at its foot, six ruled columns behind the first screen; labels in a typewriter face; every section opens under a full rule with its number; no moving band; square corners; section headings left-aligned",
+        "motion": "the headline rises word by word on load; the slab sways slowly on its axis and turns further with the pointer; sections rise as they are reached",
+    },
+    "tier": {
+        "hero_treatment": "photo-split",
+        "layout_notes": "everything centred in tracked capitals: the headline, then the photograph standing on two steps and a ground line; a stepped mark on the label and in the band; cards that stand on two narrowing steps; square corners; section headings centred",
+        "motion": "the headline rises word by word on load; the photograph and each step under it slide with the pointer, each a little less than the one above; sections rise as they are reached",
+        "avoid": _EDGE_AVOID,
+    },
+}
+
+
+def _z(**kw) -> Direction:
+    look = _DEPTH_LOOK[kw["look"]]
+    display, body, weight = kw.pop("fonts")
+    kw["type"] = {"display": display, "body": body, "scale": kw.pop("scale", "1.333 perfect fourth"), "display_weight": weight}
+    for field in ("hero_treatment", "layout_notes", "motion"):
+        kw.setdefault(field, look[field])
+    kw.setdefault("avoid", look.get("avoid", _STUDIO_AVOID))
+    return Direction(**kw)
+
+
+DEPTH_DIRECTIONS: Tuple[Direction, ...] = (
+    # ------------------------------------------------------------------ orbit
+    _z(
+        key="planet_kecil", look="orbit", name="Planet Kecil",
+        feel="sky-blue, royal blue and tangerine, friendly, curious",
+        audience="tuition and coding classes, kindergartens, toy and hobby shops, travel agents, app makers",
+        verticals=("services", "general"),
+        styles=("studio", "playful", "minimal"), theme="bright",
+        palette={"bg": "#F4F8FF", "surface": "#FFFFFF", "text": "#1B2340", "muted": "#545C7A", "accent": "#2F55D4", "accent_2": "#FF9F43"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="the photograph as a small round world with a tangerine moon going round it on a tilted orbit",
+        keywords=("tuisyen", "tuition", "tadika", "kindergarten", "taska", "coding class", "kelas coding", "robotik", "robotics", "travel agent", "agensi pelancongan", "umrah"),
+        image_cue="one cheerful subject centred with space around it, bright even light, plain background",
+    ),
+    _z(
+        key="orbit_manis", look="orbit", name="Orbit Manis",
+        feel="cream-pink, raspberry and honey, sweet, round",
+        audience="doughnut and bagel shops, bubble tea, ice cream, cake pops, bento cakes",
+        verticals=("bakery", "food"),
+        styles=("studio", "playful", "elegant"), theme="bright",
+        palette={"bg": "#FFF8F2", "surface": "#FFFFFF", "text": "#2B1A24", "muted": "#6A5560", "accent": "#B5335C", "accent_2": "#F5B83D"},
+        fonts=("Fredoka", "Figtree", 600),
+        signature_element="one round treat as a planet: a honey-coloured moon circles it on a tilted ring",
+        keywords=("donat", "donut", "doughnut", "bagel", "bubble tea", "boba", "aiskrim", "ice cream", "gelato", "cake pop", "bento cake", "kek bento", "macaron"),
+        image_cue="one round pastry or a scoop from directly above, centred on a plain pale surface",
+    ),
+    _z(
+        key="orbit_malam", look="orbit", name="Orbit Malam",
+        feel="midnight blue, starlight gold and comet cyan, wide-eyed",
+        audience="stargazing and camping trips, planetarium-style cafes, night markets, game and hobby shops that asked for a dark page",
+        verticals=("general", "services", "food", "bakery"),
+        styles=("studio", "playful", "bold"), theme="dark",
+        palette={"bg": "#101632", "surface": "#1A2147", "text": "#EEF1FF", "muted": "#AEB6DA", "accent": "#FFC857", "accent_2": "#7FD6E8"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="a small world in the night: the photograph round, a comet-cyan moon circling it over a field of far stars",
+        keywords=("camping", "perkhemahan", "glamping", "stargazing", "teleskop", "telescope", "night market", "pasar malam", "board game", "hobi", "astronomi"),
+        image_cue="one subject lit warm against a deep blue dusk, centred, room around it",
+    ),
+    # ------------------------------------------------------------------ frost
+    _z(
+        key="kristal_sejuk", look="frost", name="Kristal Sejuk",
+        feel="glacier white, deep teal-blue and ice, precise, clean",
+        audience="air-conditioning and cold-room services, water filters, dental and skin clinics, laundries, car detailing",
+        verticals=("services", "general", "salon"),
+        styles=("studio", "minimal", "elegant"), theme="bright",
+        palette={"bg": "#F3F8FB", "surface": "#FFFFFF", "text": "#0F2230", "muted": "#4C6170", "accent": "#0B6A99", "accent_2": "#6CC5E8"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="the photograph as a block of ice with two corners cut off, a frosted pane floating in front of it",
+        keywords=("aircond", "air cond", "penghawa dingin", "cold room", "bilik sejuk", "penapis air", "water filter", "klinik gigi", "dental", "dobi", "laundry", "car detailing", "coating"),
+        image_cue="one clean object or a spotless room in cool daylight, a lot of white",
+    ),
+    _z(
+        key="beku_segar", look="frost", name="Beku Segar",
+        feel="snow white, cobalt and berry, fresh from the freezer",
+        audience="frozen food sellers, ice cream and ais kepal, seafood suppliers, cold-pressed juice, yoghurt bars",
+        verticals=("food", "bakery", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F6FAFD", "surface": "#FFFFFF", "text": "#14212B", "muted": "#51616E", "accent": "#1557A8", "accent_2": "#E84F6B"},
+        fonts=("Familjen Grotesk", "Figtree", 700),
+        signature_element="the dish under ice: a cut-cornered photograph, a berry-coloured block behind it and a frosted pane across one corner",
+        keywords=("frozen", "sejuk beku", "makanan sejuk beku", "ais kepal", "ais krim", "seafood", "makanan laut", "cold pressed", "yogurt", "yoghurt", "popsicle", "aiskrim potong"),
+        image_cue="one chilled product with frost or droplets on it, cool light, pale background",
+    ),
+    _z(
+        key="glasier_malam", look="frost", name="Glasier Malam",
+        feel="polar night, ice-blue and mint, silent, exact",
+        audience="tech repair and data services, premium car care, clinics and studios that asked for a dark page",
+        verticals=("services", "general", "salon", "clothing"),
+        styles=("studio", "minimal", "bold"), theme="dark",
+        palette={"bg": "#0A1620", "surface": "#122230", "text": "#E8F3FA", "muted": "#A3B8C6", "accent": "#7FD4FF", "accent_2": "#B8F1E0"},
+        fonts=("Space Grotesk", "Figtree", 500),
+        signature_element="a block of ice in the dark: the photograph cut at two corners, a pane of frosted glass floating over it, pale dust falling behind",
+        keywords=("ceramic coating", "ppf", "tinted", "wrap kereta", "data centre", "server", "cctv", "baiki laptop", "laptop repair", "aesthetic clinic", "klinik estetik", "perfume", "minyak wangi"),
+        image_cue="one object edge-lit in cold blue against black, sharp reflections",
+    ),
+    # ------------------------------------------------------------------ fluid
+    _z(
+        key="aliran_limau", look="fluid", name="Aliran Limau",
+        feel="off-white, ink and electric lime, fast, fresh",
+        audience="personal trainers, futsal and pickleball courts, bike and running shops, energy drinks, creators",
+        verticals=("services", "general", "clothing"),
+        styles=("studio", "bold", "playful"), theme="bright",
+        palette={"bg": "#FBFCF4", "surface": "#FFFFFF", "text": "#14170F", "muted": "#555A4A", "accent": "#3D6B00", "accent_2": "#B4E61D"},
+        fonts=("Unbounded", "Figtree", 700),
+        signature_element="the photograph inside a slow-moving blob, a lime one sliding behind it and an ink outline drifting in front",
+        keywords=("personal trainer", "jurulatih", "futsal", "pickleball", "badminton court", "basikal", "bicycle", "larian", "running shoes", "sportswear", "jersi", "jersey", "gym"),
+        image_cue="one person or product mid-movement, cut close, bright flat background",
+    ),
+    _z(
+        key="aliran_jus", look="fluid", name="Aliran Jus",
+        feel="peach-white, burnt orange and mango, juicy, loud",
+        audience="juice and smoothie bars, fruit sellers, sambal and sauce makers, burger and taco counters",
+        verticals=("food", "bakery"),
+        styles=("studio", "bold", "playful"), theme="bright",
+        palette={"bg": "#FFF9F3", "surface": "#FFFFFF", "text": "#2A140F", "muted": "#6B554D", "accent": "#C2410C", "accent_2": "#FFC53D"},
+        fonts=("Bricolage Grotesque", "Figtree", 800),
+        signature_element="a splash: the dish inside a soft-edged blob that never holds still, a mango-yellow one behind it",
+        keywords=("smoothie", "jus buah", "fresh juice", "buah potong", "fruit stall", "sos cili", "hot sauce", "taco", "burger", "kebab", "acai", "rojak buah", "air balang"),
+        image_cue="one drink or dish with a splash or drip, saturated colour, plain background",
+    ),
+    _z(
+        key="aliran_malam", look="fluid", name="Aliran Malam",
+        feel="carbon, acid lime and ember, night race",
+        audience="car workshops and accessories, motorsport and karting, e-sports, gyms and streetwear that asked for a dark page",
+        verticals=("services", "general", "clothing", "food", "bakery", "salon"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#0F1110", "surface": "#191C1A", "text": "#F2F5EC", "muted": "#B1B8A8", "accent": "#D2FF3A", "accent_2": "#FF7A45"},
+        fonts=("Unbounded", "Figtree", 600),
+        signature_element="heat haze at night: the photograph in a shifting blob, an ember-orange one behind it, a pale outline in front",
+        keywords=("go kart", "karting", "motorsport", "track day", "bengkel kereta", "car workshop", "aksesori kereta", "sport rim", "esports", "e-sports", "superbike", "motosikal"),
+        image_cue="a car, a bike or an athlete in low light with one hard highlight",
+    ),
+    # ------------------------------------------------------------------ expand
+    _z(
+        key="layar_kembang", look="expand", name="Layar Kembang",
+        feel="paper grey, ink, electric blue and vermilion, studio-made",
+        audience="design and video studios, architects, software houses, event producers, photographers",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F5F5F2", "surface": "#FFFFFF", "text": "#111111", "muted": "#5A5A55", "accent": "#1A3CFF", "accent_2": "#FF5A36"},
+        fonts=("Geist", "Geist", 600),
+        signature_element="a screen that stands up: the photograph lies back under the headline and rises to full width as the page is scrolled",
+        keywords=("studio reka", "design studio", "creative studio", "production house", "videographer", "videografi", "arkitek", "architect", "software house", "web developer", "motion graphic", "event production"),
+        image_cue="one finished piece of work shot wide and level, plenty of margin",
+    ),
+    _z(
+        key="pentas_rasa", look="expand", name="Pentas Rasa",
+        feel="white, espresso, terracotta and herb green, chef's table",
+        audience="modern restaurants, brunch cafes, private dining, caterers, specialty coffee",
+        verticals=("food", "bakery"),
+        styles=("studio", "minimal", "elegant"), theme="bright",
+        palette={"bg": "#FFFFFF", "surface": "#F6F3EE", "text": "#1A1512", "muted": "#5F554D", "accent": "#A8431A", "accent_2": "#2E6B4F"},
+        fonts=("Familjen Grotesk", "Figtree", 600),
+        signature_element="the table comes to you: a wide photograph of the dish lying back, rising to face the reader as the page moves",
+        keywords=("brunch", "private dining", "chef's table", "omakase", "fine dining", "specialty coffee", "kopi istimewa", "tasting menu", "katering", "catering", "bistro"),
+        image_cue="a full table or one plate shot wide from a low angle, daylight",
+    ),
+    _z(
+        key="layar_malam", look="expand", name="Layar Malam",
+        feel="near-black, bone, periwinkle and coral, after-dark studio",
+        audience="film and music studios, game makers, agencies, bars and supper clubs that asked for a dark page",
+        verticals=("services", "general", "food", "bakery", "clothing", "salon"),
+        styles=("studio", "minimal", "bold"), theme="dark",
+        palette={"bg": "#0C0C0D", "surface": "#17171A", "text": "#F4F3EF", "muted": "#AAA8A2", "accent": "#9DB2FF", "accent_2": "#FF8A5C"},
+        fonts=("Geist", "Geist", 500),
+        signature_element="a cinema screen in a dark room: the photograph tilts up from the floor and fills the width as the page is scrolled",
+        keywords=("film studio", "studio rakaman", "recording studio", "music studio", "game studio", "post production", "agensi kreatif", "creative agency", "supper club", "speakeasy", "cocktail"),
+        image_cue="a still with one pool of light in a dark room, wide",
+    ),
+    # ------------------------------------------------------------------ iso
+    _z(
+        key="blok_riang", look="iso", name="Blok Riang",
+        feel="warm paper, ink, teal and orange, toy-box",
+        audience="toy and brick shops, tuition and STEM classes, printing and sticker shops, movers, handyman services",
+        verticals=("general", "services"),
+        styles=("studio", "playful", "bold"), theme="bright",
+        palette={"bg": "#FFF6E9", "surface": "#FFFFFF", "text": "#2A1D12", "muted": "#66574A", "accent": "#0F766E", "accent_2": "#FF8A3D"},
+        fonts=("Rubik", "Figtree", 700),
+        signature_element="a toy model of the shop: the photograph is the top tile of a stack of three, seen from above on a floor grid",
+        keywords=("lego", "bricks", "mainan", "toy shop", "kelas stem", "percetakan", "printing", "sticker", "pindah rumah", "movers", "lori sewa", "handyman", "tukang"),
+        image_cue="one object on a plain coloured floor, shot from above at an angle",
+    ),
+    _z(
+        key="dulang_iso", look="iso", name="Dulang Iso",
+        feel="rice white, chilli red and turmeric, stacked high",
+        audience="nasi lemak and bento sellers, burger stalls, kuih and dessert boxes, tiffin delivery",
+        verticals=("food", "bakery"),
+        styles=("studio", "playful", "bold"), theme="bright",
+        palette={"bg": "#FFFDF5", "surface": "#FFFFFF", "text": "#2B1810", "muted": "#68564C", "accent": "#B4311A", "accent_2": "#F7B32B"},
+        fonts=("Bricolage Grotesque", "Figtree", 800),
+        signature_element="a stack of trays: the dish is the top tile of three, tilted like a game board, a red and a turmeric tile under it",
+        keywords=("nasi lemak", "bento", "tiffin", "mangkuk tingkat", "kuih", "dessert box", "burger", "tapau", "lunch box", "nasi kotak", "set makan"),
+        image_cue="one tray or box of food from directly above, square crop, bright",
+    ),
+    _z(
+        key="blok_malam", look="iso", name="Blok Malam",
+        feel="deep violet, amber and mint, arcade at night",
+        audience="game cafes and arcades, PC and console shops, collectibles, night snack stalls that asked for a dark page",
+        verticals=("general", "services", "food", "bakery", "clothing", "salon"),
+        styles=("studio", "playful", "bold"), theme="dark",
+        palette={"bg": "#1A1530", "surface": "#251E42", "text": "#F3EFFF", "muted": "#B9B1D6", "accent": "#FFB347", "accent_2": "#6EE7C8"},
+        fonts=("Rubik", "Figtree", 700),
+        signature_element="a game level: the photograph floats as the top tile over an amber and a mint one, pale-edged, on a violet grid",
+        keywords=("arcade", "game cafe", "kafe permainan", "console", "playstation", "nintendo", "gunpla", "collectibles", "figura", "retro game", "claw machine"),
+        image_cue="one product under coloured light on a dark floor, from above at an angle",
+    ),
+    # ------------------------------------------------------------------ stage
+    _z(
+        key="pentas_putih", look="stage", name="Pentas Putih",
+        feel="porcelain, graphite, clay and sand, showroom-quiet",
+        audience="single-product brands, ceramics and homeware, skincare, candles, watches, bags",
+        verticals=("general", "clothing", "salon"),
+        styles=("studio", "minimal", "elegant"), theme="bright",
+        palette={"bg": "#F7F6F3", "surface": "#FFFFFF", "text": "#1C1B1A", "muted": "#5E5B57", "accent": "#8C4A2F", "accent_2": "#D9B48A"},
+        fonts=("Familjen Grotesk", "Figtree", 500),
+        signature_element="one product on a turntable: the photograph stands on a podium of rings and turns slowly under a cone of light",
+        keywords=("seramik", "ceramic", "homeware", "skincare", "serum", "lilin wangi", "scented candle", "jam tangan", "wrist watch", "handbag", "beg tangan", "tumbler"),
+        image_cue="one product standing upright on a plain backdrop, studio light, a lot of space",
+    ),
+    _z(
+        key="pentas_manis", look="stage", name="Pentas Manis",
+        feel="milk white, cocoa, pistachio and blush, patisserie window",
+        audience="cake studios, single-recipe bakers, chocolate and cookie brands, premium durian and fruit sellers",
+        verticals=("bakery", "food"),
+        styles=("studio", "elegant", "minimal"), theme="bright",
+        palette={"bg": "#FFFCF8", "surface": "#FFFFFF", "text": "#2A1C16", "muted": "#685850", "accent": "#55682A", "accent_2": "#E7A6A1"},
+        fonts=("Instrument Serif", "Figtree", 400),
+        signature_element="the cake on its stand: the photograph upright on a podium of rings, turning a little each way under a blush light",
+        keywords=("kek kahwin", "wedding cake", "cake studio", "burnt cheesecake", "coklat", "chocolate", "praline", "cookies", "biskut raya", "musang king", "durian", "egg tart"),
+        image_cue="one whole cake or a box of sweets standing on a plain surface, straight on, soft light",
+    ),
+    _z(
+        key="pentas_gelap", look="stage", name="Pentas Gelap",
+        feel="black velvet, ivory and warm brass light, a single spotlight",
+        audience="perfume, watches, premium audio, knives and tools, whisky-style cafes that asked for a dark page",
+        verticals=("general", "clothing", "salon", "food", "bakery", "services"),
+        styles=("studio", "elegant", "minimal"), theme="dark",
+        palette={"bg": "#0E0D0C", "surface": "#191715", "text": "#F3EEE6", "muted": "#B1A99D", "accent": "#E2B878", "accent_2": "#C98A4B"},
+        fonts=("Familjen Grotesk", "Figtree", 500),
+        signature_element="one object in a dark room: upright on a ringed podium, turning slowly in a cone of warm light",
+        keywords=("perfume", "minyak wangi", "attar", "minyak oud", "headphone", "speaker", "audio", "pisau", "knife", "leather goods", "barang kulit", "cigar"),
+        image_cue="one object lit from above against black, a hard highlight along one edge",
+    ),
+    # ------------------------------------------------------------------ hud
+    _z(
+        key="visor_siang", look="hud", name="Visor Siang",
+        feel="drafting white, ink, signal orange and steel blue, instrument panel",
+        audience="drone and survey services, engineering and fabrication shops, CCTV and network installers, 3D printing",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F4F6F7", "surface": "#FFFFFF", "text": "#12181D", "muted": "#51606B", "accent": "#B83A0E", "accent_2": "#3E7CB1"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a target acquired: the photograph in a cut-cornered frame with scan lines across it and two brackets floating in front",
+        keywords=("drone", "dron", "ukur tanah", "survey", "fabrication", "fabrikasi", "kejuruteraan", "engineering", "cctv", "networking", "3d printing", "cnc"),
+        image_cue="a machine, a site or a part shot square-on in flat daylight",
+    ),
+    _z(
+        key="visor_malam", look="hud", name="Visor Malam",
+        feel="black-violet, magenta and electric cyan, mission control",
+        audience="gaming teams and PC builders, cyber security, tech repair, e-sports cafes, streetwear drops that asked for a dark page",
+        verticals=("services", "general", "clothing", "food", "bakery", "salon"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#0B0A14", "surface": "#151327", "text": "#ECEBFA", "muted": "#A9A6C8", "accent": "#5CE1E6", "accent_2": "#FF4FA3"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a heads-up display: the photograph behind scan lines in a cut-cornered frame, magenta brackets floating over it, a beam running down the grid",
+        keywords=("gaming pc", "custom pc", "pc builder", "cyber security", "keselamatan siber", "esports", "e-sports", "streaming", "virtual reality", "mechanical keyboard", "gaming gear", "cosplay"),
+        image_cue="hardware or a person lit by coloured screens in a dark room",
+    ),
+    _z(
+        key="visor_gurun", look="hud", name="Visor Gurun",
+        feel="gunmetal, sand and amber, field kit",
+        audience="4x4 and overlanding outfitters, tactical and outdoor gear, motorcycle workshops, security services that asked for a dark page",
+        verticals=("services", "general", "clothing"),
+        styles=("studio", "bold", "minimal"), theme="dark",
+        palette={"bg": "#14161A", "surface": "#1E2127", "text": "#EFEAE0", "muted": "#B0AA9C", "accent": "#F2A93B", "accent_2": "#7FB8A6"},
+        fonts=("Barlow Condensed", "Figtree", 700),
+        signature_element="a field display: amber readouts, a cut-cornered picture under scan lines, sea-green brackets floating over it",
+        keywords=("4x4", "overland", "offroad", "off-road", "tactical", "outdoor gear", "peralatan outdoor", "bengkel motosikal", "security guard", "pengawal keselamatan", "hiking gear"),
+        image_cue="a vehicle or kit laid out on dusty ground, low sun",
+    ),
+    # ------------------------------------------------------------------ relic
+    _z(
+        key="batu_pasir", look="relic", name="Batu Pasir",
+        feel="sandstone, umber, lapis blue and turquoise, museum-quiet",
+        audience="heritage cafes and guesthouses, antique and craft sellers, calligraphers, tour guides, carpet and batik houses",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "elegant", "classic"), theme="bright",
+        palette={"bg": "#F6F0E4", "surface": "#FDFAF3", "text": "#2A2118", "muted": "#655A4C", "accent": "#1F4E8C", "accent_2": "#3A9E8F"},
+        fonts=("Cormorant Garamond", "Figtree", 600),
+        signature_element="a gateway: the photograph between two fluted columns under a row of stepped battlements, the columns nearer than the picture",
+        keywords=("heritage", "warisan", "antique shop", "barang antik", "kraf", "craft", "seni khat", "calligraphy", "pemandu pelancong", "tour guide", "permaidani", "carpet", "batik", "muzium"),
+        image_cue="an old doorway, a crafted object or hands at work in warm side light",
+    ),
+    _z(
+        key="batu_rempah", look="relic", name="Batu Rempah",
+        feel="limewash, clove brown, saffron and pomegranate, old trade route",
+        audience="Arabic, Persian and Indian restaurants, spice and date sellers, tea houses, traditional sweets",
+        verticals=("food", "bakery"),
+        styles=("studio", "elegant", "classic"), theme="bright",
+        palette={"bg": "#FBF6EE", "surface": "#FFFFFF", "text": "#2C1B14", "muted": "#6A574C", "accent": "#9B2C2C", "accent_2": "#E0A030"},
+        fonts=("Playfair Display", "Figtree", 600),
+        signature_element="a feast in a colonnade: the dish between two fluted columns, a frieze of stepped battlements over it and over every band of the page",
+        keywords=("nasi arab", "nasi mandy", "kabsah", "briyani", "biryani", "kurma", "medjool", "rempah", "spices", "baklava", "teh tarik", "shawarma", "kebab"),
+        image_cue="a platter of rice and meat or a tray of sweets from above, warm light, patterned cloth",
+    ),
+    _z(
+        key="batu_malam", look="relic", name="Batu Malam",
+        feel="basalt, bone, torch gold and turquoise, a temple by night",
+        audience="museums and galleries, jewellers, perfume houses, heritage hotels and restaurants that asked for a dark page",
+        verticals=("general", "services", "clothing", "food", "bakery", "salon"),
+        styles=("studio", "elegant", "classic"), theme="dark",
+        palette={"bg": "#14110E", "surface": "#1E1A16", "text": "#F1E9DB", "muted": "#B3A897", "accent": "#E3B866", "accent_2": "#4FB3A6"},
+        fonts=("Cormorant Garamond", "Figtree", 600),
+        signature_element="torchlight on stone: gold capitals and battlements around the photograph, turquoise at the column bases, tracked capitals carved above",
+        keywords=("galeri", "gallery", "barang kemas", "jewellery", "jewelry", "kedai emas", "goldsmith", "barang perak", "silverware", "heritage hotel", "hotel warisan", "keris", "ukiran"),
+        image_cue="a carved or gilded object lit from one side against darkness",
+    ),
+    # ------------------------------------------------------------------ cosmos
+    _z(
+        key="langit_siang", look="cosmos", name="Langit Siang",
+        feel="high-altitude white, navy, cobalt and solar orange, launch day",
+        audience="startups and SaaS, logistics and courier services, solar installers, internet providers, education platforms",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F5F7FC", "surface": "#FFFFFF", "text": "#0E1530", "muted": "#4F5878", "accent": "#2340C9", "accent_2": "#F08A24"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a planet coming up: the photograph is the lit edge of a world rising over the bottom of the first screen, a small orange moon above it",
+        keywords=("startup", "saas", "logistik", "logistics", "kurier", "courier", "solar", "panel solar", "internet", "broadband", "platform", "e-learning", "fintech"),
+        image_cue="a wide scene with a clear horizon or one object shot from below against sky",
+    ),
+    _z(
+        key="angkasa_dalam", look="cosmos", name="Angkasa Dalam",
+        feel="deep space navy, starlight, plasma violet and gold, vast",
+        audience="game studios, crypto and web3 projects, sci-fi and collectibles shops, astronomy clubs, tech brands that asked for a dark page",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#070A1C", "surface": "#10142C", "text": "#EDF0FF", "muted": "#A6ADD0", "accent": "#F5C451", "accent_2": "#8B7CFF"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a world on the horizon: stars at three distances sliding past each other, the photograph rising as a planet's edge with a violet moon",
+        keywords=("game studio", "web3", "crypto", "nft", "blockchain", "sci-fi", "collectibles", "astronomi", "astronomy", "metaverse", "angkasa", "roket"),
+        image_cue="one subject rim-lit against a very dark sky, wide",
+    ),
+    _z(
+        key="langit_senja", look="cosmos", name="Langit Senja",
+        feel="dusk plum, peach, ember and moon cream, last light",
+        audience="rooftop bars and night cafes, glamping and stargazing stays, dessert and supper spots that asked for a dark page",
+        verticals=("food", "bakery", "salon", "general"),
+        styles=("studio", "elegant", "bold"), theme="dark",
+        palette={"bg": "#1A1024", "surface": "#261833", "text": "#FBEFE6", "muted": "#C3ADB8", "accent": "#FFB38A", "accent_2": "#FF6F61"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="the sky just after sunset: a peach-lit world rising under the headline, first stars out, an ember moon",
+        keywords=("rooftop", "sky bar", "night cafe", "kafe malam", "supper", "glamping", "stargazing", "dessert bar", "shisha", "lounge", "candle light dinner"),
+        image_cue="a table or a view at dusk with warm lamps, wide",
+    ),
+    # ------------------------------------------------------------------ dune
+    _z(
+        key="bukit_pasir", look="dune", name="Bukit Pasir",
+        feel="sand, deep indigo and burnt sienna, slow travel",
+        audience="tour and trekking operators, homestays and chalets, outdoor outfitters, yoga retreats, travel photographers",
+        verticals=("services", "general"),
+        styles=("studio", "elegant", "minimal"), theme="bright",
+        palette={"bg": "#FBF7F0", "surface": "#FFFFFF", "text": "#231A2E", "muted": "#62566B", "accent": "#3B2F7A", "accent_2": "#E08A4F"},
+        fonts=("Fraunces", "Figtree", 600),
+        signature_element="sundown over the dunes: the photograph is the sun, two ridges of hills in indigo and sienna cross in front of it",
+        keywords=("trekking", "hiking", "mendaki", "homestay", "chalet", "resort", "retreat", "yoga", "island hopping", "pakej pelancongan", "tour package", "kayak"),
+        image_cue="a landscape or a traveller small in a wide view, low golden light",
+    ),
+    _z(
+        key="bukit_teh", look="dune", name="Bukit Teh",
+        feel="morning mist, tea green, moss and marigold, highland calm",
+        audience="tea and coffee growers, farm cafes, honey and produce sellers, kampung restaurants, plant nurseries",
+        verticals=("food", "bakery", "general"),
+        styles=("studio", "elegant", "classic"), theme="bright",
+        palette={"bg": "#F5F8EF", "surface": "#FFFFFF", "text": "#1B2A1E", "muted": "#566557", "accent": "#2F6B3A", "accent_2": "#F0B33C"},
+        fonts=("Newsreader", "Figtree", 500),
+        signature_element="sunrise over the plantation: the dish or the cup as the sun, green hills rolling across the bottom of it",
+        keywords=("ladang teh", "tea plantation", "kebun", "farm stay", "madu", "honey", "sayur organik", "organic", "nurseri", "nursery", "pokok hiasan", "kopi kampung", "highland"),
+        image_cue="a cup, a basket of produce or a field in soft morning light",
+    ),
+    _z(
+        key="bukit_malam", look="dune", name="Bukit Malam",
+        feel="desert night, ink blue, moon cream and ember, still",
+        audience="campsites and stargazing trips, night-drive cafes, adventure tours and boutique stays that asked for a dark page",
+        verticals=("services", "general", "food", "bakery", "clothing", "salon"),
+        styles=("studio", "elegant", "minimal"), theme="dark",
+        palette={"bg": "#0F1424", "surface": "#181E33", "text": "#F4EDE0", "muted": "#B2AEB8", "accent": "#F0C98B", "accent_2": "#D9643A"},
+        fonts=("Fraunces", "Figtree", 500),
+        signature_element="a moon over the dunes: the photograph round and pale, an ember ridge and a moonlit one crossing in front of it",
+        keywords=("campsite", "tapak perkhemahan", "camping", "stargazing", "night drive", "desert", "safari", "adventure", "boutique stay", "villa stay", "bonfire", "unggun api"),
+        image_cue="a tent, a fire or a figure under a big night sky",
+    ),
+    # ------------------------------------------------------------------ saga
+    _z(
+        key="gerbang_kabut", look="saga", name="Gerbang Kabut",
+        feel="parchment grey, ink, oxblood and moss, legend",
+        audience="bookshops and publishers, tabletop and fantasy hobby shops, tattoo and leather workshops, theatre groups, heritage tours",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "classic", "elegant"), theme="bright",
+        palette={"bg": "#F1EFEA", "surface": "#FAF9F6", "text": "#1F1C1A", "muted": "#5C5650", "accent": "#7A1F2B", "accent_2": "#6F8F6A"},
+        fonts=("Cormorant Garamond", "Figtree", 700),
+        signature_element="a gate in the mist: the photograph in a pointed arch, two deeper arches behind it, fog lying over their feet",
+        keywords=("kedai buku", "bookshop", "bookstore", "penerbit", "publisher", "tabletop", "dungeons", "fantasy", "teater", "theatre", "kulit tangan", "leather craft", "pedang"),
+        image_cue="one figure or object in fog or soft backlight, muted colour",
+    ),
+    _z(
+        key="gerbang_madu", look="saga", name="Gerbang Madu",
+        feel="oat white, walnut, heather purple and honey, a feast hall",
+        audience="artisan bakeries, honey and jam makers, tea rooms, roast and grill houses, wedding caterers",
+        verticals=("bakery", "food"),
+        styles=("studio", "classic", "elegant"), theme="bright",
+        palette={"bg": "#FAF7F2", "surface": "#FFFFFF", "text": "#2A1F1A", "muted": "#66584F", "accent": "#5B3A7A", "accent_2": "#E2A63B"},
+        fonts=("Bodoni Moda", "Figtree", 600),
+        signature_element="the loaf in a chapel window: a pointed arch for the photograph, a honey-gold arch and a pale one behind it",
+        keywords=("sourdough", "roti artisan", "artisan bread", "jem buah", "fruit jam", "madu", "tea room", "scone", "kambing golek", "roast lamb", "grill", "katering kahwin", "wedding catering"),
+        image_cue="bread, a pie or a roast on a wooden board, window light from one side",
+    ),
+    _z(
+        key="gerbang_malam", look="saga", name="Gerbang Malam",
+        feel="night forest, silver, ember gold and deep teal, an old tale",
+        audience="escape rooms and haunted attractions, metal and rock merch, barbers, tattoo studios, themed cafes that asked for a dark page",
+        verticals=("general", "services", "clothing", "salon", "food", "bakery"),
+        styles=("studio", "classic", "bold"), theme="dark",
+        palette={"bg": "#0F1413", "surface": "#18201E", "text": "#ECE8DE", "muted": "#A8ADA3", "accent": "#E0B15E", "accent_2": "#2F8F83"},
+        fonts=("Cormorant Garamond", "Figtree", 700),
+        signature_element="a lit doorway in the dark wood: the photograph in a pointed arch, a teal arch behind it, mist rising from the ground",
+        keywords=("escape room", "rumah hantu", "haunted", "tattoo", "studio tatu", "barber", "kedai gunting", "merch band", "heavy metal", "themed cafe", "kafe tema", "medieval"),
+        image_cue="a face, a blade or a doorway lit warm against a dark green night",
+    ),
+    # ------------------------------------------------------------------ thread
+    _z(
+        key="benang_linen", look="thread", name="Benang Linen",
+        feel="linen white, indigo and madder red, hand-stitched",
+        audience="tailors and alteration shops, batik and songket makers, quilters, tudung and telekung brands, embroidery services",
+        verticals=("clothing", "services", "general"),
+        styles=("studio", "elegant", "classic"), theme="bright",
+        palette={"bg": "#F8F6F1", "surface": "#FFFFFF", "text": "#1E2233", "muted": "#575C6E", "accent": "#27408B", "accent_2": "#C8553D"},
+        fonts=("Newsreader", "Figtree", 500),
+        signature_element="three swatches on the cutting table: the photograph stitched round its edge on top of an indigo and a madder-red piece",
+        keywords=("tailor", "tukang jahit", "jahit", "alteration", "songket", "tenun", "sulam", "embroidery", "telekung", "tudung", "kain ela", "quilt", "jahitan"),
+        image_cue="folded cloth, a garment on a hanger or hands sewing, soft daylight",
+    ),
+    _z(
+        key="benang_gula", look="thread", name="Benang Gula",
+        feel="cream white, cocoa, rose and pistachio, a gift wrapped by hand",
+        audience="gift hampers and door gifts, hand-made cookies and kuih, crochet and craft sellers, florists",
+        verticals=("bakery", "food", "general"),
+        styles=("studio", "playful", "elegant"), theme="bright",
+        palette={"bg": "#FFFBF8", "surface": "#FFFFFF", "text": "#2D1F1C", "muted": "#6B5A55", "accent": "#A33B5E", "accent_2": "#9CC08A"},
+        fonts=("Fraunces", "Figtree", 500),
+        signature_element="wrapped and tied: the photograph as a stitched card on a rose and a pistachio one, a thread and a button leading down the page",
+        keywords=("hamper", "door gift", "cenderahati", "gift box", "kait benang", "crochet", "handmade", "buatan tangan", "florist", "kedai bunga", "kuih raya", "biskut"),
+        image_cue="a wrapped box, a bouquet or a tray of biscuits from above on a pale cloth",
+    ),
+    _z(
+        key="benang_malam", look="thread", name="Benang Malam",
+        feel="charcoal denim, chalk white, brass and rust, the workshop after hours",
+        audience="denim and workwear makers, leather and canvas goods, bespoke tailors, upholsterers that asked for a dark page",
+        verticals=("clothing", "services", "general", "salon", "food", "bakery"),
+        styles=("studio", "classic", "minimal"), theme="dark",
+        palette={"bg": "#15181D", "surface": "#1E2229", "text": "#F0EDE6", "muted": "#ACA9A2", "accent": "#E3B56B", "accent_2": "#C2573A"},
+        fonts=("Newsreader", "Figtree", 500),
+        signature_element="chalk on dark cloth: three swatches stitched in pale thread, a brass one and a rust one under the photograph",
+        keywords=("denim", "jeans", "workwear", "selvedge", "canvas bag", "beg kanvas", "bespoke", "upholstery", "sarung kusyen", "kasut kulit", "cobbler"),
+        image_cue="cloth, leather or tools on a dark bench under one lamp",
+    ),
+    # ------------------------------------------------------------------ aura
+    _z(
+        key="aura_pagi", look="aura", name="Aura Pagi",
+        feel="pearl white, ink, violet and peach, a soft halo",
+        audience="wellness and meditation studios, skincare and spa brands, audio and gadget launches, coaches",
+        verticals=("salon", "services", "general"),
+        styles=("studio", "elegant", "minimal"), theme="bright",
+        palette={"bg": "#FAF9FD", "surface": "#FFFFFF", "text": "#1A1730", "muted": "#5A5770", "accent": "#5B3FD1", "accent_2": "#FF9E80"},
+        fonts=("Outfit", "Figtree", 500),
+        signature_element="a halo: the photograph floats over a soft glow of violet and peach that turns slowly, fine arcs going out from it",
+        keywords=("meditation", "meditasi", "wellness", "day spa", "facial", "urutan badan", "massage", "sound healing", "earbuds", "gadget", "life coach", "aromaterapi", "aromatherapy"),
+        image_cue="one product or a calm face in very soft light, pale background",
+    ),
+    _z(
+        key="aura_gema", look="aura", name="Aura Gema",
+        feel="black, ice white, electric violet and aqua, a sound you can see",
+        audience="audio and earbud brands, DJs and music studios, AI and app launches, e-scooter and gadget shops that asked for a dark page",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "bold", "minimal"), theme="dark",
+        palette={"bg": "#09090F", "surface": "#13131C", "text": "#F1F1FA", "muted": "#A6A6BD", "accent": "#A995FF", "accent_2": "#35D6C6"},
+        fonts=("Geist", "Geist", 500),
+        signature_element="a product launch in the dark: the photograph afloat over a turning glow of violet and aqua, rings of sound pulsing out",
+        keywords=("earbuds", "headphone", "speaker", "disc jockey", "music studio", "studio muzik", "podcast", "artificial intelligence", "app launch", "smartwatch", "e-scooter", "gadget"),
+        image_cue="one device floating against black with a coloured rim light",
+    ),
+    _z(
+        key="aura_bara", look="aura", name="Aura Bara",
+        feel="espresso black, cream, flame orange and magenta, warm afterglow",
+        audience="cocktail and mocktail bars, dessert and coffee spots, hair and nail studios, perfume brands that asked for a dark page",
+        verticals=("food", "bakery", "salon", "clothing", "general"),
+        styles=("studio", "bold", "elegant"), theme="dark",
+        palette={"bg": "#120C0C", "surface": "#1D1414", "text": "#FAF0E8", "muted": "#BBAAA2", "accent": "#FF9A5C", "accent_2": "#E0449B"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="afterglow: the dish or the bottle floats over a slow ember-and-magenta glow",
+        keywords=("mocktail", "cocktail", "dessert bar", "kopi malam", "nail studio", "hair studio", "salon rambut", "perfume", "lounge", "tapas", "wine bar"),
+        image_cue="one glass or plate lit warm from behind against darkness",
+    ),
+    # ------------------------------------------------------------------ gloss
+    _z(
+        key="kilau_susu", look="gloss", name="Kilau Susu",
+        feel="milk white, graphite, sky blue and coral, pocket-sized",
+        audience="gadget and accessory shops, vitamins and supplements, pharmacies, contact lens and optical shops, baby products",
+        verticals=("general", "services", "salon"),
+        styles=("studio", "minimal", "playful"), theme="bright",
+        palette={"bg": "#F7F8FA", "surface": "#FFFFFF", "text": "#16181D", "muted": "#555B66", "accent": "#1F5FBF", "accent_2": "#FF7E6B"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="a capsule under glass: the photograph in a tall pill shape with a highlight across it, a coral bead in front and a blue one behind",
+        keywords=("vitamin", "supplement", "suplemen", "farmasi", "pharmacy", "kanta lekap", "contact lens", "optical", "cermin mata", "baby products", "barangan bayi", "powerbank", "casing"),
+        image_cue="one small product upright on white with a clean reflection",
+    ),
+    _z(
+        key="kilau_gula", look="gloss", name="Kilau Gula",
+        feel="sugar white, plum, cherry and butter yellow, candy-shop shine",
+        audience="candy and jelly sellers, bubble tea, mochi and macaron makers, lip and nail brands",
+        verticals=("bakery", "food", "salon"),
+        styles=("studio", "playful", "elegant"), theme="bright",
+        palette={"bg": "#FFF9FB", "surface": "#FFFFFF", "text": "#2B1630", "muted": "#695870", "accent": "#B0204F", "accent_2": "#F9C846"},
+        fonts=("Fredoka", "Figtree", 600),
+        signature_element="a sweet in its wrapper: the photograph as a glossy capsule, a butter-yellow bead in front and a cherry one behind",
+        keywords=("candy", "gula-gula", "jelly", "agar-agar", "mochi", "macaron", "bubble tea", "boba", "lip tint", "lipstik", "nail polish", "pudding"),
+        image_cue="shiny sweets or one glossy product close up on a pale pastel surface",
+    ),
+    _z(
+        key="kilau_malam", look="gloss", name="Kilau Malam",
+        feel="piano black, pearl, champagne and rose, lacquered",
+        audience="premium beauty and fragrance, jewellery, phone and audio accessories, private clinics that asked for a dark page",
+        verticals=("salon", "general", "clothing", "services", "food", "bakery"),
+        styles=("studio", "elegant", "minimal"), theme="dark",
+        palette={"bg": "#0D0D10", "surface": "#17171C", "text": "#F4F1EE", "muted": "#ADA9A6", "accent": "#EBCB98", "accent_2": "#D46A8C"},
+        fonts=("Outfit", "Figtree", 500),
+        signature_element="lacquer and pearl: a tall glossy capsule for the photograph in a dark room, a rose bead and a champagne one catching the light",
+        keywords=("fragrance", "minyak wangi", "serum", "skincare premium", "barang kemas", "pearl necklace", "rantai mutiara", "aesthetic", "estetik", "lash lift", "bulu mata", "phone case"),
+        image_cue="one polished object on black glass, a single soft highlight",
+    ),
+    # ------------------------------------------------------------------ beam
+    _z(
+        key="alur_siang", look="beam", name="Alur Siang",
+        feel="server-room white, graphite, signal green and cyan, switched on",
+        audience="IT and cloud services, internet and network installers, automation and solar firms, accounting software, training providers",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F6F8F8", "surface": "#FFFFFF", "text": "#10181A", "muted": "#4E5C60", "accent": "#0B6B4E", "accent_2": "#19B8C9"},
+        fonts=("Geist", "Geist", 600),
+        signature_element="a floor of light: a grid runs to the horizon under the headline, slanted beams over it, the photograph coming closer as the page moves",
+        keywords=("it support", "cloud computing", "hosting", "rangkaian", "network", "fibre optic", "fiber optic", "automation", "automasi", "smart home", "perisian", "software", "data analytics"),
+        image_cue="equipment, cables or a clean workspace in cool even light",
+    ),
+    _z(
+        key="alur_data", look="beam", name="Alur Data",
+        feel="midnight, fog white, ultramarine light and lime, deep in the machine",
+        audience="AI and data companies, server and hosting providers, security firms, game servers and tech startups that asked for a dark page",
+        verticals=("services", "general"),
+        styles=("studio", "bold", "minimal"), theme="dark",
+        palette={"bg": "#06080F", "surface": "#0F1320", "text": "#EAF0FF", "muted": "#9FAAC6", "accent": "#7CA2FF", "accent_2": "#B7F23E"},
+        fonts=("Geist", "Geist", 500),
+        signature_element="a journey into the machine: a grid floor rushing past, beams of blue light, the photograph approaching out of the dark",
+        keywords=("data centre", "data center", "server", "kecerdasan buatan", "machine learning", "hosting", "cyber security", "keselamatan siber", "blockchain", "startup", "cloud server"),
+        image_cue="rows of lit hardware or one glowing device in a dark room",
+    ),
+    _z(
+        key="alur_neon", look="beam", name="Alur Neon",
+        feel="asphalt black, hot pink and amber, a street at midnight",
+        audience="night food streets and burger joints, karaoke and arcades, car meets and sneaker drops that asked for a dark page",
+        verticals=("food", "bakery", "clothing", "general", "salon"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#0C0A10", "surface": "#17131D", "text": "#F8EEF2", "muted": "#B5A7B0", "accent": "#FFB23E", "accent_2": "#FF4D8D"},
+        fonts=("Barlow Condensed", "Figtree", 700),
+        signature_element="a neon street: a pink-lit grid runs away under the headline, amber beams lean across it, the photograph pulls up close",
+        keywords=("burger malam", "street food", "food truck", "karaoke", "arcade", "car meet", "sneaker", "kasut", "bundle", "satay", "lok lok", "char kuey teow"),
+        image_cue="food or a product under neon signs at night, wet reflections",
+    ),
+    # ------------------------------------------------------------------ wall
+    _z(
+        key="galeri_putih", look="wall", name="Galeri Putih",
+        feel="gallery white, soft black and one cobalt mark, hung with care",
+        audience="art galleries and framers, photographers, architects and interior designers, ceramic and print studios",
+        verticals=("general", "services", "clothing"),
+        styles=("studio", "minimal", "elegant"), theme="bright",
+        palette={"bg": "#F7F7F5", "surface": "#FFFFFF", "text": "#161616", "muted": "#5A5A58", "accent": "#1F3FBF", "accent_2": "#E8B33A"},
+        fonts=("Instrument Serif", "Hanken Grotesk", 400),
+        signature_element="one picture on a white wall: framed, mounted, hung from a wire, a small label beside it and a floor beneath",
+        keywords=("galeri", "gallery", "bingkai", "framing", "jurugambar", "photographer", "arkitek", "architect", "interior design", "hiasan dalaman", "seramik", "art print", "pameran"),
+        image_cue="a single work, room or object photographed square-on with even light",
+    ),
+    _z(
+        key="galeri_kedai", look="wall", name="Galeri Kedai",
+        feel="warm white, espresso and brick red, a menu hung like a show",
+        audience="specialty cafes, patisseries, plated dining, small-batch food makers who want the dish shown like a piece",
+        verticals=("food", "bakery"),
+        styles=("studio", "minimal", "elegant"), theme="bright",
+        palette={"bg": "#FBF9F6", "surface": "#FFFFFF", "text": "#241A16", "muted": "#64564F", "accent": "#A2331F", "accent_2": "#3F7D6B"},
+        fonts=("Newsreader", "Hanken Grotesk", 500),
+        signature_element="the dish as an exhibit: framed and mounted on the wall, a label beside it, a large numeral for every course",
+        keywords=("specialty coffee", "kopi specialty", "patisserie", "plated", "fine dining", "omakase", "degustation", "small batch", "chef table", "brunch"),
+        image_cue="one plate or cup from directly above on a plain surface",
+    ),
+    _z(
+        key="galeri_malam", look="wall", name="Galeri Malam",
+        feel="charcoal wall, warm white, brass and a spotlight",
+        audience="galleries, photographers, tattoo and design studios, plated dining and boutiques that asked for a dark page",
+        verticals=("general", "services", "clothing", "salon", "food", "bakery"),
+        styles=("studio", "minimal", "elegant"), theme="dark",
+        palette={"bg": "#161618", "surface": "#202023", "text": "#F2EFEA", "muted": "#ABA8A3", "accent": "#E5C07B", "accent_2": "#C8553D"},
+        fonts=("Instrument Serif", "Hanken Grotesk", 400),
+        signature_element="a night opening: the picture framed in pale wood on a charcoal wall, brass numerals beside each room",
+        keywords=("galeri malam", "exhibition", "pameran seni", "art studio", "studio seni", "design studio", "portfolio", "portfolio jurugambar", "private dining"),
+        image_cue="one lit work or object against a dark wall",
+    ),
+    # ------------------------------------------------------------------ echo
+    _z(
+        key="gema_kuning", look="echo", name="Gema Kuning",
+        feel="white, black, taxi yellow and royal blue, loud and solid",
+        audience="creative and marketing agencies, print and signage shops, event crews, streetwear and sticker brands",
+        verticals=("services", "general", "clothing"),
+        styles=("studio", "bold", "playful"), theme="bright",
+        palette={"bg": "#FFFFFF", "surface": "#F5F5F2", "text": "#111111", "muted": "#555555", "accent": "#1D3FD1", "accent_2": "#FFC400"},
+        fonts=("Archivo Black", "Figtree", 400),
+        signature_element="letters you could pick up: the headline has a thick yellow side that swings with the pointer, the photograph is a slab with a blue one",
+        keywords=("agensi", "agency", "marketing", "branding", "percetakan", "printing", "signage", "papan tanda", "sticker", "pelekat", "event crew", "streetwear"),
+        image_cue="a bold product or team shot with strong colour and hard light",
+    ),
+    _z(
+        key="gema_sambal", look="echo", name="Gema Sambal",
+        feel="cream white, black, chilli red and lime, shouted from the stall",
+        audience="burger and fried chicken joints, spicy noodle and nasi lemak brands, snack and sambal sellers",
+        verticals=("food", "bakery"),
+        styles=("studio", "bold", "playful"), theme="bright",
+        palette={"bg": "#FFFCF5", "surface": "#FFFFFF", "text": "#151210", "muted": "#5C544E", "accent": "#C81E1E", "accent_2": "#A6D930"},
+        fonts=("Anton", "Figtree", 400),
+        signature_element="a signboard in three dimensions: the name with a thick lime side, the dish on a red slab",
+        keywords=("burger", "ayam gunting", "fried chicken", "mee pedas", "spicy", "sambal viral", "nasi lemak", "korean noodle", "keropok", "snack", "kerepek", "wings"),
+        image_cue="the dish close and stacked high, saturated colour",
+    ),
+    _z(
+        key="gema_malam", look="echo", name="Gema Malam",
+        feel="black, white, electric lime and violet, a poster after dark",
+        audience="gaming and esports brands, gyms and fight clubs, music events, agencies and streetwear that asked for a dark page",
+        verticals=("general", "services", "clothing", "food", "bakery", "salon"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#0B0B0D", "surface": "#17171B", "text": "#F7F7F2", "muted": "#ADADB5", "accent": "#C6F135", "accent_2": "#7C4DFF"},
+        fonts=("Unbounded", "Figtree", 700),
+        signature_element="a headline cut from a block: white letters with a violet side on black, the photograph a slab with a lime one",
+        keywords=("gaming", "esports", "muay thai", "boxing", "tinju", "crossfit", "konsert", "concert", "festival", "rave", "skate", "streetwear"),
+        image_cue="action or product shot with hard flash on a dark ground",
+    ),
+    # ------------------------------------------------------------------ prism
+    _z(
+        key="prisma_pagi", look="prism", name="Prisma Pagi",
+        feel="white, ink, violet, mint and a wash of lilac, light through glass",
+        audience="digital agencies and app studios, cosmetics and nail brands, collectible card and toy shops, optical shops",
+        verticals=("services", "general", "salon"),
+        styles=("studio", "bold", "playful"), theme="bright",
+        palette={"bg": "#FBFAFF", "surface": "#FFFFFF", "text": "#17142B", "muted": "#59566E", "accent": "#6A35D9", "accent_2": "#3BD6B4"},
+        fonts=("Bricolage Grotesque", "Figtree", 700),
+        signature_element="a card that catches the light: the photograph edged in a violet-to-mint gradient, turning in the hand, glass wedges either side",
+        keywords=("digital agency", "agensi digital", "app studio", "web design", "kad koleksi", "trading card", "pokemon", "toy shop", "kosmetik", "cosmetics", "holographic", "nail art"),
+        image_cue="one product or screen on a pale ground with a coloured reflection",
+    ),
+    _z(
+        key="prisma_gula", look="prism", name="Prisma Gula",
+        feel="white, plum, hot pink and sky blue, soda-pop bright",
+        audience="dessert cafes and ice cream bars, bubble tea, cake studios, party and balloon shops",
+        verticals=("bakery", "food", "general"),
+        styles=("studio", "playful", "bold"), theme="bright",
+        palette={"bg": "#FFFAFC", "surface": "#FFFFFF", "text": "#2A1230", "muted": "#68566E", "accent": "#C2187A", "accent_2": "#4FC3F7"},
+        fonts=("Outfit", "Figtree", 700),
+        signature_element="a sweet in a display case: the photograph on a tilted card edged pink to blue, a sheen crossing it",
+        keywords=("ice cream", "aiskrim", "gelato", "dessert cafe", "kafe dessert", "bubble tea", "cake studio", "kek hari jadi", "birthday cake", "belon", "balloon", "party"),
+        image_cue="a bright dessert or drink close up on a pastel surface",
+    ),
+    _z(
+        key="prisma_malam", look="prism", name="Prisma Malam",
+        feel="black, pearl, magenta and cyan, a hologram in the dark",
+        audience="digital and motion studios, game and card shops, DJs and clubs, beauty and phone accessory brands that asked for a dark page",
+        verticals=("general", "services", "salon", "clothing", "food", "bakery"),
+        styles=("studio", "bold", "playful"), theme="dark",
+        palette={"bg": "#0A0A12", "surface": "#141420", "text": "#F3F2FA", "muted": "#A8A7BD", "accent": "#FF7AD9", "accent_2": "#22D3EE"},
+        fonts=("Bricolage Grotesque", "Figtree", 700),
+        signature_element="a hologram card in the dark: magenta running to cyan round the photograph, wedges of the same light either side",
+        keywords=("motion studio", "game shop", "kedai game", "card shop", "club", "kelab malam", "nightlife", "phone accessories", "aksesori telefon", "led", "neon sign"),
+        image_cue="one object with magenta and cyan rim light against black",
+    ),
+    # ------------------------------------------------------------------ slab
+    _z(
+        key="tugu_kapur", look="slab", name="Tugu Kapur",
+        feel="chalk white, black and one signal orange, measured",
+        audience="architects and builders, engineering and fabrication firms, furniture makers, consultancies, type and design studios",
+        verticals=("services", "general"),
+        styles=("studio", "minimal", "bold"), theme="bright",
+        palette={"bg": "#F4F4F1", "surface": "#FFFFFF", "text": "#111111", "muted": "#575755", "accent": "#B83A08", "accent_2": "#1F1F1F"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a standing stone: the photograph as a tall slab turned to show an orange side, on a page ruled in six columns",
+        keywords=("arkitek", "architect", "kontraktor", "contractor", "pembinaan", "construction", "kejuruteraan", "engineering", "fabrication", "perabot", "furniture", "consultancy", "konsultan"),
+        image_cue="a building, a material or one made object, straight-on and precise",
+    ),
+    _z(
+        key="tugu_hijau", look="slab", name="Tugu Hijau",
+        feel="paper white, deep green and brass yellow, plain and sure",
+        audience="tea and coffee roasters, grocers and delis, butchers and fishmongers, knife and kitchenware shops",
+        verticals=("food", "bakery", "general"),
+        styles=("studio", "minimal", "classic"), theme="bright",
+        palette={"bg": "#F9F8F4", "surface": "#FFFFFF", "text": "#14201A", "muted": "#55605A", "accent": "#17603F", "accent_2": "#E0B030"},
+        fonts=("Familjen Grotesk", "Figtree", 700),
+        signature_element="the product as a monument: a tall slab of the photograph with a green side, a full rule and a number over every section",
+        keywords=("roastery", "kopi roaster", "tea house", "kedai teh", "deli", "grocer", "kedai runcit", "butcher", "daging segar", "ikan segar", "kitchenware", "peralatan dapur"),
+        image_cue="one product standing upright on a plain ground, daylight",
+    ),
+    _z(
+        key="tugu_malam", look="slab", name="Tugu Malam",
+        feel="near black, bone white and one red line, monolithic",
+        audience="architects and fabricators, studios, watch and audio brands, barbers and bars that asked for a dark page",
+        verticals=("services", "general", "clothing", "salon", "food", "bakery"),
+        styles=("studio", "minimal", "bold"), theme="dark",
+        palette={"bg": "#0E0E0F", "surface": "#18181A", "text": "#EFEDE8", "muted": "#A6A4A0", "accent": "#FF6B57", "accent_2": "#D9D4C7"},
+        fonts=("Space Grotesk", "Figtree", 600),
+        signature_element="a monolith in the dark: the photograph as a tall slab with a red side, hairlines ruling the black behind it",
+        keywords=("studio reka bentuk", "design firm", "fabricator", "bengkel besi", "metalwork", "barbershop", "speakeasy", "whisky", "hi-fi", "turntable", "monolith"),
+        image_cue="one object or structure lit from the side against black",
+    ),
+    # ------------------------------------------------------------------ tier
+    _z(
+        key="anjung_batu", look="tier", name="Anjung Batu",
+        feel="limestone white, graphite, deep red and brass, built to last",
+        audience="law and accounting firms, developers and property agents, schools and associations, memorial and stone masons",
+        verticals=("services", "general"),
+        styles=("studio", "classic", "elegant"), theme="bright",
+        palette={"bg": "#F5F4F0", "surface": "#FFFFFF", "text": "#1B1B1D", "muted": "#5A5A5E", "accent": "#8C1C2C", "accent_2": "#C9A227"},
+        fonts=("Familjen Grotesk", "Figtree", 700),
+        signature_element="a monument: the photograph stands on a brass step and a stone one above a ground line, each moving a little less than the last",
+        keywords=("guaman", "peguam", "law firm", "akauntan", "accounting", "audit", "pemaju", "developer", "hartanah", "property", "persatuan", "association", "batu nisan"),
+        image_cue="a building front, a boardroom or one person, formal and symmetrical",
+    ),
+    _z(
+        key="anjung_hidang", look="tier", name="Anjung Hidang",
+        feel="ivory, cocoa, pandan green and rose, a tiered stand",
+        audience="wedding cake makers, kuih and dessert tables, high tea, catering and hantaran services",
+        verticals=("bakery", "food"),
+        styles=("studio", "classic", "elegant"), theme="bright",
+        palette={"bg": "#FDFBF7", "surface": "#FFFFFF", "text": "#2A1E18", "muted": "#66584F", "accent": "#2F6B45", "accent_2": "#E79AA8"},
+        fonts=("Outfit", "Figtree", 600),
+        signature_element="a cake stand: the photograph on a rose step and a pale one, every card on two steps of its own",
+        keywords=("kek kahwin", "wedding cake", "kek bertingkat", "tiered cake", "dessert table", "high tea", "hantaran", "katering", "catering", "kuih talam", "pelamin"),
+        image_cue="a cake or a tray of kuih photographed straight on, centred",
+    ),
+    _z(
+        key="anjung_malam", look="tier", name="Anjung Malam",
+        feel="obsidian, sand white, gold and jade, a temple at night",
+        audience="firms, hotels and halls, jewellers, steakhouses and lounges that asked for a dark page",
+        verticals=("services", "general", "food", "bakery", "clothing", "salon"),
+        styles=("studio", "classic", "bold"), theme="dark",
+        palette={"bg": "#0F1011", "surface": "#1A1B1D", "text": "#F1EDE4", "muted": "#AAA69D", "accent": "#E2BD6B", "accent_2": "#2E9C7E"},
+        fonts=("Familjen Grotesk", "Figtree", 700),
+        signature_element="steps lit from below: the photograph on a jade step and a dark one, gold capitals above",
+        keywords=("dewan", "banquet hall", "hotel", "steakhouse", "lounge", "kedai emas", "jeweller", "law office", "firma guaman", "grand opening", "majlis rasmi"),
+        image_cue="a facade, hall or plated dish lit warm against the night, centred",
+    ),
+)
+
+STUDIO_DIRECTIONS = STUDIO_DIRECTIONS + DEPTH_DIRECTIONS
 
 DIRECTIONS = DIRECTIONS + STUDIO_DIRECTIONS
 

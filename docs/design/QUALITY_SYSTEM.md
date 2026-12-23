@@ -85,8 +85,8 @@ calibration page (`scripts/gate_calibration.py`) is now built by the
 composer with real photo slots instead of being patched together.
 Pinned by `tests/test_composer_v2.py`.
 
-**Studio looks (2026-12).** Seventeen complete page dressings on top of the
-same sections (`sections/studio.py`, `sections/studio_signature.py`), for the feel of an agency-built
+**Studio looks (2026-12).** Thirty-seven complete page dressings on top of the
+same sections (`sections/studio.py`, `sections/studio_signature.py`, `sections/studio_depth.py`), for the feel of an agency-built
 site: display type at poster scale, a floating navigation pill, pill
 buttons with a round arrow, numbered sections, whole-colour bands, a band
 of the merchant's words under the hero, a wordmark the width of the page
@@ -113,7 +113,46 @@ pieces that suit it (`quiet` takes almost none).
 | `pulse` | gyms, classes, juice bars, developers | a dot field and a turning ring, a ruler with a playhead on every section, beating bars in the band |
 | `window` | computer repair, sweets, streetwear | every section a window with a title bar on a dotted desktop, the photo window lying over the headline window |
 
-- *How a page gets one.* 75 studio directions (`STUDIO_DIRECTIONS`, each
+Twenty more are **drawn in depth** (`sections/studio_depth.py`): the first
+screen has perspective, layers at different distances that slide past
+each other with the pointer, and pieces with a thickness. All of it is
+CSS 3D (`perspective`, `rotateX/Y`, `translateZ`, layered parallax): no
+WebGL, no 3D model, no extra request.
+
+| Look | Feel | The depth in it |
+|---|---|---|
+| `orbit` | classes, toys, travel, apps | the photo as a small round world, a tilted orbit ring, a moon that goes round it |
+| `frost` | laundries, aircon, dental, detailing | cut corners, a frosted pane floating in front of the photo, a colour block behind it, drifting flecks |
+| `fluid` | sportswear, juice, sauces | the photo inside a slowly changing blob, outlined blobs at two other depths |
+| `expand` | studios, launches, showrooms | the photo lies back in perspective and rises upright as the page is scrolled |
+| `iso` | toys, bento, kits | the photo as the top tile of a stack seen from above, tiles with a real edge |
+| `stage` | one hero product: skincare, watches, cakes | the photo turning a few degrees on a round podium with rings under a light |
+| `hud` | drones, CCTV, gaming, 4x4 | a cut-cornered frame, scan lines, brackets floating in front of the photo |
+| `relic` | crafts, heritage food, gold | carved capitals, a stepped frieze, fluted columns either side of the photo |
+| `cosmos` | SaaS, solar, web3 | three layers of stars at three distances, a planet's lit edge under the photo |
+| `dune` | retreats, farms, villas | the photo as a sun setting behind two ridges that move at different speeds |
+| `saga` | bookshops, themed venues, artisan bakers | the photo in a pointed arch, two deeper arches behind it, mist over their feet |
+| `thread` | tailors, batik, gifts | three stitched swatches that fan apart with the pointer, a thread and a button down the page |
+| `aura` | wellness, audio, lounges | the photo afloat over a blurred turning glow, arcs of sound either side |
+| `gloss` | supplements, sweets, beauty | the photo in a glossy capsule, one bead in front of it and one behind |
+| `beam` | IT, data, night food streets | a floor grid running to the horizon, slanted beams, the photo coming closer on scroll |
+| `wall` | galleries, photographers, plated food | the photo framed, mounted and hung on a wall that turns with the pointer, a floor beneath, no band |
+| `echo` | agencies, print shops, burger joints | letters and the photo with a hard coloured side that swings round with the pointer |
+| `prism` | digital studios, dessert bars, card shops | a gradient-edged card that tilts in the hand, a sheen crossing it, glass wedges either side |
+| `slab` | architects, roasters, makers | the photo as a tall standing slab with a visible side, swaying on a six-column ruled grid, no band |
+| `tier` | firms, halls, tiered cakes | the photo on a flight of steps that each shift a little less than the one above |
+
+- *How the depth is driven.* A second small script (`#binaapp-depth-js`,
+  added to these looks only) writes the pointer position (`--mx`, `--my`,
+  -1…1) and the scroll progress of the first screen (`--sy`, 0…1) onto
+  `.bs-hero`. All three rest at 0 in the stylesheet, so a page whose
+  script never runs shows the same composition standing still. A picture
+  the scroll brings upright or closer starts that way unless the script
+  has set `html.bs-d`. The pointer is followed only on
+  `(hover: hover) and (pointer: fine)`; a phone gets the composition and
+  the slow keyframe motion. Nothing moves under `prefers-reduced-motion`.
+
+- *How a page gets one.* 135 studio directions (`STUDIO_DIRECTIONS`, each
   with a `look`) join the library, so Auto can pick them and they answer
   to the existing style chips through their tags. The new **Studio
   Premium** chip (`design_style: "studio"`) narrows the plan to them. A
@@ -121,10 +160,12 @@ pieces that suit it (`quiet` takes almost none).
   the direction's look, else (under Studio Premium) the plan's surface,
   else `index`. A look fixes its own alignment and tone.
 - *Drawn from references, not copied.* The directions were drawn while
-  studying three batches of award-level reference sites. Each
+  studying four batches of award-level reference sites (the fourth, twenty
+  immersive 3D sites, gave the looks drawn in depth). Each
   is an original in a style family: no direction carries another brand's
-  name, mark, artwork or exact palette, and the WebGL/3D scenes some of
-  those sites are built around are outside what a composed page does.
+  name, mark, artwork or exact palette, and the WebGL scenes, 3D models
+  and game-like navigation those sites are built around are outside what
+  a composed page does: the depth looks are their CSS-only relatives.
 - *Only the merchant's words.* The word band repeats the business name and
   the menu's category names, never an item name (the item-integrity check
   counts those) and is `aria-hidden` + `data-binaapp-not-item`. The seal

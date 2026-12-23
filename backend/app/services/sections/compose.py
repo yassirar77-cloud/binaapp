@@ -98,7 +98,7 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
         '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n'
         f'<link href="{esc(theme.fonts_href)}" rel="stylesheet">\n'
         f"{FONT_AWESOME}\n{render_css(theme)}\n</head>\n<body>\n{body}\n{render_order_bar(spec)}\n{DRAWER_SCRIPT}\n"
-        f"{studio.STUDIO_SCRIPT + chr(10) if look else ''}</body>\n</html>\n"
+        f"{studio.scripts_for(look) + chr(10) if look else ''}</body>\n</html>\n"
     )
 
 

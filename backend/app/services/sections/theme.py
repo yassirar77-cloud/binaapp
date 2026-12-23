@@ -32,7 +32,7 @@ AA_TEXT = 4.5
 #:   soft      – rounded cards, soft shadows (default)
 #:   outline   – square corners, ink borders, hard offset shadows
 #:   editorial – hairline rules, serif-friendly, no card chrome
-#: and the seventeen studio looks (``sections/studio.py``): complete page
+#: and the thirty-seven studio looks (``sections/studio.py``): complete page
 #: dressings a studio direction is drawn for.
 HOUSE_VARIANTS = ("soft", "outline", "editorial")
 VARIANTS = HOUSE_VARIANTS + studio.STUDIO_VARIANTS
