@@ -233,6 +233,47 @@ class SupabaseService:
             print(f"❌ Delete user error: {str(e)}")
             return False
 
+    async def update_user_email(self, user_id: str, new_email: str) -> Dict[str, Any]:
+        """
+        Change an auth user's email via the Supabase Admin API.
+
+        Used when someone mistyped their address at signup and the
+        verification code can never reach them. Returns {"ok": True} on
+        success, {"ok": False, "error": "email_exists"} when the address
+        belongs to another account, {"ok": False} otherwise.
+        """
+        try:
+            url = f"{self.url}/auth/v1/admin/users/{user_id}"
+            async with self._client() as client:
+                response = await client.put(
+                    url,
+                    headers=self.service_headers,
+                    json={"email": new_email, "email_confirm": True},
+                )
+                if response.status_code not in [200, 201]:
+                    error_text = response.text
+                    print(f"❌ Update user email failed: {response.status_code} - {error_text}")
+                    lowered = error_text.lower()
+                    if "email_exists" in lowered or "already been registered" in lowered or "already registered" in lowered:
+                        return {"ok": False, "error": "email_exists"}
+                    return {"ok": False}
+
+                # Keep the copy on profiles in step. Best-effort: the auth
+                # user is the source of truth for login.
+                try:
+                    await client.patch(
+                        f"{self.url}/rest/v1/profiles",
+                        headers=self.service_headers,
+                        params={"id": f"eq.{user_id}"},
+                        json={"email": new_email},
+                    )
+                except Exception as e:
+                    print(f"⚠️ Could not sync profiles.email for {user_id}: {e}")
+            return {"ok": True}
+        except Exception as e:
+            print(f"❌ Update user email error: {str(e)}")
+            return {"ok": False}
+
     async def create_user_profile(self, user_id: str, email: str, full_name: Optional[str] = None, role: str = "customer") -> Optional[Dict[str, Any]]:
         """
         Create a user profile in the public.profiles table.

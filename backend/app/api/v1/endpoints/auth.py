@@ -12,6 +12,7 @@ from app.models.schemas import (
     UserCreate,
     UserLogin,
     VerifyEmailRequest,
+    ChangeEmailRequest,
 )
 from app.services.supabase_client import supabase_service
 from app.services.email_service import email_service
@@ -63,6 +64,7 @@ async def _issue_verification_code(user_id: str, email: str, full_name: str = No
 # behind one address.
 register_address_limit = Limit("register-address", cap=30, window_seconds=600)
 resend_user_limit = Limit("resend-verification-user", cap=5, window_seconds=600)
+change_email_user_limit = Limit("change-email-user", cap=5, window_seconds=3600)
 
 
 @router.post("/register", response_model=dict, status_code=status.HTTP_201_CREATED)
@@ -370,6 +372,86 @@ async def resend_verification(current_user: dict = Depends(get_current_user)):
     sent = await _issue_verification_code(user_id=user_id, email=email)
     return {
         "message": "Verification code sent" if sent else "Could not send verification email, please try again",
+        "email_verified": False,
+        "verification_email_sent": sent,
+    }
+
+
+@router.post("/change-email", response_model=dict)
+async def change_email(
+    payload: ChangeEmailRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Correct the email of an account that has not been verified yet.
+
+    Someone who mistypes their address at signup never receives the code
+    (the mail bounces), and the mistyped address stays taken, so without
+    this they are stuck. Only unverified accounts may use it: once an
+    address is proven, changing it would need proof of the new one first.
+
+    Moves the account to the new address, emails a fresh code there and
+    returns a new token carrying the new address.
+    """
+    user_id = current_user.get("sub") or current_user.get("id")
+    old_email = (current_user.get("email") or "").strip().lower()
+    new_email = str(payload.email).strip().lower()
+
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token - please login again"
+        )
+
+    if await supabase_service.is_email_verified(user_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "E-mel ini sudah disahkan dan tidak boleh ditukar di sini. / "
+                "This email is already verified and cannot be changed here."
+            ),
+        )
+
+    if new_email == old_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ini e-mel yang sama. Sila masukkan e-mel yang betul. / That is the same email.",
+        )
+
+    enforce(
+        (change_email_user_limit, str(user_id)),
+        message="Terlalu banyak pertukaran e-mel. Sila cuba lagi kemudian.",
+    )
+
+    result = await supabase_service.update_user_email(user_id, new_email)
+    if not result.get("ok"):
+        if result.get("error") == "email_exists":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "E-mel ini sudah berdaftar. Sila log masuk. / "
+                    "This email is already registered. Please log in."
+                ),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Gagal menukar e-mel. Sila cuba lagi. / Could not change the email. Please try again.",
+        )
+
+    sent = False
+    if settings.EMAIL_VERIFICATION_ENABLED:
+        try:
+            sent = await _issue_verification_code(user_id=user_id, email=new_email)
+        except Exception as e:
+            logger.error(f"Verification code issuance failed for {new_email}: {e}")
+
+    logger.info(f"✅ Email changed for unverified user {user_id}: {old_email} -> {new_email} (code sent: {sent})")
+
+    return {
+        "message": "Email updated",
+        "access_token": create_access_token(data={"sub": user_id, "email": new_email}),
+        "token_type": "bearer",
+        "email": new_email,
         "email_verified": False,
         "verification_email_sent": sent,
     }

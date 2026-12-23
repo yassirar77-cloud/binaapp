@@ -285,6 +285,70 @@ class TestEmailVerification:
         assert response.status_code in (401, 403)
 
 
+class TestChangeEmail:
+    def test_requires_auth(self, auth_client):
+        response = auth_client.post("/api/v1/change-email", json={"email": "right@example.com"})
+        assert response.status_code in (401, 403)
+
+    def test_moves_unverified_account_and_sends_code(
+        self, auth_client, mock_supabase_service, mock_email_service, valid_token, test_user_id
+    ):
+        from app.core.security import decode_access_token
+
+        mock_supabase_service.is_email_verified.return_value = False
+        mock_supabase_service.update_user_email.return_value = {"ok": True}
+
+        response = auth_client.post(
+            "/api/v1/change-email",
+            json={"email": "Right@Example.com"},
+            headers={"Authorization": f"Bearer {valid_token}"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["email"] == "right@example.com"
+        assert data["verification_email_sent"] is True
+        mock_supabase_service.update_user_email.assert_awaited_once_with(test_user_id, "right@example.com")
+        assert mock_email_service.send_verification_code.await_args.kwargs["user_email"] == "right@example.com"
+        # The new token carries the new address, so resend goes there too.
+        claims = decode_access_token(data["access_token"])
+        assert claims["sub"] == test_user_id
+        assert claims["email"] == "right@example.com"
+
+    def test_refused_once_verified(self, auth_client, mock_supabase_service, valid_token):
+        mock_supabase_service.is_email_verified.return_value = True
+
+        response = auth_client.post(
+            "/api/v1/change-email",
+            json={"email": "other@example.com"},
+            headers={"Authorization": f"Bearer {valid_token}"},
+        )
+
+        assert response.status_code == 400
+        mock_supabase_service.update_user_email.assert_not_awaited()
+
+    def test_address_taken_by_another_account(self, auth_client, mock_supabase_service, mock_email_service, valid_token):
+        mock_supabase_service.is_email_verified.return_value = False
+        mock_supabase_service.update_user_email.return_value = {"ok": False, "error": "email_exists"}
+
+        response = auth_client.post(
+            "/api/v1/change-email",
+            json={"email": "taken@example.com"},
+            headers={"Authorization": f"Bearer {valid_token}"},
+        )
+
+        assert response.status_code == 409
+        mock_email_service.send_verification_code.assert_not_awaited()
+
+    def test_rejects_malformed_address(self, auth_client, mock_supabase_service, valid_token):
+        response = auth_client.post(
+            "/api/v1/change-email",
+            json={"email": "not-an-email"},
+            headers={"Authorization": f"Bearer {valid_token}"},
+        )
+        assert response.status_code == 422
+
+
 class TestLogout:
     def test_logout_requires_auth(self, auth_client):
         response = auth_client.post("/api/v1/logout")
