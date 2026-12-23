@@ -1,5 +1,8 @@
-// Helpers for the create page's "Cakap je" button: the merchant speaks
-// about the shop and the text lands in the story field.
+// Helpers for the two voice buttons: "Cakap je" on the create page (the
+// merchant speaks about the shop and the text lands in the story field)
+// and "Cakap untuk ubah" in the editor (the merchant says what to change).
+
+import { detectIntent, detectWhatsappNumberChange } from './aiAssistantIntent'
 
 export const VOICE_MAX_SECONDS = 120
 export const VOICE_MIN_MS = 1000
@@ -55,6 +58,14 @@ const MESSAGES = {
     busy: 'Terlalu banyak rakaman. Cuba lagi sebentar nanti.',
     unavailable: 'Suara tidak tersedia buat masa ini. Sila taip cerita anda.',
     failed: 'Gagal menukar suara kepada teks. Cuba lagi.',
+    editIdle: 'Cakap untuk ubah',
+    editHint: 'Tekan dan cakap apa yang anda nak ubah. Cth: "Tukar warna butang jadi hijau".',
+    editListening: 'Sedang dengar… tekan Berhenti bila siap.',
+    editHeard: 'Saya dengar:',
+    editConfirmBig: 'Ini perubahan besar. Semak ayat di bawah, kemudian tekan Laksanakan Perubahan.',
+    editConfirmContact: 'Semak nombor WhatsApp di bawah, kemudian tekan Laksanakan Perubahan.',
+    editUndo: 'Batal perubahan tadi',
+    editUndone: 'Perubahan tadi dibatalkan.',
   },
   en: {
     idle: 'Just talk',
@@ -73,6 +84,14 @@ const MESSAGES = {
     busy: 'Too many recordings. Try again in a little while.',
     unavailable: 'Voice is not available right now. Please type your story.',
     failed: 'Could not turn your voice into text. Try again.',
+    editIdle: 'Speak to change',
+    editHint: 'Tap and say what you want to change. E.g. "Make the button green".',
+    editListening: 'Listening… tap Stop when you are done.',
+    editHeard: 'I heard:',
+    editConfirmBig: 'This is a big change. Check the sentence below, then tap Laksanakan Perubahan.',
+    editConfirmContact: 'Check the WhatsApp number below, then tap Laksanakan Perubahan.',
+    editUndo: 'Undo that change',
+    editUndone: 'That change was undone.',
   },
 } as const
 
@@ -97,4 +116,25 @@ export function transcribeErrorKey(status: number, body: { success?: boolean; av
   if (body.available === false) return 'unavailable'
   if (!body.text || !body.text.trim()) return 'empty'
   return null
+}
+
+/** What the editor does with a spoken instruction.
+ *
+ *  Only a small, specific edit is applied straight away: it changes the
+ *  page in the editor and nothing is stored until the merchant saves. A
+ *  full regenerate spends a credit and replaces the page, and a WhatsApp
+ *  change is written to the live site at once — a misheard word must not
+ *  trigger either, so those wait for the merchant to read the sentence
+ *  and press the button. */
+export type VoiceEditRoute = 'apply' | 'confirm_regenerate' | 'confirm_contact'
+
+export function voiceEditRoute(spoken: string): VoiceEditRoute {
+  if (detectWhatsappNumberChange(spoken)) return 'confirm_contact'
+  return detectIntent(spoken).intent === 'quick_edit' ? 'apply' : 'confirm_regenerate'
+}
+
+/** Speech models end a sentence with a full stop; an instruction reads
+ *  better in the prompt box without it. */
+export function tidySpokenInstruction(spoken: string): string {
+  return spoken.replace(/\s+/g, ' ').trim().replace(/[.。]+$/, '')
 }

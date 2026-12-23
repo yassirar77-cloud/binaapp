@@ -989,7 +989,7 @@ Jika anda tidak berpuas hati dengan respons kami, anda boleh membuat aduan kepad
 - Qwen (Alibaba Cloud International) — pengesahan foto penghantaran AI.
 
 **(b) Singapura (sambungan):**
-- Qwen (Alibaba Cloud International) — semakan keselamatan dan kategori imej janaan, sandaran bagi kritik reka bentuk, serta menukar rakaman suara kepada teks apabila anda menggunakan butang "Cakap je" di halaman cipta (rakaman tidak disimpan).
+- Qwen (Alibaba Cloud International) — semakan keselamatan dan kategori imej janaan, sandaran bagi kritik reka bentuk, serta menukar rakaman suara kepada teks apabila anda menggunakan butang suara ("Cakap je" di halaman cipta, "Cakap untuk ubah" dalam editor; rakaman tidak disimpan).
 
 **(c) Amerika Syarikat:**
 - Stability AI — penjanaan imej AI;
@@ -1344,7 +1344,7 @@ Setiap kemas kini versi disenaraikan dengan nombor versi, tarikh, dan ringkasan 
         'Seksyen 20 ditulis semula sebagai laporan status jujur mengenai komitmen 60 hari v3.0: sokongan Do-Not-Track telah dilaksanakan dan melebihi skop (analitik tanpa kuki dan Global Privacy Control tidak dijanjikan), manakala UI persetujuan AI dan banner notis pelawat TIDAK dilaksanakan menjelang tarikh akhir 20 Julai 2026 dan dikomitkan semula kepada 31 Januari 2027.',
         'Seksyen 18A baharu mendedahkan integrasi TikTok untuk akaun rasmi BinaApp (@binaapp.my): data yang diakses melalui TikTok Login Kit (profil asas, kebenaran menerbit), tujuannya (menerbitkan kandungan pemasaran BinaApp sendiri sahaja), penyimpanan token OAuth dalam bentuk disulitkan dengan akses peranan perkhidmatan sahaja, dan cara memutuskan sambungan (butang "Disconnect TikTok" yang membatalkan dan memadam token). Tiada data merchant atau customer dihantar kepada TikTok.',
         'Kemas kini kecil (3 Disember 2026) — model penjanaan laman web dinaik taraf daripada Z.ai glm-5.3 kepada Z.ai glm-5.4. Pembekal (Z.ai / Zhipu AI), tempat pemprosesan (Republik Rakyat China) dan data yang dihantar tidak berubah (Seksyen 6).',
-        'Kemas kini kecil (23 Disember 2026) — input suara pilihan yang baharu di halaman cipta ("Cakap je"). Apabila anda memilih untuk menggunakannya, rakaman anda dihantar kepada Qwen (Alibaba Cloud International, Singapura) untuk ditukar kepada teks dan tidak disimpan oleh BinaApp (Seksyen 16).',
+        'Kemas kini kecil (23 Disember 2026) — input suara pilihan yang baharu di halaman cipta ("Cakap je") dan dalam editor ("Cakap untuk ubah"). Apabila anda memilih untuk menggunakannya, rakaman anda dihantar kepada Qwen (Alibaba Cloud International, Singapura) untuk ditukar kepada teks dan tidak disimpan oleh BinaApp (Seksyen 16).',
       ],
     },
     {

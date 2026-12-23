@@ -25,6 +25,8 @@ import {
 } from '@/lib/aiAssistantIntent';
 import { pollMessageForElapsed } from '@/lib/regeneratePollMessages';
 import { DESIGN_BRIEF_MAX, normalizeDesignBrief } from '@/lib/designBrief';
+import { tidySpokenInstruction, voiceEditRoute, voiceMessage } from '@/lib/voiceStory';
+import VoiceEditButton from '@/components/VoiceEditButton';
 import DesignStudioPanel from '@/components/DesignStudioPanel';
 import HeroVideoPanel from '@/components/HeroVideoPanel';
 import PromoKitPanel from '@/components/PromoKitPanel';
@@ -110,6 +112,13 @@ export default function EditorPage() {
   // saved yet. Drives the unsaved-changes guard. A full regenerate is
   // persisted server-side, so it does NOT set this flag.
   const [dirty, setDirty] = useState(false);
+
+  // "Cakap untuk ubah": the last sentence the speech model heard, shown
+  // back so the merchant can see what the AI acted on.
+  const [heard, setHeard] = useState<string | null>(null);
+  // The page before and after the last quick edit. The undo button shows
+  // only while the buffer still holds that edit's result.
+  const [lastEdit, setLastEdit] = useState<{ before: string; after: string } | null>(null);
 
   // Poll bookkeeping kept in refs so the unmount cleanup can clear the
   // interval and the elapsed-time message stays stable across renders.
@@ -407,7 +416,7 @@ export default function EditorPage() {
   // Quick edit: POST /api/edit-website (proxies to /api/edit-html) WITH
   // an auth token. Updates the in-memory html only — not persisted until
   // the user hits Simpan, so we mark the buffer dirty.
-  async function runQuickEdit() {
+  async function runQuickEdit(spoken?: string) {
     const token = await getApiAuthToken();
     if (!token) {
       const msg = 'Sila log masuk semula untuk meneruskan.';
@@ -418,7 +427,7 @@ export default function EditorPage() {
 
     setApplying(true);
     setAssistantMode('quick_edit');
-    const instruction = prompt.trim();
+    const instruction = (spoken ?? prompt).trim();
     try {
       const response = await fetch('/api/edit-website', {
         method: 'POST',
@@ -438,8 +447,16 @@ export default function EditorPage() {
 
       const data = await response.json().catch(() => ({}));
       if (response.ok && data?.success && data?.html) {
+        setLastEdit({ before: html, after: data.html });
         setHtml(data.html);
         setDirty(true);
+        // On a phone the preview sits below the assistant: after a spoken
+        // edit, bring it into view so the change is seen without scrolling.
+        if (spoken) {
+          setTimeout(() => {
+            document.getElementById('editor-preview')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }, 150);
+        }
         setPrompt('');
         setSelectedChipId(null);
         toast.success('Perubahan dibuat. Tekan Simpan untuk kekal.');
@@ -457,6 +474,38 @@ export default function EditorPage() {
       setApplying(false);
       setAssistantMode(null);
     }
+  }
+
+  // "Cakap untuk ubah". The spoken sentence always lands in the prompt box.
+  // Only a small, specific edit runs by itself (it is not stored until
+  // Simpan and can be undone); a full regenerate or a WhatsApp change
+  // waits for the merchant to read the sentence and press the button.
+  function handleSpoken(spokenRaw: string) {
+    const spoken = tidySpokenInstruction(spokenRaw).slice(0, 5000);
+    if (!spoken || !website || applying) return;
+    setAssistantError(null);
+    setHeard(spoken);
+    setPrompt(spoken);
+    setSelectedChipId(null);
+    const route = voiceEditRoute(spoken);
+    if (route === 'apply') {
+      runQuickEdit(spoken);
+      return;
+    }
+    toast(
+      voiceMessage('ms', route === 'confirm_contact' ? 'editConfirmContact' : 'editConfirmBig'),
+      { id: 'voice-story', icon: '👀', duration: 6000 }
+    );
+  }
+
+  function undoLastEdit() {
+    if (!lastEdit || applying || html !== lastEdit.after) return;
+    setHtml(lastEdit.before);
+    // The buffer may now differ from what is stored (the edit could have
+    // been saved in between), so it is treated as unsaved.
+    setDirty(true);
+    setLastEdit(null);
+    toast.success(voiceMessage('ms', 'editUndone'));
   }
 
   // Full regenerate: PATCH /regenerate then poll GET /:id until status
@@ -695,7 +744,7 @@ export default function EditorPage() {
               <h2 className="text-lg font-bold text-gray-900">AI Assistant</h2>
             </div>
             <p className="text-sm text-gray-500 mb-4">
-              Taip apa-apa perubahan — AI akan tentukan sama ada edit kecil
+              Taip atau cakap apa-apa perubahan — AI akan tentukan sama ada edit kecil
               atau jana semula keseluruhan laman web.
               {typeof website?.generation_count === 'number' && (
                 <span className="ml-1 text-gray-400">
@@ -703,6 +752,20 @@ export default function EditorPage() {
                 </span>
               )}
             </p>
+
+            <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 p-3">
+              <VoiceEditButton
+                busy={applying}
+                getToken={async () => (await getApiAuthToken()) || getStoredToken()}
+                onText={handleSpoken}
+              />
+              {heard && (
+                <p className="mt-2 text-xs text-gray-600" data-testid="voice-heard">
+                  <span className="font-semibold">{voiceMessage('ms', 'editHeard')}</span>{' '}
+                  &ldquo;{heard}&rdquo;
+                </p>
+              )}
+            </div>
 
             {/* Current stored description */}
             {website?.description && (
@@ -925,12 +988,22 @@ export default function EditorPage() {
           </div>
 
           {/* Live preview */}
-          <section className="lg:sticky lg:top-20 self-start w-full">
+          <section id="editor-preview" className="lg:sticky lg:top-20 self-start w-full scroll-mt-20">
             <div className="flex flex-col border border-gray-200 rounded-2xl overflow-hidden shadow-sm bg-white">
               <div className="bg-gray-100 px-4 py-2 border-b border-gray-200 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-gray-700">
                   👁 Pratonton
                 </h2>
+                {!applying && lastEdit && html === lastEdit.after && (
+                  <button
+                    type="button"
+                    data-testid="undo-last-edit"
+                    onClick={undoLastEdit}
+                    className="px-3 py-1.5 border border-gray-300 bg-white rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-50 transition-colors"
+                  >
+                    ↩ {voiceMessage('ms', 'editUndo')}
+                  </button>
+                )}
                 {dirty && (
                   <span className="text-[11px] font-medium text-amber-600">
                     Belum disimpan

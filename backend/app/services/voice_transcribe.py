@@ -1,8 +1,9 @@
-"""Speech to text for the create page's "Cakap je" button.
+"""Speech to text for the voice buttons ("Cakap je" on the create page,
+"Cakap untuk ubah" in the editor).
 
-A merchant records up to two minutes about their shop and the speech
-model (Qwen-Audio ASR on DashScope) returns it as text for the story
-field. The recording is sent to the model and not stored anywhere.
+A merchant records up to two minutes and the speech model (Qwen-Audio
+ASR on DashScope) returns it as text for the story field or the
+editor's prompt box. The recording is sent to the model and not stored anywhere.
 
 Pure apart from the injected HTTP call.
 """

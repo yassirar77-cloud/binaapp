@@ -1,6 +1,7 @@
-"""POST /api/voice/transcribe — a spoken shop description as text.
+"""POST /api/voice/transcribe — a merchant's recording as text.
 
-Called by the create page's "Cakap je" button. Takes one short recording
+Called by the create page's "Cakap je" button (the shop's story) and the
+editor's "Cakap untuk ubah" button (what to change). Takes one short recording
 (multipart field ``audio``) and returns {"success", "available", "text"};
 ``available=false`` when no speech model is configured.
 """
@@ -23,8 +24,8 @@ router = APIRouter()
 
 # Each call runs a paid speech model, so it belongs to a signed-in merchant
 # and is paced per account.
-voice_limit = Limit("voice", cap=15, window_seconds=600)
-voice_daily_limit = Limit("voice-day", cap=60, window_seconds=86400)
+voice_limit = Limit("voice", cap=30, window_seconds=600)
+voice_daily_limit = Limit("voice-day", cap=150, window_seconds=86400)
 
 
 def _refuse(status: int, error: str) -> JSONResponse:
