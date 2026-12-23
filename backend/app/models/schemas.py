@@ -74,6 +74,24 @@ class VerifyEmailRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=10)
 
 
+class ChangeEmailRequest(BaseModel):
+    """Payload for correcting a mistyped signup email before verification."""
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def reject_disposable_email(cls, v: str) -> str:
+        from app.core.config import settings
+        from app.core.disposable_emails import is_disposable_email
+
+        if getattr(settings, "BLOCK_DISPOSABLE_EMAILS", True) and is_disposable_email(v):
+            raise ValueError(
+                "Alamat e-mel sekali guna tidak dibenarkan. "
+                "Sila gunakan e-mel kekal. / Disposable email addresses are not allowed."
+            )
+        return v
+
+
 class UserResponse(UserBase):
     id: str
     created_at: datetime

@@ -498,6 +498,44 @@ export async function verifyEmail(code: string) {
 }
 
 /**
+ * Correct a mistyped signup email (unverified accounts only). The backend
+ * moves the account to the new address, emails a fresh code there and
+ * returns a new token carrying the new address.
+ */
+export async function changeEmail(newEmail: string) {
+  const token = getStoredToken()
+  if (!token) {
+    throw new Error('Sila log masuk semula untuk menukar e-mel anda.')
+  }
+
+  const response = await fetch(`${API_BASE}/api/v1/change-email`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ email: newEmail }),
+  })
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(data, 'Gagal menukar e-mel'))
+  }
+
+  let user: any = { email: data.email, email_verified: false }
+  try {
+    const storedUser = localStorage.getItem(USER_KEY)
+    if (storedUser) user = { ...JSON.parse(storedUser), email: data.email }
+  } catch {
+    // non-fatal
+  }
+  storeAuthData(data.access_token, user)
+
+  return data
+}
+
+/**
  * Request a new verification code to be emailed to the current user.
  */
 export async function resendVerification() {
