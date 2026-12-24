@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { getAttribution } from './attribution'
+import { resilientAuthLock } from './authLock'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -30,6 +31,10 @@ export const supabase =
           storage: typeof window !== 'undefined' ? window.localStorage : undefined,
           // Mobile browser support
           flowType: 'pkce', // Better for mobile browsers
+          // Every database call waits for this lock. The library's default
+          // fails the call after 10s when another (frozen) tab holds it —
+          // see lib/authLock.ts.
+          lock: resilientAuthLock,
           debug: process.env.NODE_ENV === 'development',
         },
         global: {
