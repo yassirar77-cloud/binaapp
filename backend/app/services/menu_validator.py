@@ -455,6 +455,12 @@ def is_valid_menu_item_name(name: str) -> bool:
     it's NOT a real food/product item (e.g., "WhatsApp", "SAYA", "Hubungi")
     
     This prevents AI from hallucinating menu items from generated HTML content.
+
+    ONLY for names an AI extracted (scraped from generated HTML, read off a
+    photo). NEVER for a row the merchant typed: the word list refuses
+    "Normal Service", "Servis Biasa", "Item 1", "Lain-lain" and "Wedding
+    Package", which are what real businesses sell. Applying it to typed rows
+    dropped a merchant's service from their page (job ea1eddee).
     """
     if not name or not isinstance(name, str):
         return False

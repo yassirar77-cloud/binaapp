@@ -27,7 +27,6 @@ from app.services import build_preview
 from app.services import late_images as _late_images
 from app.models.schemas import WebsiteGenerationRequest, Language
 from app.services.business_types import normalize_business_type
-from app.services.menu_validator import is_valid_menu_item_name
 from app.api.upload import router as upload_router, early_refusal as upload_early_refusal
 from app.api.v1.endpoints.menu_delivery import router as menu_delivery_router
 from app.api.v1.endpoints.health import router as health_router
@@ -1098,6 +1097,7 @@ async def get_generation_status(job_id: str):
     # The visual gate's verdict and the mobile screenshot it took, for the
     # create page's preview-before-publish step.
     _vg = None
+    _items_check = None
     try:
         _validation = job.get("validation")
         if isinstance(_validation, str):
@@ -1109,6 +1109,16 @@ async def get_generation_status(job_id: str):
                 "fixes": _vg_full.get("fixes") or [], "preview_mobile_url": _vg_full.get("preview_mobile_url"),
                 "failed_checks": [c.get("name") for c in (_vg_full.get("checks") or []) if isinstance(c, dict) and not c.get("ok")],
             }
+        # A page that lacks one of the merchant's items is not a pass,
+        # whatever the rendering checks said.
+        _items_check = (_validation or {}).get("merchant_items") if isinstance(_validation, dict) else None
+        if isinstance(_items_check, dict) and _items_check.get("ok") is False:
+            _vg = _vg or {"summary": "", "attempt": None, "fixes": [], "preview_mobile_url": None, "failed_checks": []}
+            _vg["passed"] = False
+            _vg["failed_checks"] = list(_vg.get("failed_checks") or []) + ["merchant_items"]
+            _vg["summary"] = "FAIL merchant_items({})".format(
+                len(_items_check.get("missing") or []) + len(_items_check.get("missing_price") or [])
+            )
     except Exception as _vg_err:
         logger.warning(f"👁️ Could not read the visual gate for {job_id[:8]}: {_vg_err}")
 
@@ -1118,6 +1128,7 @@ async def get_generation_status(job_id: str):
         "progress": job_progress,
         "html": job_html if job_status == "completed" else None,
         "visual_gate": _vg,
+        "merchant_items": _items_check if isinstance(_items_check, dict) else None,
         "preview_mobile_url": (_vg or {}).get("preview_mobile_url"),
         "styles": styles if job_status == "completed" else None,
         "variants": variants if job_status == "completed" else None,  # Frontend expects this!
@@ -2052,6 +2063,73 @@ async def _site_file_put(path: str, html: str) -> None:
         raise RuntimeError(f"storage upload {path}: {resp.status_code}")
 
 
+def _check_merchant_items(
+    job_id: str,
+    html: str,
+    menu_items: Optional[list],
+    *,
+    language: str = "ms",
+    wa_digits: str = "",
+    show_prices: bool = True,
+    description: str = "",
+    stage: str = "",
+) -> str:
+    """THE HARD ITEM CHECK. Every row the merchant typed must be in the
+    menu/services section of the page, by name and price. A missing row is
+    put back and the page is checked again; a page that still lacks one is
+    flagged (``needs_manual_review``, ``validation.ok`` false) and is never
+    reported as passing. Returns the page to ship; never raises."""
+    if not menu_items or not html:
+        return html
+    try:
+        from app.services import menu_fidelity as _mf
+        from app.services.whatsapp_prefill import order_prefill_for
+        try:
+            _prefill = order_prefill_for(description or "", language, business_type="food")
+        except Exception:
+            _prefill = ""
+        html, _report = _mf.ensure_items_in_menu(
+            html, menu_items, language=language, wa_digits=wa_digits or "",
+            show_prices=show_prices, order_prefill=_prefill,
+        )
+        _dict = {**_report.as_dict(), "stage": stage}
+        if _report.reinserted:
+            logger.error(
+                f"🔴 ITEM CHECK job={job_id[:8]} [{stage}] {len(_report.reinserted)} merchant item(s) were missing "
+                f"from the menu section and were put back: {_report.reinserted}"
+            )
+        if not _report.ok:
+            logger.error(
+                f"🔴 ITEM CHECK FAILED job={job_id[:8]} [{stage}] missing={_report.missing} "
+                f"missing_price={_report.missing_price} — flagged for manual review"
+            )
+        elif not _report.reinserted:
+            logger.info(f"🧾 ITEM CHECK job={job_id[:8]} [{stage}] {_report.total}/{_report.total} merchant items in the menu section")
+        if supabase and (_report.reinserted or not _report.ok or stage == "final"):
+            try:
+                _row = supabase.table("generation_jobs").select("validation").eq("job_id", job_id).execute()
+                _existing = (_row.data or [{}])[0].get("validation") or {}
+                if isinstance(_existing, str):
+                    _existing = json.loads(_existing)
+                _prev = _existing.get("merchant_items") or {}
+                # Keep what an earlier stage put back, so the row says so.
+                _dict["reinserted"] = list(dict.fromkeys(list(_prev.get("reinserted") or []) + _dict["reinserted"]))
+                _existing["merchant_items"] = _dict
+                _patch = {"validation": _existing, "updated_at": datetime.now().isoformat()}
+                if not _report.ok:
+                    _existing["ok"] = False
+                    _existing["errors"] = list(_existing.get("errors") or []) + [
+                        f"merchant_item_missing: {n}" for n in (_report.missing + _report.missing_price)
+                    ]
+                    _patch["needs_manual_review"] = True
+                supabase.table("generation_jobs").update(_patch).eq("job_id", job_id).execute()
+            except Exception as _db_err:
+                logger.warning(f"⚠️ Could not record the item check: {_db_err}")
+    except Exception as _err:
+        logger.error(f"🚨 ITEM_CHECK_ERROR job={job_id[:8]} [{stage}]: {_err}")
+    return html
+
+
 async def run_generation_task(
     job_id: str,
     description: str,
@@ -2533,7 +2611,6 @@ async def run_generation_task(
 
             # Detect business type from description for proper category assignment
             from app.services.business_types import detect_business_type, detect_item_category
-            from app.services.menu_validator import is_valid_menu_item_name
             business_type = detect_business_type(description)
             logger.info(f"🏢 Detected business type: {business_type}")
 
@@ -2552,7 +2629,9 @@ async def run_generation_task(
                 for idx, img in enumerate(images):
                     if isinstance(img, dict):
                         img_url = img.get("url", "")
-                        img_name = img.get("name", f"Item {idx+1}")
+                        # A photo the merchant did not name is not an item;
+                        # it is never given a made-up name.
+                        img_name = str(img.get("name") or "").strip()
                         # CRITICAL: Use user's price if provided
                         user_price = img.get("price")
                         if user_price:
@@ -2564,16 +2643,15 @@ async def run_generation_task(
                             img_price = default_prices[idx % len(default_prices)]
                     else:
                         img_url = str(img)
-                        img_name = f"Item {idx+1}"
+                        img_name = ""
                         img_price = default_prices[idx % len(default_prices)]
 
-                    # Skip empty names or hero images
-                    if not img_name or img_name == "Hero Image" or img_name.strip() == "":
-                        continue
-
-                    # CRITICAL: Validate menu item name to prevent hallucinated items
-                    if not is_valid_menu_item_name(img_name):
-                        logger.warning(f"   ⚠️ Skipping invalid menu item: '{img_name}'")
+                    # Skip unnamed photos and the hero photo. A name the
+                    # merchant typed is kept whatever it says ("Normal
+                    # Service", "Item 1", "Lain-lain"): the word blocklist
+                    # is for text scraped from generated HTML, never for
+                    # the merchant's own rows.
+                    if not img_name or img_name == HERO_IMAGE_SLOT_NAME:
                         continue
 
                     # Auto-detect category based on item name and business type
@@ -2738,6 +2816,14 @@ async def run_generation_task(
                         logger.warning(f"⚠️ Could not record feature contract: {_fc_db_err}")
         except Exception as _fc_err:
             logger.warning(f"⚠️ Feature contract check skipped: {_fc_err}")
+
+        # Every row the merchant typed is in the menu section, or it is put
+        # back now, so the visual gate below looks at the page that ships.
+        html = _check_merchant_items(
+            job_id, html, menu_items, language=language,
+            wa_digits=(wa_digits if whatsapp_enabled else ""), show_prices=show_prices,
+            description=description, stage="before_gate",
+        )
 
         # VISUAL QA GATE (quality system, stage 2). The page the customer
         # will see — widgets injected — is rendered at 390px and 1280px,
@@ -2912,6 +2998,14 @@ async def run_generation_task(
         }
         html = replace_template_placeholders(html, generation_data)
         logger.info(f"📤 HTML after placeholder replacement: {len(html)} chars")
+
+        # The same check on the page exactly as it is saved: the gate above
+        # may have repaired or rebuilt it since.
+        html = _check_merchant_items(
+            job_id, html, menu_items, language=language,
+            wa_digits=(wa_digits if whatsapp_enabled else ""), show_prices=show_prices,
+            description=description, stage="final",
+        )
 
         # Step 5: MARK COMPLETED - THIS IS CRITICAL!
         logger.info(f"💾 Saving completed job to Supabase... (job_id={job_id})")
@@ -3120,6 +3214,11 @@ async def start_generation(request: Request):
         return _auth_required_response()
     ip = client_ip(request.headers, request.client.host if request.client else None)
     return await _start_generation_from_body(apply_identity(body, identity), identity=identity, client_addr=ip)
+
+
+#: The name the create page gives the hero photo in ``images``. It labels a
+#: slot, it is not something the merchant sells.
+HERO_IMAGE_SLOT_NAME = "Hero Image"
 
 
 def _input_payload_for_job(body: dict) -> dict:
@@ -3508,13 +3607,21 @@ async def _start_generation_from_body(
     # {name, price} the create page collects, so those are accepted as a
     # fallback: frontend and backend deploy independently and prices must
     # not vanish again in the window between them.
-    def _coerce_menu_items(raw) -> list:
+    # What the merchant typed is never judged by its name. This used to run
+    # every row through is_valid_menu_item_name(), a word blocklist written
+    # for text scraped out of generated HTML ("service", "servis", "package",
+    # "item", "lain", "session"...), so "Normal Service" RM80 was dropped
+    # here, before the job started, and every later check agreed with the
+    # two rows that were left (job ea1eddee). The only rows skipped are the
+    # ones with no name and, among uploaded-photo rows, the hero photo's own
+    # slot label.
+    def _coerce_menu_items(raw, photo_rows: bool = False) -> list:
         items = []
         for entry in (raw or []):
             if not isinstance(entry, dict):
                 continue
             name = str(entry.get("name") or "").strip()
-            if not name or not is_valid_menu_item_name(name):
+            if not name or (photo_rows and name == HERO_IMAGE_SLOT_NAME):
                 continue
             price = entry.get("price")
             price = "" if price is None else str(price).strip()
@@ -3561,7 +3668,7 @@ async def _start_generation_from_body(
     _items_source = "menu_items"
     if not supplied_menu_items:
         supplied_menu_items = _coerce_menu_items(
-            body.get("gallery_metadata") or body.get("images")
+            body.get("gallery_metadata") or body.get("images"), photo_rows=True
         )
         _items_source = "gallery rows (legacy client)"
 

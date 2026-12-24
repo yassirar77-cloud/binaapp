@@ -162,20 +162,23 @@ class TestSixPricedItemsReachTheTask:
         assert resp.status_code == 200, resp.text
         assert [i["price"] for i in captured["menu_items"]] == ALL_PRICES
 
-    def test_ui_noise_is_rejected_not_rendered_as_an_item(self, client):
-        """Names like "WhatsApp" and "Hubungi Kami" are page furniture that
-        earlier extraction turned into menu items."""
+    def test_only_a_row_without_a_name_is_skipped(self, client):
+        """A typed row is never judged by its name. This test used to assert
+        that "WhatsApp" and "Hubungi Kami" were refused; the word blocklist
+        behind that also refused "Normal Service" (job ea1eddee), and it was
+        written for text scraped from generated HTML, which this route no
+        longer does. See test_merchant_items_never_dropped.py."""
         resp, captured = _post(client, {
             "description": SALON_DESC,
             "menu_items": [
                 {"name": "Balayage", "price": "RM380"},
-                {"name": "WhatsApp", "price": ""},
-                {"name": "Hubungi Kami", "price": ""},
+                {"name": "Hair Service", "price": "RM50"},
                 {"name": "", "price": "RM99"},
+                {"name": "   ", "price": ""},
             ],
             "user_id": "u-1",
         })
-        assert [i["name"] for i in captured["menu_items"]] == ["Balayage"]
+        assert [i["name"] for i in captured["menu_items"]] == ["Balayage", "Hair Service"]
 
     def test_typed_items_do_not_hijack_the_image_choice(self, client):
         """Item rows carry no photo. They must not be counted as uploads —
