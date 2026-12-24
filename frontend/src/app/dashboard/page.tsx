@@ -55,6 +55,9 @@ export default function DashboardPage() {
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // The site list itself failed to load (as opposed to a delete failing):
+  // the banner then offers "Cuba lagi" instead of leaving a dead end.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [showLimitModal, setShowLimitModal] = useState(false)
@@ -100,6 +103,7 @@ export default function DashboardPage() {
 
     setLoading(true)
     setError('')
+    setLoadFailed(false)
 
     try {
       // Auth check — aligned with /my-projects pattern
@@ -113,9 +117,9 @@ export default function DashboardPage() {
 
       setUser(currentUser as User)
 
-      // Fetch projects and plan limit in parallel — both only need the user id
-      const [{ data, error: supabaseError }, planLimitResult] = await Promise.all([
-        supabase
+      const client = supabase
+      const fetchWebsites = () =>
+        client
           .from('websites')
           .select('*')
           .eq('user_id', currentUser.id)
@@ -126,14 +130,28 @@ export default function DashboardPage() {
           // down and read by the merchant as "it never saved". updated_at
           // is written on every publish; created_at only breaks ties.
           .order('updated_at', { ascending: false })
-          .order('created_at', { ascending: false }),
+          .order('created_at', { ascending: false })
+
+      // Fetch projects and plan limit in parallel — both only need the user id
+      const [first, planLimitResult] = await Promise.all([
+        fetchWebsites(),
         // Plan limit is non-critical for display widgets — swallow failures
         getWebsiteLimit(currentUser.id).catch(() => null)
       ])
 
+      // One quiet second try: a phone coming back from the mail app (to read
+      // the sign-up code) often fails the first request it makes.
+      let { data, error: supabaseError } = first
+      if (supabaseError) {
+        console.error('Error fetching projects (retrying once):', supabaseError)
+        await new Promise((resolve) => setTimeout(resolve, 800))
+        ;({ data, error: supabaseError } = await fetchWebsites())
+      }
+
       if (supabaseError) {
         console.error('Error fetching projects:', supabaseError)
-        throw new Error('Failed to load projects')
+        setLoadFailed(true)
+        throw new Error('Senarai website tidak dapat dimuatkan. Sila cuba lagi.')
       }
 
       // Transform to Project interface
@@ -161,7 +179,7 @@ export default function DashboardPage() {
       }
     } catch (err: any) {
       console.error('Load projects error:', err)
-      setError(err.message || 'Failed to load projects')
+      setError(err.message || 'Senarai website tidak dapat dimuatkan. Sila cuba lagi.')
     } finally {
       setLoading(false)
     }
@@ -396,8 +414,18 @@ export default function DashboardPage() {
       {/* Error message — preserved */}
       {error && (
         <div className="relative z-10 mx-auto max-w-7xl px-4 lg:px-6 mt-4">
-          <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-4 text-red-400 text-sm">
-            {error}
+          <div className="rounded-xl bg-red-500/10 border border-red-500/20 p-4 text-red-400 text-sm flex items-center justify-between gap-3">
+            <span>{error}</span>
+            {loadFailed && (
+              <button
+                type="button"
+                onClick={loadProjects}
+                disabled={loading}
+                className="shrink-0 rounded-lg border border-red-400/40 px-3 py-1.5 font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+              >
+                Cuba lagi
+              </button>
+            )}
           </div>
         </div>
       )}
