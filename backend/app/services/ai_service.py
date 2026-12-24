@@ -8416,6 +8416,13 @@ IMPORTANT RULES:
             logger.warning(f"📝 Brief facts check skipped: {err}")
             return html
 
+    def _sells_food(self, request: WebsiteGenerationRequest) -> bool:
+        """The same reading of the business the image auto-fill uses."""
+        try:
+            return self._autofill_prompt_category(request.description, getattr(request, "business_type", None)) == "food"
+        except Exception:
+            return True
+
     def _menu_item_image_pairs(self, request: WebsiteGenerationRequest, image_urls: Optional[Dict]) -> List[Tuple[str, str]]:
         """(item name, url) for every photo made or uploaded FOR an item:
         the auto-fill's ``gallery{i}``/``gallery{i}_name`` pairs, then named
@@ -8456,7 +8463,7 @@ IMPORTANT RULES:
             if items and image_urls is not None:  # None = images off for this site
                 items, _n_photos = _mf.attach_item_images(
                     items, self._menu_item_image_pairs(request, image_urls),
-                    ai_urls=getattr(self, "_ai_image_urls", None) or (),
+                    ai_urls=getattr(self, "_ai_image_urls", None) or (), food=self._sells_food(request),
                 )
                 if _n_photos:
                     logger.info(f"🍽️ Menu block: {_n_photos} item(s) carry their generated/uploaded photo")
@@ -8579,6 +8586,7 @@ IMPORTANT RULES:
         if items and urls:
             items, _n_photos = _mf.attach_item_images(
                 items, self._menu_item_image_pairs(request, urls), ai_urls=getattr(self, "_ai_image_urls", None) or (),
+                food=self._sells_food(request),
             )
             if _n_photos:
                 logger.info(f"🍽️ Composed menu: {_n_photos} item(s) carry their generated/uploaded photo")
@@ -9721,15 +9729,18 @@ IMPORTANT RULES:
         _supplied = self._normalize_supplied_menu_items(
             getattr(request, "menu_items", None)
         )
-        if _supplied and is_food:
+        if _supplied:
             # Spend the whole cap (minus the hero) on the menu: sets first,
             # then one item per category per round, so a café shows coffee,
             # tea, a dish and a dessert — not four coffees (_mf.photo_plan).
             # Drinks under a drinks heading, kids' items and add-ons stay
-            # text-only cards.
+            # text-only cards. A shop's items are planned the same way (it
+            # stopped at the four gallery slots: a boutique's first four
+            # items had photos, its jubah and tudung had none); every one of
+            # them may carry a photo.
             _budget = max(len(missing_slots), cap - (1 if hero_missing else 0))
             _plan = [
-                it.name for it in _mf.photo_plan(_mf.normalize_items(_supplied), _budget + len(uploaded_names))
+                it.name for it in _mf.photo_plan(_mf.normalize_items(_supplied), _budget + len(uploaded_names), food=is_food)
                 if not _covered(it.name)
             ][:_budget]
             slot_names = _plan[:len(missing_slots)]
@@ -9737,15 +9748,6 @@ IMPORTANT RULES:
             logger.info(
                 f"📋 Auto-fill photo plan ({len(_plan)} of {_budget}) across categories — skipping AI "
                 f"extraction: {', '.join(_plan) or '(none)'}"
-            )
-        elif missing_slots and _supplied:
-            _ranked = _mf.normalize_items(_supplied)
-            slot_names = [
-                it.name for it in _ranked if not _covered(it.name)
-            ][:len(missing_slots)]
-            logger.info(
-                f"📋 Auto-fill using {len(slot_names)} merchant-supplied item "
-                f"name(s) — skipping AI extraction: {', '.join(slot_names) or '(none)'}"
             )
         elif missing_slots:
             if is_food:
@@ -9830,15 +9832,16 @@ IMPORTANT RULES:
                     self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject),
                 )
             )
-        # F&B: planned items past the four gallery slots go to menu-only
-        # slots (menuphoto{n}) that the menu block reads; the cap still
-        # bounds the total.
-        if is_food and _supplied:
-            # First-category / "Set" items keep their third photo attempt and
-            # set-meal prompts; the rest of the plan gets the normal two.
-            _tier_is_set.update({
-                it.name: _mf.is_set_category(it.category) for it in _mf.photo_tier(_mf.normalize_items(_supplied))
-            })
+        # Planned items past the four gallery slots go to menu-only slots
+        # (menuphoto{n}) that the menu block reads; the cap still bounds the
+        # total.
+        if _supplied:
+            if is_food:
+                # First-category / "Set" items keep their third photo attempt
+                # and set-meal prompts; the rest of the plan gets the normal two.
+                _tier_is_set.update({
+                    it.name: _mf.is_set_category(it.category) for it in _mf.photo_tier(_mf.normalize_items(_supplied))
+                })
             for _n_extra, name in enumerate(_menu_only_names, 1):
                 work.append(
                     (

@@ -148,3 +148,71 @@ async def test_uploaded_item_photos_are_not_regenerated(monkeypatch):
     assert "Nasi Lemak Ayam Berempah" not in planned
     assert urls["gallery1"] == "https://res.cloudinary.com/demo/own.jpg"  # the merchant's photo stays
     assert "Croissant Ayam Mayo" in planned  # the next Makanan item takes the slot
+
+
+# ---------------------------------------------------------------------------
+# A shop's items are planned the same way. The auto-fill stopped at the four
+# gallery slots for anything that is not F&B: a boutique with six items got
+# photos of the first four, and its jubah and tudung stayed text-only.
+# ---------------------------------------------------------------------------
+
+BUTIK = [
+    ("Baju Kurung Moden", None, "Baju Kurung"),
+    ("Baju Kurung Kedah", None, "Baju Kurung"),
+    ("Kebaya Labuh", None, "Kebaya"),
+    ("Kemeja Linen", None, "Kemeja"),
+    ("Jubah Harian", None, "Jubah"),
+    ("Tudung Bawal", None, "Tudung"),
+]
+
+
+def _shop_req(rows):
+    return WebsiteGenerationRequest(
+        description="Butik pakaian yang menjual baju kurung, kebaya, kemeja linen, jubah dan tudung.",
+        language=Language.MALAY, business_name="Butik Benang", business_type="clothing", subdomain="butikbenang",
+        menu_items=[MenuItemInput(name=n, price=p, category=c) for n, p, c in rows],
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_shop_gets_a_photo_for_every_item_the_cap_allows(monkeypatch):
+    svc, prompts = _svc(monkeypatch)
+    urls = {}
+    made = await svc._autofill_missing_images(_shop_req(BUTIK), urls)
+    assert made == 7 and len(prompts) == 7 and urls.get("hero")  # hero + all six items
+    # One per category first, so every rack is shown before a second kurung.
+    assert [urls[f"gallery{i}_name"] for i in range(1, 5)] == [
+        "Baju Kurung Moden", "Kebaya Labuh", "Kemeja Linen", "Jubah Harian",
+    ]
+    assert [urls[f"menuphoto{i}_name"] for i in range(1, 3)] == ["Tudung Bawal", "Baju Kurung Kedah"]
+    items, attached = mf.attach_item_images(_items(BUTIK), svc._menu_item_image_pairs(_shop_req(BUTIK), urls), food=False)
+    assert attached == 6 and all(it.image_url for it in items)
+
+
+@pytest.mark.asyncio
+async def test_a_shop_with_a_lower_cap_still_shows_every_category(monkeypatch):
+    svc, prompts = _svc(monkeypatch)
+    urls = {}
+    await svc._autofill_missing_images(_shop_req(BUTIK), urls, max_ai_images=6)
+    assert len(prompts) == 6
+    named = [urls.get(f"gallery{i}_name") for i in range(1, 5)] + [urls.get("menuphoto1_name")]
+    assert named == ["Baju Kurung Moden", "Kebaya Labuh", "Kemeja Linen", "Jubah Harian", "Tudung Bawal"]
+
+
+def test_a_shops_childrens_rack_is_not_a_kids_menu():
+    rows = [("Baju Kurung Budak", None, "Kanak-kanak"), ("Kemeja Linen", None, "Dewasa"), ("Stokin", None, "Tambahan")]
+    # On a menu these headings are text-only ...
+    assert _names(mf.photo_plan(_items(rows), 3)) == ["Kemeja Linen"]
+    # ... in a shop every item may carry its photo.
+    assert _names(mf.photo_plan(_items(rows), 3, food=False)) == ["Baju Kurung Budak", "Kemeja Linen", "Stokin"]
+    pairs = [(n, f"https://img/{i}.jpg") for i, (n, _p, _c) in enumerate(rows)]
+    assert mf.attach_item_images(_items(rows), pairs)[1] == 1
+    assert mf.attach_item_images(_items(rows), pairs, food=False)[1] == 3
+
+
+def test_a_shops_items_keep_the_merchants_order():
+    """No category, prices 6 / 12 / 4 / 15: a menu would lead with the
+    dearest. A laundry's list stays as the merchant wrote it."""
+    rows = [("Basuh 10kg", "6", None), ("Basuh 20kg", "12", None), ("Pengering", "4", None), ("Cuci selimut", "15", None)]
+    assert _names(mf.photo_plan(_items(rows), 4, food=False)) == ["Basuh 10kg", "Basuh 20kg", "Pengering", "Cuci selimut"]
+    assert _names(mf.photo_plan(_items(rows), 4))[0] == "Cuci selimut"

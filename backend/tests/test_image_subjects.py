@@ -125,7 +125,7 @@ def test_the_shop_name_is_never_part_of_an_image_prompt():
 
 def test_a_garment_is_described_in_words_the_image_model_can_draw():
     assert isub.garment_words("Kebaya Labuh") == "long fitted long-sleeved blouse with a front opening and a long skirt"
-    assert isub.garment_words("Tudung Bawal") == "square headscarf"
+    assert isub.garment_words("Tudung Bawal") == "plain square hijab headscarf, a folded square of soft fabric"
     assert isub.garment_words("Kemeja Linen Putih") == "button-up shirt Linen white"
     # Whole words only, and what it does not know is left alone.
     assert isub.garment_words("Blue denim jacket") == "Blue denim jacket"
