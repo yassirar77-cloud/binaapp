@@ -422,11 +422,16 @@ def _check_item_integrity(html: str, brief: GenerationBrief) -> List[ValidationI
                 f"{item['name']}" + (f" ({item.get('price')})" if item.get("price") else ""),
             ))
 
-    # (b) No supplied name may head two different cards. One name, one item:
-    # a repeat means a second item was overwritten with this one.
+    # (b) No supplied name may head more cards than the merchant listed rows
+    # of that name. One row, one card: an extra one means another item was
+    # overwritten with this one. (The same name at two prices is two rows —
+    # "Chemical Wash" RM150 and RM180 — and heads two cards.)
+    rows_by_name: Dict[str, int] = {}
+    for i in items:
+        rows_by_name[_norm(i["name"])] = rows_by_name.get(_norm(i["name"]), 0) + 1
     for name, item in supplied_by_name.items():
         used = [h for _pos, h in headings if _norm(h) == name]
-        if len(used) > 1:
+        if len(used) > rows_by_name.get(name, 1):
             issues.append(ValidationIssue(
                 "duplicate_item_name",
                 "One supplied item name heads more than one card",

@@ -86,6 +86,14 @@ class MenuItemSpec:
     def key(self) -> str:
         return normalize_name(self.name)
 
+    @property
+    def uid(self) -> str:
+        """Identity of one merchant row: the name AND the price. Two rows
+        that share a name and differ in price ("Nasi Lemak" RM5 and
+        "Nasi Lemak" RM8) are two items; only a row repeated with the same
+        name and the same price is a double entry."""
+        return f"{self.key}|{_price_key(self.price)}"
+
 
 def normalize_name(text: str) -> str:
     """Comparison key: case-, punctuation- and whitespace-insensitive, with
@@ -99,14 +107,18 @@ def normalize_name(text: str) -> str:
 
 def normalize_items(raw: Optional[Iterable[Any]]) -> List[MenuItemSpec]:
     """Merchant rows (MenuItemInput models, dicts, DB rows or bare strings) →
-    specs. Rows without a name are dropped; nothing here ever raises."""
+    specs. Rows without a name are dropped, and so is a row that repeats an
+    earlier one exactly (same name, same price). Nothing else is: a name is
+    never judged here ("Normal Service", "Item 1" and "Lain-lain" are what
+    the merchant sells), and the same name at a different price is another
+    item. Nothing here ever raises."""
     out: List[MenuItemSpec] = []
     seen = set()
     for entry in (raw or []):
         try:
             if isinstance(entry, MenuItemSpec):
-                if entry.key and entry.key not in seen:
-                    seen.add(entry.key)
+                if entry.key and entry.uid not in seen:
+                    seen.add(entry.uid)
                     out.append(entry)
                 continue
             if hasattr(entry, "model_dump"):
@@ -138,9 +150,9 @@ def normalize_items(raw: Optional[Iterable[Any]]) -> List[MenuItemSpec]:
                     or is_signature_name(name)
                 ),
             )
-            if spec.key in seen:
+            if spec.uid in seen:
                 continue
-            seen.add(spec.key)
+            seen.add(spec.uid)
             out.append(spec)
         except Exception:
             continue
@@ -324,7 +336,6 @@ def attach_item_images(
     _ai_keys = {_url_key(u) for u in ai_urls if u}
     out = list(items)
     eligible = {it.key for it in image_priority(out, food=food)}
-    index = {it.key: i for i, it in enumerate(out)}
     attached = 0
     for name, url in images:
         if budget is not None and attached >= budget:
@@ -335,7 +346,10 @@ def attach_item_images(
         it = match_item(name, out)
         if it is None or it.key not in eligible or it.image_url:
             continue
-        out[index[it.key]] = _replace(it, image_url=url, illustrative=_url_key(url) in _ai_keys)
+        # Rows that share the name (the same item at two prices) share the photo.
+        for i, row in enumerate(out):
+            if row.key == it.key and not row.image_url:
+                out[i] = _replace(row, image_url=url, illustrative=_url_key(url) in _ai_keys)
         attached += 1
     return out, attached
 
@@ -825,6 +839,34 @@ def _collect_cards(root: Tag) -> List[Tag]:
     return [c for c in cards if id(c) not in inner]
 
 
+def _shown_price_key(card: Tag) -> str:
+    """The first price printed in ``card``, as a comparison key ("" = none)."""
+    for s in card.find_all(string=_PRICE_RE):
+        if s.parent is not None and s.parent.name not in ("script", "style"):
+            return _price_key(_PRICE_RE.search(str(s)).group(0))
+    return ""
+
+
+def _row_for_card(item: MenuItemSpec, card: Tag, items: Sequence[MenuItemSpec], found: Dict[str, Tag]) -> MenuItemSpec:
+    """Which merchant row a card named like ``item`` stands for, when several
+    rows share that name. The row with the card's own price wins; otherwise
+    the first row no card has taken yet. A single row is returned as is."""
+    rows = [it for it in items if it.key == item.key]
+    if len(rows) <= 1:
+        return item
+    shown = _shown_price_key(card)
+    free = [it for it in rows if it.uid not in found]
+    for it in free:
+        if shown and _price_key(it.price) == shown:
+            return it
+    if free:
+        return free[0]
+    for it in rows:
+        if shown and _price_key(it.price) == shown:
+            return it
+    return item
+
+
 def reconcile_menu(
     html: str,
     raw_items: Optional[Iterable[Any]],
@@ -868,17 +910,18 @@ def reconcile_menu(
             report.removed.append(name)
             card.decompose()
             continue
-        if item.key in found and not in_slot:
+        item = _row_for_card(item, card, items, found)
+        if item.uid in found and not in_slot:
             report.duplicates.append(name)
             card.decompose()
             continue
-        if item.key in found and in_slot:
+        if item.uid in found and in_slot:
             # The slot wins: drop the earlier (model-written) copy.
-            prev = found[item.key]
+            prev = found[item.uid]
             if prev is not card and prev is not authoritative and prev not in (authoritative.descendants if authoritative else ()):
                 report.duplicates.append(name)
                 prev.decompose()
-        found[item.key] = card
+        found[item.uid] = card
         if not in_slot:
             if name_el is not None and normalize_name(name) != item.key:
                 _replace_text(name_el, item.name)
@@ -887,7 +930,7 @@ def reconcile_menu(
                 _fix_price(card, item, report)
     report.matched = len(found)
 
-    missing = [it for it in items if it.key not in found]
+    missing = [it for it in items if it.uid not in found]
     if missing:
         block = render_menu_block(
             missing, language=language, wa_digits=wa_digits, show_prices=show_prices,
@@ -982,3 +1025,192 @@ def log_report(report: MenuFidelityReport, *, business: str = "", model: str = "
         logger.warning(summary)
     else:
         logger.info(summary)
+
+
+# ---------------------------------------------------------------------------
+# The hard check: every merchant row is in the menu section of the page
+# ---------------------------------------------------------------------------
+#
+# Job ea1eddee: the merchant typed "Normal Service" RM80, "Chemical Wash"
+# RM150 and "Gas Top-up" RM100. A name filter upstream dropped the first row
+# before generation, every later check was handed the two rows that were
+# left, and the page was reported as passing with a service missing.
+#
+# This check is the one that cannot be talked out of it. It takes the rows as
+# the merchant sent them, looks ONLY inside the menu/services section of the
+# finished page (the name in a meta description, the story or a JSON-LD block
+# does not count) and requires a card per row: the exact name and, where
+# prices are shown, that row's price in the same card.
+
+@dataclass
+class ItemPresenceReport:
+    total: int = 0
+    section_found: bool = False
+    #: Rows with no card of that name in the menu section.
+    missing: List[str] = field(default_factory=list)
+    #: Rows whose card is there without that row's price.
+    missing_price: List[str] = field(default_factory=list)
+    #: Rows put back by ``ensure_items_in_menu``.
+    reinserted: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.missing and not self.missing_price
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "ok": self.ok, "total": self.total, "section_found": self.section_found,
+            "missing": list(self.missing), "missing_price": list(self.missing_price),
+            "reinserted": list(self.reinserted),
+        }
+
+
+def _label(it: MenuItemSpec) -> str:
+    return f"{it.name} @ {it.price}" if it.price else it.name
+
+
+def _price_keys_in(el: Tag) -> List[str]:
+    """Every price printed inside ``el``, also one split across elements
+    (``RM<span>7.00</span>``)."""
+    keys: List[str] = []
+    for text in (el.get_text(" ", strip=True), el.get_text("", strip=True)):
+        for m in _PRICE_RE.findall(text or ""):
+            k = _price_key(m)
+            if k and k not in keys:
+                keys.append(k)
+    return keys
+
+
+def _name_elements(root: Tag, keys: Iterable[str]) -> Dict[str, List[Tag]]:
+    """For each wanted name key: the elements of the section whose text IS
+    that name (not a sentence that mentions it), innermost first, in page
+    order. Scripts and styles are not page text."""
+    wanted = set(k for k in keys if k)
+    out: Dict[str, List[Tag]] = {k: [] for k in wanted}
+    seen = set()
+    for s in root.find_all(string=True):
+        parent = s.parent
+        if parent is None or parent.name in ("script", "style", "title", "option"):
+            continue
+        k = normalize_name(str(s))
+        el: Optional[Tag] = parent
+        if k not in wanted:
+            # The name set across child elements ("<h4>Nasi <em>Lemak</em></h4>").
+            k, el = "", None
+            for anc in (parent, parent.parent):
+                if isinstance(anc, Tag) and anc is not root and anc.name not in ("script", "style"):
+                    ak = normalize_name(anc.get_text(" ", strip=True))
+                    if ak in wanted:
+                        k, el = ak, anc
+                        break
+        if el is None or id(el) in seen:
+            continue
+        seen.add(id(el))
+        out[k].append(el)
+    return out
+
+
+def _card_prices(name_el: Tag, root: Tag, other_names: Sequence[Tag]) -> List[str]:
+    """The prices of the card ``name_el`` names: those of its nearest ancestor
+    that prints a price, unless that ancestor also holds another item's name
+    (then it is the grid, and the card itself shows no price)."""
+    el: Optional[Tag] = name_el
+    while el is not None and el is not root:
+        prices = _price_keys_in(el)
+        if prices:
+            if len(prices) > 1 and any(o is not name_el and o in el.descendants for o in other_names):
+                return []
+            return prices
+        el = el.parent
+    return []
+
+
+def verify_items_in_menu(html: str, raw_items: Optional[Iterable[Any]], *, show_prices: bool = True) -> ItemPresenceReport:
+    """Is every merchant row in the menu/services section of ``html``, by its
+    exact name and (when prices are shown) with its own price? Read-only."""
+    items = normalize_items(raw_items)
+    report = ItemPresenceReport(total=len(items))
+    if not items:
+        return report
+    span = find_menu_section(html or "", items)
+    if span is None:
+        report.missing = [_label(it) for it in items]
+        return report
+    report.section_found = True
+    soup = BeautifulSoup(html[span[0]:span[1]], "html.parser")
+    root = soup.find("section") or soup
+    named = _name_elements(root, [it.key for it in items])
+    every_name = [el for els in named.values() for el in els]
+    taken = set()
+    for it in items:
+        candidates = [el for el in named.get(it.key, []) if id(el) not in taken]
+        if not candidates:
+            report.missing.append(_label(it))
+            continue
+        need_price = bool(show_prices and it.price)
+        chosen = None
+        if need_price:
+            want = _price_key(it.price)
+            chosen = next((el for el in candidates if want in _card_prices(el, root, every_name)), None)
+            if chosen is None:
+                report.missing_price.append(_label(it))
+                continue
+        taken.add(id(chosen if chosen is not None else candidates[0]))
+    return report
+
+
+def _append_block_to_menu(html: str, block: str, items: Sequence[MenuItemSpec]) -> str:
+    """Put ``block`` at the end of the menu section (before the footer when
+    the page has no menu section). String splice: nothing is re-serialised."""
+    span = find_menu_section(html, items)
+    if span is None:
+        return _insert_before_footer(
+            html, f'<section id="menu" class="py-16 md:py-24"><div class="max-w-6xl mx-auto px-4">{block}</div></section>'
+        )
+    start, end = span
+    fragment = html[start:end]
+    close = fragment.lower().rfind("</section>")
+    if close < 0:
+        return html[:end] + block + html[end:]
+    return html[:start] + fragment[:close] + f'<div class="max-w-6xl mx-auto px-4">{block}</div>' + fragment[close:] + html[end:]
+
+
+def ensure_items_in_menu(
+    html: str,
+    raw_items: Optional[Iterable[Any]],
+    *,
+    language: str = "ms",
+    wa_digits: str = "",
+    show_prices: bool = True,
+    order_prefill: str = "",
+) -> Tuple[str, ItemPresenceReport]:
+    """Verify, and put back what is missing. Two repairs, each followed by a
+    fresh check: the reconciler (which also restores a wrong price or a
+    reworded name in place), then a plain block of the rows still missing,
+    appended to the menu section. A report that is still not ``ok`` after
+    both means the page must not be called passing."""
+    report = verify_items_in_menu(html, raw_items, show_prices=show_prices)
+    if report.ok or not html:
+        return html, report
+    items = normalize_items(raw_items)
+    first_missing = list(report.missing) + list(report.missing_price)
+    variant = "outline" if detect_outline_style(html) else "default"
+    try:
+        html, _ = reconcile_menu(
+            html, items, language=language, wa_digits=wa_digits, show_prices=show_prices,
+            order_prefill=order_prefill, variant=variant,
+        )
+    except Exception as err:  # the plain block below still runs
+        logger.warning(f"🍽️ ITEM CHECK reconcile failed: {err}")
+    after = verify_items_in_menu(html, items, show_prices=show_prices)
+    if not after.ok:
+        still = set(after.missing) | set(after.missing_price)
+        rows = [it for it in items if _label(it) in still]
+        block = render_menu_block(
+            rows, language=language, wa_digits=wa_digits, show_prices=show_prices, order_prefill=order_prefill,
+            with_css=("binaapp-menu-block-css" not in html), variant=variant,
+        )
+        html = _append_block_to_menu(html, block, items)
+        after = verify_items_in_menu(html, items, show_prices=show_prices)
+    after.reinserted = [n for n in first_missing if n not in after.missing and n not in after.missing_price]
+    return html, after
