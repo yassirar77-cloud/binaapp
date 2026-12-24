@@ -9619,7 +9619,7 @@ IMPORTANT RULES:
             return url
         logger.warning(f"👁️ Image check {slot_key}: REJECTED — {'; '.join(failures)} [{verdict.reason}] — regenerating stricter")
         self._last_image_rejections.append({"slot": slot_key, "reasons": failures, "reason": verdict.reason, "outcome": "retried"})
-        strict = image_subjects.stricter_prompt(prompt)
+        strict = image_subjects.stricter_prompt(prompt, subject, image_subjects.slot_variant(slot_key))
         try:
             retry = await self._generate_image(strict, food=(is_food and not verbatim), zai_phase=zai_phase, doodle=doodle)
         except Exception as err:

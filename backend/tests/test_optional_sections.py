@@ -217,6 +217,43 @@ def test_gallery_is_built_only_from_uploads_nothing_else_uses():
     assert spec.gallery[2].alt == "Kek Mak Teh – gambar 3"
 
 
+def test_a_generated_photo_with_no_item_to_sit_on_is_the_about_picture():
+    """Weezee (live): a photographer with no item list asked for AI images.
+    Four were made under service names, none had a card, and the page went
+    out with the hero alone."""
+    from app.services.sections import compose_page
+    from app.services.sections.copy import fallback_copy
+    from app.services.sections.theme import theme_from_plan
+
+    req = type("R", (), {
+        "business_name": "Weezee", "description": "Professional photographer specializing in weddings and events.",
+        "language": "en", "menu_items": [], "uploaded_images": [], "include_whatsapp": False, "include_maps": False,
+        "include_contact_form": False,
+    })()
+    made = [f"{C}ai-{n}.png" for n in (1, 2, 3)]
+    urls = {"hero": HERO, "gallery1": made[0], "gallery1_name": "Wedding Photography", "gallery2": made[1],
+            "gallery2_name": "Event Coverage", "gallery3": made[2], "gallery3_name": "Pakej Premium"}
+    spec = build_spec(req, image_urls=urls, ai_image_urls=[HERO, *made], language="en")
+    assert spec.about_url == made[0] and spec.about_illustrative
+    # A gallery is still the merchant's own photos, never generated ones.
+    assert spec.gallery == []
+    html = compose_page(spec, theme_from_plan(None), fallback_copy(spec), description=req.description)
+    assert made[0] in html and made[1] not in html
+    assert html.count("Image for illustration") == 2  # the hero and the about picture
+
+    # With items on the page a named photo belongs to its item, as before.
+    items = _raw("kek")["menu_items"]
+    named = {"hero": HERO, "gallery1": made[0], "gallery1_name": "Sesuatu yang lain"}
+    assert build_spec(_req("kek"), image_urls=named, ai_image_urls=made).about_url == ""
+    assert items
+    # An uploaded photo with a caption is not taken from the gallery.
+    uploads = [{"url": f"{C}u1.jpg", "name": "Suasana kedai"}, {"url": f"{C}u2.jpg", "name": "Majlis"}]
+    req.uploaded_images = uploads
+    up = {"gallery1": uploads[0]["url"], "gallery1_name": "Suasana kedai", "gallery2": uploads[1]["url"], "gallery2_name": "Majlis"}
+    spec = build_spec(req, image_urls=up, language="en")
+    assert spec.about_url == "" and [p.url for p in spec.gallery] == [u["url"] for u in uploads]
+
+
 def test_a_transformed_copy_of_a_used_photo_is_still_the_same_photo():
     base = "https://res.cloudinary.com/demo/image/upload/"
     uploads = [{"url": base + "v1/shop/a.jpg", "name": ""}, {"url": base + "v1/shop/b.jpg", "name": ""},

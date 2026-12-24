@@ -393,13 +393,24 @@ def _vertical_for(request: Any) -> str:
     return detect_business_type(str(getattr(request, "description", "") or ""))
 
 
-def _first_free_photo(image_urls: Dict[str, Any], items: Sequence[MenuItemSpec], posters: Sequence[str]) -> str:
+def _first_free_photo(
+    image_urls: Dict[str, Any], items: Sequence[MenuItemSpec], posters: Sequence[str], ai_urls: Iterable[str] = (),
+) -> str:
     """A gallery photo not paired to a menu item and not a poster — the
-    about section's picture, if any."""
+    about section's picture, if any.
+
+    A generated photo is always made under a name (an item's, or a service
+    read out of the story). With no item on the page that name has no card
+    to sit on, and the photo was thrown away: a photographer who asked for
+    AI images got a hero and nothing else (Weezee, live). The first such
+    photo is the about picture, under its "Gambar hiasan" label."""
     used = {it.image_url for it in items if it.image_url}
+    generated = set(ai_urls or ()) if not items else set()
     for i in range(1, 5):
         url = image_urls.get(f"gallery{i}")
-        if isinstance(url, str) and url and url not in used and url not in posters and not image_urls.get(f"gallery{i}_name"):
+        if not (isinstance(url, str) and url) or url in used or url in posters:
+            continue
+        if not image_urls.get(f"gallery{i}_name") or url in generated:
             return url
     return ""
 
@@ -432,7 +443,7 @@ def build_spec(
     hero = image_urls.get("hero") if isinstance(image_urls.get("hero"), str) else ""
     if hero in posters:
         hero = ""
-    about = _first_free_photo(image_urls, items, posters)
+    about = _first_free_photo(image_urls, items, posters, ai_urls)
     socials = {}
     if bool(getattr(request, "include_social", False)):
         for k, v in (getattr(request, "social_media", None) or {}).items():

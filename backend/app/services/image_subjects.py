@@ -48,6 +48,12 @@ class ImageSubject:
     #: An extra sentence for the vision check, where the category has a
     #: detail the general rubric gets wrong.
     vision_note: str = ""
+    #: Scenes for the stricter second attempt, where "the same picture with
+    #: nobody in it" is not a picture of the category. One per slot, so a
+    #: gallery is not four copies of one scene. They name no item (the
+    #: model letters item names across the picture). Empty:
+    #: ``stricter_prompt`` empties the first prompt.
+    retry_clauses: Tuple[str, ...] = ()
 
 
 SUBJECTS: Tuple[ImageSubject, ...] = (
@@ -120,10 +126,49 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         keywords=("tuisyen", "tuition", "kelas", "pusat tuisyen", "mengaji", "tadika", "kindergarten", "akademi", "bimbingan"),
     ),
     ImageSubject(
+        # A wedding photographer's page went out with no photograph on it
+        # (Weezee, live). The clauses below draw the photographer's WORK, a
+        # couple from behind at a venue, and the check then asked for "a
+        # photography or creative studio (camera, lights, backdrop)" and
+        # counted the silhouettes as faces: all five images were rejected,
+        # twice each. The label is the picture the clauses ask for, and a
+        # person whose face cannot be made out is not a face.
         key="photography",
-        vision_label="a photography or creative studio (camera, lights, backdrop)",
-        hero_clause="the photographer's work: cinematic silhouette composition at golden hour, elegant venue backdrop, faces not visible, professional photography",
-        item_clause="{item}, artistic professional photography, cinematic silhouette and candid detail shots, faces not visible, golden hour lighting",
+        vision_label=(
+            "a photographer's or videographer's work or equipment: a wedding, event or portrait scene "
+            "(people in silhouette, from behind or at a distance), a decorated venue, details such as "
+            "rings, a bouquet or a table setting, or a camera, lights and a backdrop"
+        ),
+        hero_clause=(
+            "the photographer's work: cinematic back-view silhouette composition at golden hour, the people "
+            "photographed from behind with their backs to the camera, looking out over an elegant venue, faces "
+            "not visible, professional photography"
+        ),
+        item_clause=(
+            "{item}, artistic professional photography, cinematic back-view silhouette and candid detail shots, "
+            "any people photographed from behind with their backs to the camera, faces not visible, golden hour lighting"
+        ),
+        vision_note=(
+            "People are what a photographer photographs. A person seen from behind, far away, or as a dark "
+            "silhouette whose eyes, nose and mouth cannot be made out does NOT count as a face. A face whose "
+            "features can be made out, even in profile or in dim light, DOES count as a face."
+        ),
+        # A second attempt that asks for "an empty scene" of a silhouette
+        # composition came back as a bare sunset sky and a mirror on a wall.
+        # The image model also keeps drawing a couple's faces whatever the
+        # prompt says, so most first attempts are rejected for a face: each
+        # slot falls back to its own scene with nobody in it, and the page
+        # keeps its photographs.
+        retry_clauses=(
+            "an elegant decorated event venue at golden hour, flowers, warm string lights and a laid table, "
+            "artistic professional photography, no people",
+            "close-up detail photograph of a flower arrangement and table decorations at an event, shallow "
+            "depth of field, warm light, artistic professional photography, no people",
+            "a decorated event hall with rows of empty chairs, flower arrangements and hanging lights, warm "
+            "evening light, artistic professional photography, no people",
+            "a plain unbranded professional camera on a tripod in a softly lit event hall, warm lights blurred "
+            "behind it, no logos, no markings, no people",
+        ),
         verticals=("services", "general"),
         keywords=("fotografi", "photography", "photographer", "jurugambar", "videografi", "videography", "studio", "photo booth"),
     ),
@@ -572,9 +617,21 @@ def set_meal_prompt(name: str, item_description: str = "", business_description:
     )
 
 
-def stricter_prompt(prompt: str) -> str:
+def slot_variant(slot_key: Optional[str]) -> int:
+    """Which retry scene a slot gets: the hero the first, gallery and menu
+    slots the ones after it in turn."""
+    m = re.search(r"(\d+)\s*$", slot_key or "")
+    return int(m.group(1)) if m else 0
+
+
+def stricter_prompt(prompt: str, subject: Optional[ImageSubject] = None, variant: int = 0) -> str:
     """Second attempt after a failed vision check: an empty scene, nothing
-    written anywhere, nobody in frame."""
+    written anywhere, nobody in frame. A category with ``retry_clauses``
+    gets one of those scenes (``variant`` picks it) instead of its first
+    prompt emptied of people."""
+    if subject is not None and subject.retry_clauses:
+        scene = subject.retry_clauses[variant % len(subject.retry_clauses)]
+        return with_negative(f"{scene}, nothing written or printed anywhere")
     base = (prompt or "").rstrip()
     if base.lower().endswith(NEGATIVE_PROMPT.lower()):
         base = base[: -len(NEGATIVE_PROMPT)].rstrip().rstrip(",")
