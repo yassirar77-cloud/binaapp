@@ -20,6 +20,7 @@ from typing import Optional, List, Dict, Tuple, Callable, Awaitable, Sequence, A
 from app.models.schemas import WebsiteGenerationRequest, AIGenerationResponse
 from app.services.business_types import (
     detect_business_type,
+    fresh_market_score,
     get_design_type,
     normalize_business_type,
 )
@@ -3208,6 +3209,10 @@ Generate prompts now:"""
             # Another vertical won on evidence. A passing food word cannot
             # overrule it — this is the branch the salon/gym/photographer
             # cases now take.
+            return False
+        if fresh_market_score(description):
+            # 'general' because the shop names itself as a seller of raw
+            # fish, meat or produce: "ikan" is its goods, not its menu.
             return False
 
         desc_lower = description.lower()
@@ -9820,9 +9825,11 @@ IMPORTANT RULES:
         # cannot ask for a picture the prompt did not draw.
         label = image_subjects.expected_subject(subject, prompt)
         note = subject.vision_note if subject is not None else ""
+        # A fishmonger's goods are food: the category says so itself.
+        _food_ok = is_food or bool(subject is not None and subject.food_allowed)
         verdict = await self._timed_image_check(zai_phase, url, label, note)
         self._remember_image_verdict(url, verdict)
-        failures = verdict.failures(food_allowed=is_food)
+        failures = verdict.failures(food_allowed=_food_ok)
         if not failures:
             logger.info(f"👁️ Image check {slot_key}: pass ({'checked' if verdict.checked else 'unchecked'})")
             return url
@@ -9844,7 +9851,7 @@ IMPORTANT RULES:
             label = image_subjects.expected_subject(subject, strict)
             verdict2 = await self._timed_image_check(zai_phase, retry, label, note)
             self._remember_image_verdict(retry, verdict2)
-            failures2 = verdict2.failures(food_allowed=is_food)
+            failures2 = verdict2.failures(food_allowed=_food_ok)
             if not failures2:
                 logger.info(f"👁️ Image check {slot_key}: pass on stricter retry")
                 return retry
@@ -9865,7 +9872,7 @@ IMPORTANT RULES:
                 label = image_subjects.expected_subject(subject, final_prompt)
                 verdict3 = await self._timed_image_check(zai_phase, last, label, note)
                 self._remember_image_verdict(last, verdict3)
-                failures3 = verdict3.failures(food_allowed=is_food)
+                failures3 = verdict3.failures(food_allowed=_food_ok)
                 if not failures3:
                     logger.info(f"👁️ Image check {slot_key}: pass on the dish-only attempt (3/3)")
                     self._last_image_rejections.append({"slot": slot_key, "reasons": failures, "reason": verdict.reason, "outcome": "passed_on_attempt_3"})
@@ -10096,6 +10103,25 @@ IMPORTANT RULES:
                     )
                     work[_i] = (_slot, _name, _set_prompt)
                     _verbatim_prompts.add(_set_prompt)
+
+        # A name that describes nothing ("Set A", "Biasa", "Lain-lain") gets
+        # no picture where the picture would be OF the item: the model
+        # invents one (a fish shop's "Set A" came back as beef rendang).
+        # The row keeps its name and price, and the image budget goes to
+        # the items that can be shown. A set the merchant described keeps
+        # its photo: the description says what is on the plate.
+        if is_food or (_subject is not None and _subject.food_allowed):
+            _described = {
+                str(it.get("name") or "") for it in (_supplied or [])
+                if isinstance(it, dict) and str(it.get("description") or "").strip()
+            }
+            _unshowable = [
+                _name for _, _name, _ in work
+                if _name and _name not in _described and image_subjects.names_nothing(_name)
+            ]
+            if _unshowable:
+                work = [w for w in work if not (w[1] and w[1] in _unshowable)]
+                logger.info(f"🖼️ No photo for item(s) whose name describes nothing: {', '.join(_unshowable)}")
 
         if len(work) > cap:
             logger.info(f"✂️ Auto-fill capped at {cap} of {len(work)} missing image slot(s)")
@@ -10335,7 +10361,7 @@ IMPORTANT RULES:
             logger.warning(f"🖼️ Safe fallback: check failed for {url[:60]}: {err} — using the photo")
             return True
         self._remember_image_verdict(url, verdict)
-        failures = verdict.failures(food_allowed=False)
+        failures = verdict.failures(food_allowed=subject.food_allowed)
         if failures:
             logger.warning(f"🖼️ Safe fallback: stock photo refused — {'; '.join(failures)} [{verdict.reason}]")
         return not failures

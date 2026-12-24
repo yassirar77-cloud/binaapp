@@ -401,6 +401,36 @@ LODGING_WORDS = (
 )
 
 
+#: A shop that names itself as a seller of RAW fish, meat or produce. Its
+#: description is made of ingredient words ("ikan", "ayam", "sayur") that
+#: are food keywords, so it was classified as a restaurant and its photos
+#: came back as cooked dishes (Kedai ikan wee, 25 Dec 2026: fried fish in
+#: sambal for "Ikan Kembung", beef rendang for "Set A"). Only phrases that
+#: name the shop count: a restaurant also says "ikan segar".
+FRESH_MARKET_WORDS = (
+    "kedai ikan", "pasar ikan", "gerai ikan", "pembekal ikan", "pemborong ikan", "borong ikan", "peraih ikan",
+    "fishmonger", "fish market", "hasil laut segar",
+    "kedai ayam", "ayam proses", "pembekal ayam", "kedai daging", "pembekal daging", "butcher", "kedai potong",
+    "kedai sayur", "gerai sayur", "pembekal sayur", "pemborong sayur", "kedai buah", "gerai buah", "pembekal buah",
+    "pasar basah", "pasar tani", "pasar borong", "wet market", "greengrocer",
+)
+#: "Kedai ikan bakar" is a restaurant: the phrase does not count when the
+#: next word says the goods are cooked.
+_COOKED_NEXT = r"(?!\s+(?:bakar|goreng|masak|kukus|panggang|celup|tepung|krispy|crispy|penyet|gepuk|percik|golek))"
+#: Food keywords that are also what a fresh market sells.
+_RAW_GOODS_WORDS = frozenset({"ikan", "ayam", "daging", "sayur"})
+
+
+def fresh_market_score(description: str) -> int:
+    """How strongly the text names a seller of raw fish, meat or produce."""
+    desc_lower = (description or "").lower()
+    return sum(
+        len(word.split())
+        for word in FRESH_MARKET_WORDS
+        if re.search(rf"\b{re.escape(word)}\b{_COOKED_NEXT}", desc_lower)
+    )
+
+
 def detect_business_type(description: str) -> str:
     """
     Detect business type from description text.
@@ -425,6 +455,8 @@ def detect_business_type(description: str) -> str:
         "bakery": 0,
     }
 
+    #: Food and bakery words other than the raw goods themselves.
+    cooked = 0
     for btype, keywords in BUSINESS_TYPE_KEYWORDS.items():
         for keyword in keywords:
             # Whole-word match only — substring matching misclassified
@@ -434,6 +466,8 @@ def detect_business_type(description: str) -> str:
                 # Multi-word keywords get higher weight
                 weight = len(keyword.split())
                 scores[btype] += weight
+                if btype in ("food", "bakery") and keyword not in _RAW_GOODS_WORDS:
+                    cooked += weight
 
     # A place to stay is a service, and its description nearly always
     # mentions the kitchen ("ada dapur"), which is a food word. When the
@@ -445,6 +479,14 @@ def detect_business_type(description: str) -> str:
     if lodging and lodging >= max(scores["food"], scores["bakery"]):
         logger.info(f"🔍 Detected business type: services (lodging words: {lodging})")
         return "services"
+
+    # A fresh fish, meat or produce seller is a shop, not a restaurant:
+    # when it names itself as one and that outweighs every cooking word,
+    # it is a general shop, and its photos show raw goods.
+    market = fresh_market_score(desc_lower)
+    if market and market > cooked and market >= max(scores["clothing"], scores["salon"], scores["services"]):
+        logger.info(f"🔍 Detected business type: general (fresh market words: {market}, cooking words: {cooked})")
+        return "general"
 
     # Find the type with highest score
     max_score = max(scores.values())
