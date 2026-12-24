@@ -9623,6 +9623,7 @@ IMPORTANT RULES:
         doodle: bool = False,
         final_prompt: Optional[str] = None,
         verbatim: bool = False,
+        named: bool = True,
     ) -> Optional[str]:
         """Round 2 (§A2): check a generated image; regenerate once with a
         stricter prompt on failure; drop it on a second failure. The
@@ -9645,7 +9646,7 @@ IMPORTANT RULES:
             return url
         logger.warning(f"👁️ Image check {slot_key}: REJECTED — {'; '.join(failures)} [{verdict.reason}] — regenerating stricter")
         self._last_image_rejections.append({"slot": slot_key, "reasons": failures, "reason": verdict.reason, "outcome": "retried"})
-        strict = image_subjects.stricter_prompt(prompt, subject, image_subjects.slot_variant(slot_key))
+        strict = image_subjects.stricter_prompt(prompt, subject, image_subjects.slot_variant(slot_key), named=named)
         try:
             retry = await self._generate_image(strict, food=(is_food and not verbatim), zai_phase=zai_phase, doodle=doodle)
         except Exception as err:
@@ -9964,6 +9965,9 @@ IMPORTANT RULES:
                         if (slot_key == "hero" and _subject is not None and not getattr(request, "hero_image_prompt", None)) else None
                     ),
                     verbatim=_p in _verbatim_prompts,
+                    # With no item list a gallery picture has no card to
+                    # match: its second attempt is the category's own scene.
+                    named=bool(_supplied) or slot_key == "hero",
                 )
                 return url, bool(url)
             if is_food:

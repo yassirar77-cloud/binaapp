@@ -189,18 +189,38 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         keywords=("klinik", "clinic", "dental", "gigi", "fisioterapi", "physio", "urut", "massage", "rawatan"),
     ),
     ImageSubject(
+        # Combs and scissors on a table are a barber's as much as a pet
+        # groomer's, and the check refused them twice as "human hair
+        # styling tools" (live sweep of every category). The animal is what
+        # makes the picture a pet shop's.
         key="pets",
-        vision_label="a pet grooming or pet shop (grooming table, pet supplies)",
-        hero_clause="pet grooming salon with a grooming table, brushes and supplies, clean and bright",
-        item_clause="{item}, pet grooming tools and supplies on a clean table, bright interior",
+        vision_label="a pet grooming salon or pet shop (a pet, a grooming table, pet supplies)",
+        hero_clause=(
+            "pet grooming salon, a small fluffy dog sitting on a grooming table, pet brushes and folded towels "
+            "beside it, clean and bright, no people"
+        ),
+        item_clause=(
+            "{item}, a freshly groomed small fluffy dog or cat sitting on a pet grooming table, a pet brush and "
+            "a folded towel beside it, bright interior, no people"
+        ),
         verticals=("services", "general"),
         keywords=("pet", "haiwan", "kucing", "anjing", "grooming haiwan", "petshop", "pet shop"),
     ),
     ImageSubject(
+        # A car drawn from the front carries a maker's badge and a number
+        # plate, and detailing products carry labels: both attempts at both
+        # pictures were refused for lettering (live sweep).
         key="carwash",
         vision_label="a car wash or auto detailing bay (car, foam, water, detailing tools)",
-        hero_clause="car wash bay with a freshly washed car, foam and water spray, detailing tools, bright daylight",
-        item_clause="{item}, car detailing tools and products beside a clean car in a wash bay",
+        hero_clause=(
+            "car wash bay, the side of a freshly washed plain unbranded car covered in foam, water spray, a "
+            "bucket and microfibre cloths, no badge, no number plate, bright daylight"
+        ),
+        item_clause=(
+            "{item}, close-up of the glossy side panel and wheel of a clean plain unbranded car in a wash bay, "
+            "a plain bucket, a sponge and microfibre cloths beside it, plain unlabelled bottles, no badge, "
+            "no number plate"
+        ),
         verticals=("services", "general"),
         keywords=("car wash", "cuci kereta", "detailing", "polish kereta", "coating"),
     ),
@@ -222,7 +242,12 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
     ),
     ImageSubject(
         key="clothing",
-        vision_label="clothing or fashion (garment flat-lay or on a mannequin)",
+        # A boutique sells bags, shoes and scarves too: a tote bag was
+        # refused as "an accessory, not a garment" (live).
+        vision_label=(
+            "clothing or fashion (a garment, or a fashion accessory such as a bag, shoes or a scarf, as a "
+            "flat-lay, on a hanger or on a mannequin)"
+        ),
         hero_clause=(
             "flat-lay of folded garments on a plain surface or a garment on a mannequin, clean studio lighting, "
             "plain unbranded garments, collars closed"
@@ -270,6 +295,26 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         keywords=("homestay", "home stay", "chalet", "villa", "resort", "penginapan", "menginap", "inap desa",
                   "glamping", "guesthouse", "guest house", "hotel", "motel", "airbnb", "kabin", "cabin", "retreat",
                   "bilik sewa", "rumah tumpangan", "staycation"),
+    ),
+    ImageSubject(
+        # An accountant's "tools of the trade" are calculators, screens and
+        # filled-in forms: every one of them carries digits or writing, and
+        # the hero and the item picture were each refused twice (live sweep
+        # of every category). The room the client sits in has none.
+        key="office",
+        vision_label="a professional office or consulting firm (a desk, chairs, a meeting table, an office interior)",
+        hero_clause=(
+            "bright modern office meeting room, a bare wooden table with empty chairs around it, a potted plant, "
+            "a large window with soft daylight, interior photography, no people"
+        ),
+        item_clause=(
+            "{item}, a tidy consultation desk with two empty chairs facing it, a potted plant, a closed plain "
+            "notebook and a pen, bright modern office, soft daylight, no people"
+        ),
+        verticals=("services", "general"),
+        keywords=("akaun", "accounting", "bookkeeping", "simpan kira", "cukai", "audit", "perunding", "konsult", "consult",
+                  "peguam", "guaman", "lawyer", "law firm", "insurans", "insurance", "takaful", "hartanah", "real estate",
+                  "property agent", "setiausaha syarikat", "company secretary", "kewangan", "financial"),
     ),
     ImageSubject(
         key="services_generic",
@@ -384,6 +429,9 @@ _GARMENT_WORDS: Tuple[Tuple[str, str], ...] = (
     ("songkok", "black velvet cap"), ("kemeja-t", "t-shirt"), ("baju t", "t-shirt"), ("kemeja", "button-up shirt"),
     ("seluar pendek", "shorts"), ("seluar", "trousers"), ("jaket", "jacket"), ("blaus", "blouse"), ("gaun", "dress"),
     ("baju raya", "festive outfit"), ("baju", "top"), ("kasut", "shoes"), ("tali pinggang", "belt"), ("stokin", "socks"),
+    ("beg tote", "plain tote bag"), ("beg tangan", "plain handbag"), ("beg galas", "plain backpack"),
+    ("beg sandang", "plain sling bag"), ("beg", "plain bag"), ("dompet", "plain wallet"), ("topi", "plain cap"),
+    ("sandal", "sandals"), ("selipar", "slippers"), ("kerongsang", "brooch"), ("kanvas", "canvas"), ("kulit", "leather"),
     ("lengan panjang", "long-sleeved"), ("lengan pendek", "short-sleeved"), ("kanak-kanak", "children's"), ("budak", "children's"),
     ("lelaki", "men's"), ("wanita", "women's"), ("perempuan", "women's"), ("labuh", "long"), ("moden", "modern"),
     ("harian", "everyday"), ("sutera", "silk"), ("kapas", "cotton"), ("corak", "patterned"), ("bunga", "floral"),
@@ -624,14 +672,40 @@ def slot_variant(slot_key: Optional[str]) -> int:
     return int(m.group(1)) if m else 0
 
 
-def stricter_prompt(prompt: str, subject: Optional[ImageSubject] = None, variant: int = 0) -> str:
+#: How a category's own scene is framed when it stands in for a picture
+#: that was refused, one per slot so a gallery does not repeat itself.
+_SCENE_FRAMINGS = (
+    "wide view of the whole scene",
+    "close-up of one detail",
+    "seen from a low side angle",
+    "a tidy corner of it, shallow depth of field",
+)
+
+
+def plain_scene_prompt(subject: ImageSubject, variant: int = 0) -> str:
+    """The category's own scene with no item name and no business text in
+    it: the two things the model letters across a picture. ``variant``
+    picks the framing (or, for a category with ``retry_clauses``, the
+    scene), so each slot of a page gets a different picture."""
+    if subject.retry_clauses:
+        scene = subject.retry_clauses[variant % len(subject.retry_clauses)]
+    else:
+        scene = f"{subject.hero_clause}, {_SCENE_FRAMINGS[variant % len(_SCENE_FRAMINGS)]}, simple composition, plain surfaces"
+    return with_negative(f"{scene}, nothing written or printed anywhere")
+
+
+def stricter_prompt(prompt: str, subject: Optional[ImageSubject] = None, variant: int = 0, *, named: bool = True) -> str:
     """Second attempt after a failed vision check: an empty scene, nothing
     written anywhere, nobody in frame. A category with ``retry_clauses``
     gets one of those scenes (``variant`` picks it) instead of its first
-    prompt emptied of people."""
-    if subject is not None and subject.retry_clauses:
-        scene = subject.retry_clauses[variant % len(subject.retry_clauses)]
-        return with_negative(f"{scene}, nothing written or printed anywhere")
+    prompt emptied of people.
+
+    ``named=False`` is a slot with no item card to match: a page with no
+    item list names its pictures after services read out of the story
+    ("Pakej Premium"), and the model wrote those names into the picture a
+    second time. Such a slot gets the category's plain scene instead."""
+    if subject is not None and (subject.retry_clauses or not named):
+        return plain_scene_prompt(subject, variant)
     base = (prompt or "").rstrip()
     if base.lower().endswith(NEGATIVE_PROMPT.lower()):
         base = base[: -len(NEGATIVE_PROMPT)].rstrip().rstrip(",")
