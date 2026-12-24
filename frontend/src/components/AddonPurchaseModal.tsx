@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { PackagePlus } from 'lucide-react';
 import { Modal } from '@/components/ui/popups';
 import { getCurrentUser, getStoredToken, backupAuthState, ensureValidToken } from '@/lib/supabase';
+import { trackFunnel } from '@/lib/funnel';
 
 interface Addon {
   type: string;
@@ -77,6 +78,7 @@ export function AddonPurchaseModal({ show, addon, onClose }: AddonPurchaseModalP
         backupAuthState();
 
         // Redirect to ToyyibPay
+        trackFunnel('payment_started')
         window.location.href = data.payment_url;
       } else if (
         response.status === 403 &&

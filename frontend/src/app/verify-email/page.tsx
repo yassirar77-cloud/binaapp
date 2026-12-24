@@ -16,14 +16,16 @@ import toast from 'react-hot-toast'
 import AuthLayout from '@/components/auth/AuthLayout'
 import AuthLogo from '@/components/auth/AuthLogo'
 import AuthInput from '@/components/auth/AuthInput'
-import { safeRedirectTarget } from '@/lib/loginRedirect'
+import { afterVerifyPath, safeRedirectTarget } from '@/lib/loginRedirect'
 
 const RESEND_COOLDOWN_SECONDS = 30
 
 function VerifyEmailContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const redirectUrl = safeRedirectTarget(searchParams.get('redirect')) || '/dashboard'
+  // Back to the page that asked for the verification (a publish, a
+  // purchase); a brand-new account goes straight to building its site.
+  const redirectUrl = afterVerifyPath(safeRedirectTarget(searchParams.get('redirect')))
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [editingEmail, setEditingEmail] = useState(false)
   const [newEmail, setNewEmail] = useState('')
@@ -224,7 +226,7 @@ function VerifyEmailContent() {
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<div>Memuatkan…</div>}>
       <VerifyEmailContent />
     </Suspense>
   )

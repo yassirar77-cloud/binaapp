@@ -339,6 +339,10 @@ async def publish_website(
             html_content, context=request.subdomain
         )
         request.html_content = html_content
+        # A preview (pictures still being drawn) is never published.
+        from app.services import late_images as _late_images
+        if _late_images.has_pending_images(html_content):
+            raise HTTPException(status_code=409, detail=_late_images.preview_not_publishable()["message"])
         if _repair_info.get("skipped"):
             logger.info(
                 f"🔧 HTML repair skipped for {request.subdomain}: "

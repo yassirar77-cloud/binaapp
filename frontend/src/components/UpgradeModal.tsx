@@ -11,6 +11,7 @@ import {
   verifyEmail,
   resendVerification,
 } from '@/lib/supabase';
+import { trackFunnel } from '@/lib/funnel';
 
 interface UpgradeModalProps {
   show: boolean;
@@ -155,6 +156,7 @@ export function UpgradeModal({ show, currentTier, targetTier, onClose }: Upgrade
         localStorage.setItem('pending_tier', targetTier);
 
         // Redirect to ToyyibPay
+        trackFunnel('payment_started')
         window.location.href = data.payment_url;
       } else if (
         response.status === 403 &&
@@ -278,11 +280,11 @@ export function UpgradeModal({ show, currentTier, targetTier, onClose }: Upgrade
           {isFreeToStarter ? (
             <>
               <h2 className="text-center font-geist text-lg font-bold tracking-tight text-ink-050">
-                Your site looks amazing! 🚀
+                Laman anda sudah siap! 🚀
               </h2>
               <p className="mx-auto mt-2 max-w-sm text-center text-sm leading-relaxed text-ink-300">
-                Upgrade to Starter (RM5/month) to publish at{' '}
-                <strong className="text-ink-100">yourname.binaapp.my</strong>.
+                Naik taraf ke Starter (RM5 sebulan) untuk menerbitkannya di{' '}
+                <strong className="text-ink-100">namaanda.binaapp.my</strong>.
               </p>
             </>
           ) : (

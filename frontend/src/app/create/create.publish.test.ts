@@ -19,6 +19,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { CREATE_TEXT } from '@/lib/createText'
 
 const createSource = readFileSync(resolve(__dirname, 'page.tsx'), 'utf-8')
 
@@ -71,12 +72,14 @@ describe('/create hero video uses the merchant\'s own photo', () => {
     expect(createSource).not.toMatch(/\{!uploadedImages\.hero && \(\s*<div[^>]*data-testid="hero-image-prompt-card"/)
     expect(createSource).toMatch(/data-testid="hero-image-prompt-card"/)
     // And it tells the merchant why it is still there.
-    expect(createSource).toContain('Terangkan gambar hero anda')
+    expect(createSource).toContain('uploadedImages.hero ? tx.heroPromptLabel : tx.heroPromptTitle')
+    expect(CREATE_TEXT.ms.heroPromptLabel).toBe('Terangkan gambar utama anda')
   })
 
   it('no longer promises a scene from a field that may be hidden', () => {
-    expect(createSource).not.toContain('adegan video diambil daripada &ldquo;Gambar hero yang anda mahu&rdquo;')
-    expect(createSource).toContain('adegan video diambil daripada gambar hero anda dan penerangannya di atas')
+    expect(CREATE_TEXT.ms.videoMotionC).not.toMatch(/Gambar (hero|utama) yang anda mahu/)
+    expect(CREATE_TEXT.ms.videoMotionC).toContain('adegan video diambil daripada gambar utama anda dan penerangannya di atas')
+    expect(createSource).toContain('{tx.videoMotionC}')
   })
 })
 
@@ -89,7 +92,7 @@ describe('/create makes the hero video WITH the page, not after publish', () => 
   it('starts the prepared clip as soon as the generation job is accepted', () => {
     const start = createSource.indexOf("console.log('✅ Job started:'")
     expect(start).toBeGreaterThan(-1)
-    const afterStart = createSource.slice(start, start + 800)
+    const afterStart = createSource.slice(start, start + 900)
     expect(afterStart).toMatch(/void prepareHeroVideoEarly\(\)/)
   })
 
@@ -155,8 +158,9 @@ describe('/create makes the hero video WITH the page, not after publish', () => 
 
   it('tells the merchant the clip is being made alongside the page', () => {
     expect(createSource).toContain('data-testid="hero-video-prepared"')
-    expect(createSource).toContain('Video latar hero sedia — akan dipasang serentak semasa anda terbitkan.')
-    expect(createSource).toContain('Video latar hero sedang dijana bersama laman')
+    expect(createSource).toMatch(/\? tx\.videoReadyForPublish\s*: tx\.videoWithBuild\(heroVideoJob\.elapsed_seconds\)/)
+    expect(CREATE_TEXT.ms.videoReadyForPublish).toMatch(/sedia — akan dipasang serentak apabila anda menerbitkan/)
+    expect(CREATE_TEXT.ms.videoWithBuild(12)).toMatch(/sedang dijana bersama laman \(12s\)/)
   })
 
   it('forgets the prepared job when the merchant starts over', () => {

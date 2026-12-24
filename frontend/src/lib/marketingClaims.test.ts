@@ -24,12 +24,8 @@ import { SEO_PAGES } from './landing/seoPages'
 const SRC = resolve(__dirname, '..')
 const PUBLIC = resolve(SRC, '../public')
 
-/**
- * The create page is rewritten in its own pull request, which removes the
- * same claims there. Delete this entry once that has merged so the page is
- * covered too.
- */
-const CHANGED_ELSEWHERE = ['app/create/']
+// No folder is skipped: the create page is covered too.
+const CHANGED_ELSEWHERE: string[] = []
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
