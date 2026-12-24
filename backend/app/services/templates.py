@@ -17,6 +17,7 @@ from app.services.business_types import (
     get_delivery_button_label,
     get_order_config,
 )
+from app.services.delivery_markers import has_delivery_button
 from app.services.menu_validator import log_menu_flow
 from app.services.widget_catalogue import WIDGETS, WidgetSpec
 from app.utils.html_inject import insert_before_body, insert_before_footer
@@ -2178,7 +2179,7 @@ __BINAAPP_WIDGET_THEME_VARS__
         delivery_button_inline = _theme_widget_fragment(delivery_button_inline)
 
         # Always inject the button before </body> if not already present
-        if "binaapp-delivery-btn" not in html and "</body>" in html:
+        if not has_delivery_button(html) and "</body>" in html:
             html = insert_before_body(html, delivery_button_inline)
 
         # STEP 3.5: Add floating chat button - always visible (site theme, separate ID from chat-widget.js)

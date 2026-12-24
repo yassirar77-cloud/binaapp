@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from app.core.config import settings
+from app.services.delivery_markers import has_delivery_markers
 from app.services.plan_features import can_publish_subdomain
 from app.services.site_domains import (
     default_site_domain,
@@ -966,18 +967,10 @@ def _inject_widgets(html_content: str, website_id: str, business_type: str = "fo
     # Detect if delivery was enabled BEFORE stripping widget scripts.
     # These markers come from inject_ordering_system / inject_delivery_section
     # and survive the script stripping below.
-    delivery_markers = [
-        "binaapp-delivery-btn",   # Inline delivery button
-        "showDeliveryPage",       # Delivery page JS function
-        "deliveryMenuData",       # Inline ordering system JS variable
-        "deliveryCart",           # Inline ordering system JS variable
-        "Delivery Button - BinaApp",  # HTML comment from injection
-    ]
+    # (The markers live in delivery_markers: the order-bar script's CSS
+    # selector "#binaapp-delivery-btn" is not one of them.)
     # Also check for delivery-widget.js before we strip it
-    has_delivery = (
-        "delivery-widget.js" in html_content
-        or any(marker in html_content for marker in delivery_markers)
-    )
+    has_delivery = "delivery-widget.js" in html_content or has_delivery_markers(html_content)
 
     # Remove any existing widget scripts (they might have wrong website_id)
     html_content = re.sub(
