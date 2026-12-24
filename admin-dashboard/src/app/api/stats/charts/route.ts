@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { PAID_ADDON_STATUSES, PAID_PAYMENT_STATUSES } from '@/lib/revenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,12 +16,12 @@ export async function GET() {
         .order('created_at', { ascending: true }),
       // Use payments table instead of transactions
       supabaseAdmin.from('payments').select('amount, created_at')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', since)
         .order('created_at', { ascending: true }),
       // Also include addon_purchases for complete revenue picture
-      supabaseAdmin.from('addon_purchases').select('amount, created_at')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price, created_at')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', since)
         .order('created_at', { ascending: true }),
     ])
@@ -45,7 +46,7 @@ export async function GET() {
     }
     for (const t of addonRes.data ?? []) {
       const day = t.created_at.split('T')[0]
-      revenueByDay[day] = (revenueByDay[day] || 0) + (Number(t.amount) || 0)
+      revenueByDay[day] = (revenueByDay[day] || 0) + (Number(t.total_price) || 0)
     }
 
     // Generate full 30 day range

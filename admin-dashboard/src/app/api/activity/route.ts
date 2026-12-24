@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { isPaidPayment } from '@/lib/revenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +38,7 @@ export async function GET() {
         .limit(20),
       // Recent payments (was: transactions table which doesn't exist)
       supabaseAdmin.from('payments')
-        .select('id, transaction_id, amount, tier, type, status, created_at, user_id')
+        .select('id, amount, tier, type, status, created_at, user_id')
         .gte('created_at', oneHourAgo)
         .order('created_at', { ascending: false })
         .limit(20),
@@ -136,9 +137,9 @@ export async function GET() {
     // Payments (was: transactions)
     for (const t of paymentsRes.data ?? []) {
       const description = t.tier ? `${t.tier} subscription` : (t.type || 'Subscription')
-      if (t.status === 'paid') {
+      if (isPaidPayment(t.status)) {
         activities.push({
-          id: `pay-${t.transaction_id || t.id}`,
+          id: `pay-${t.id}`,
           type: 'payment',
           message: 'Payment received',
           detail: `RM ${t.amount} - ${description} by ${nameMap[t.user_id] || 'Unknown'}`,
@@ -147,7 +148,7 @@ export async function GET() {
         })
       } else if (t.status === 'failed') {
         activities.push({
-          id: `pay-fail-${t.transaction_id || t.id}`,
+          id: `pay-fail-${t.id}`,
           type: 'payment',
           message: 'Payment failed',
           detail: `RM ${t.amount} by ${nameMap[t.user_id] || 'Unknown'}`,

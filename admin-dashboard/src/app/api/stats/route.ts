@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { PAID_ADDON_STATUSES, PAID_PAYMENT_STATUSES, sumAddons, sumPayments } from '@/lib/revenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,19 +35,19 @@ export async function GET() {
         .gte('created_at', startOfWeek),
       // Revenue this month (from payments table, not transactions)
       supabaseAdmin.from('payments').select('amount')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', startOfMonth),
       // Revenue this week (from payments)
       supabaseAdmin.from('payments').select('amount')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', startOfWeek),
       // Addon revenue this month
-      supabaseAdmin.from('addon_purchases').select('amount')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', startOfMonth),
       // Addon revenue this week
-      supabaseAdmin.from('addon_purchases').select('amount')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', startOfWeek),
       // Total websites
       supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }),
@@ -73,13 +74,8 @@ export async function GET() {
     const totalUsers = usersRes.count ?? 0
     const weekUsers = weekUsersRes.count ?? 0
 
-    const paymentSum = (revenueRes.data ?? []).reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
-    const addonSum = (addonRevenueRes.data ?? []).reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
-    const revenueMTD = paymentSum + addonSum
-
-    const paymentWeekSum = (weekRevenueRes.data ?? []).reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
-    const addonWeekSum = (addonWeekRevenueRes.data ?? []).reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
-    const revenueWeek = paymentWeekSum + addonWeekSum
+    const revenueMTD = sumPayments(revenueRes.data) + sumAddons(addonRevenueRes.data)
+    const revenueWeek = sumPayments(weekRevenueRes.data) + sumAddons(addonWeekRevenueRes.data)
 
     const totalWebsites = websitesRes.count ?? 0
     const failedWebsites = failedWebsitesRes.count ?? 0
