@@ -505,7 +505,7 @@ def build_plan_prompt(
     else:
         constraints.append("- Gaya design: Auto — pick freely among the candidates for the closest fit.")
     constraints.append(
-        "- Designer bebas: you MAY propose a custom direction outside the list when none fits; name it and give it a full palette/type/hero/signature; the look it is built on goes in layout.surface, which decides how the page is drawn."
+        "- Designer bebas: you MAY propose a custom direction outside the list when none fits; name it and give it a full palette/type/hero/signature; the look it is built on goes in layout.surface, which decides how the page is drawn. A candidate direction always keeps its own look (look: ...), whatever layout.surface says: when the brief asks for a look none of the candidates carries, do not pick a candidate and swap its look, propose a custom direction."
         if brief.custom_direction_allowed else
         "- Ikut sistem: choose ONLY from the candidate list; keep the BinaApp house section order."
     )
