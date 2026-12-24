@@ -248,6 +248,11 @@ class WebsiteGenerationRequest(BaseModel):
         default=None,
         description="'Cara terima bayaran': subset of ['cod', 'qr']. Drives checkout copy and the footer payment badges only.",
     )
+    delivery_enabled: bool = Field(
+        default=False,
+        description="The delivery ordering system is switched on for this site (the widget is injected after generation). "
+                    "Copy may mention delivery only when this is on, COD was chosen, or the merchant's own brief says so.",
+    )
     hero_video: bool = Field(
         default=False,
         description="'Video latar hero' is on: the hero treatment is forced to photo-full-bleed with the video as the page-load moment.",
@@ -454,6 +459,9 @@ class AIGenerationResponse(BaseModel):
     # generate_website(reuse_images=...) so a visual-gate regeneration
     # rewrites the page without paying for the images twice.
     image_bundle: Dict[str, Any] = {}
+    # What the image phase cost (requests, seconds per image, queue wait,
+    # rate-limit refusals, vision-check time, images drawn again, late).
+    image_metrics: Dict[str, float] = {}
     # Post-generation validation result (generation_validator). validation_ok
     # False means the output contradicts the merchant's own brief — callers
     # MUST fail closed and surface validation_errors rather than publishing.

@@ -142,8 +142,16 @@ async def test_a_shop_hero_passes_on_the_plain_third_attempt(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_shop_item_keeps_two_attempts(monkeypatch):
-    svc, prompts = _shop_svc(monkeypatch, lambda p: not p.startswith("flat-lay or mannequin shot"))
+    from app.services import image_subjects
+
+    hero = image_subjects.subject_for("clothing", "", "").hero_clause
+    svc, prompts = _shop_svc(monkeypatch, lambda p: p.startswith(hero))
     urls = {}
     await svc._autofill_missing_images(_shop_req(), urls)
     assert urls.get("hero") and "gallery1" not in urls
     assert len(prompts) == 3  # hero, item, item again: no third attempt for an item
+    # The second attempt is the garment in another presentation, not the
+    # first prompt with "no text" added (which draws the first picture again).
+    first, second = prompts[1][0], prompts[2][0]
+    assert first.startswith("flat-lay or mannequin shot") and "hanger" in second and "flat-lay" not in second
+    assert "closed-front pullover" in second
