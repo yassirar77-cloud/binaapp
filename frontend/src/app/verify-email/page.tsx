@@ -226,7 +226,7 @@ function VerifyEmailContent() {
 
 export default function VerifyEmailPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<div>Memuatkan…</div>}>
       <VerifyEmailContent />
     </Suspense>
   )
