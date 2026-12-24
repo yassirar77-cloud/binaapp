@@ -81,6 +81,7 @@ GET /api/v1/email/health
 GET /api/v1/email/polling/health
 POST /api/v1/email/webhook
 POST /api/v1/email/webhook/test
+POST /api/v1/funnel/event
 POST /api/v1/login
 POST /api/v1/marketing/visit
 GET /api/v1/menu/websites/{website_id}/delivery-zones

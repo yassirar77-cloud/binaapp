@@ -27,6 +27,14 @@ describe('remembered website build', () => {
     })
   })
 
+  it('remembers which kind of build it is, so the right steps are shown on return', () => {
+    const store = memoryStore()
+    savePendingGeneration({ jobId: 'job-1', userId: 'u1', startedAt: now, kind: 'previews' }, store)
+    expect(loadPendingGeneration('u1', now + 1, store)?.kind).toBe('previews')
+    savePendingGeneration({ jobId: 'job-2', userId: 'u1', startedAt: now, kind: 'nonsense' as never }, store)
+    expect(loadPendingGeneration('u1', now + 1, store)?.kind).toBeUndefined()
+  })
+
   it('is not handed to another account on a shared phone', () => {
     const store = memoryStore()
     savePendingGeneration({ jobId: 'job-1', userId: 'u1', startedAt: now }, store)

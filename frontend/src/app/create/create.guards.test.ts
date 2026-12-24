@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { CREATE_TEXT } from '@/lib/createText'
 
 const src = readFileSync(resolve(__dirname, 'page.tsx'), 'utf-8')
 
@@ -27,7 +28,8 @@ describe('/create guards', () => {
 
   it('checks subdomain availability against the backend before publish', () => {
     expect(src).toMatch(/const handleCheckAvailability = async \(\) => \{[\s\S]{0,600}\/api\/subdomain\/check\/\$\{encodeURIComponent\(subdomain\)\}/)
-    expect(src).toContain("setSubdomainError('Subdomain ni dah ada orang ambik. Cuba yang lain.')")
+    expect(src).toContain('setSubdomainError(tx.pubTakenSub)')
+    expect(CREATE_TEXT.ms.pubTakenSub).toMatch(/sudah digunakan/)
   })
 
   it('warns when the hero upload looks like a poster or menu board, with a one-tap move to step 06', () => {
@@ -42,7 +44,12 @@ describe('/create guards', () => {
     const start = src.indexOf('const handleGenerate = async')
     const body = src.slice(start, start + 6000)
     expect(body).toMatch(/const blocked = generateBlockedReason\(/)
-    expect(body).toMatch(/if \(blocked\) \{\s*setError\(blocked\)[\s\S]{0,300}return\s*\}/)
+    // Still blocked, never confirmed — but the menu box now opens in the
+    // first view instead of pointing at a step further down the page.
+    const guard = body.slice(body.indexOf('if (blocked) {'), body.indexOf('// Building needs an account'))
+    expect(guard).toMatch(/setMenuNudge\(true\)[\s\S]{0,400}return\s*\}\s*setMenuNudge\(false\)\s*$/)
+    expect(guard).not.toMatch(/setLoading\(true\)|api\/generate/)
+    expect(src).toContain('id="cr-menu-nudge-input"')
     expect(body).not.toContain('window.confirm')
     expect(src).not.toContain('menuRowsWarning(')
   })
@@ -52,7 +59,7 @@ describe('/create guards', () => {
     expect(src).toMatch(/: !previewSeen \? 'preview'/)
     expect(src).toContain('data-testid="publish-preview-step"')
     expect(src).toMatch(/gatePreview\?\.url \? \([\s\S]{0,200}<img src=\{gatePreview\.url\}/)
-    expect(src).toMatch(/<iframe title="Pratonton telefon" srcDoc=\{generatedHtml\}/)
+    expect(src).toMatch(/<iframe title=\{tx\.pubPreviewFrame\} srcDoc=\{generatedHtml\}/)
     expect(src).toContain('data-testid="publish-preview-continue"')
     expect(src).toMatch(/pubState !== 'success' && pubState !== 'publishing' && pubState !== 'preview'/)
     // a new generation resets the preview step

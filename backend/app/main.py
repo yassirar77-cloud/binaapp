@@ -57,6 +57,7 @@ from app.services.analytics_tracking import (
     is_bot_user_agent,
     process_pageview,
 )
+from app.services.site_ready_email import note_status_poll, schedule_site_ready_email
 
 # Email polling system
 from app.api.v1.endpoints.email_polling import router as email_polling_router
@@ -1023,6 +1024,7 @@ async def get_generation_status(job_id: str):
 
     poll_timestamp = datetime.now().isoformat()
     logger.info(f"📊 Status poll for job: {job_id[:8]}... at {poll_timestamp}")
+    note_status_poll(job_id)  # an open create page; see site_ready_email
 
     job = await get_job_from_supabase(job_id)
 
@@ -3139,6 +3141,9 @@ async def run_generation_task(
             _late.page_saved()
         else:
             build_preview.drop(job_id)
+
+        # The page promises "you can leave, we will email you" (never raises).
+        schedule_site_ready_email(job_id, user_id, user_email, actual_business_name, language)
 
     except Exception as e:
         try:

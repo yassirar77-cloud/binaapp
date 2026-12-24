@@ -22,6 +22,9 @@ export interface PendingGeneration {
   businessName?: string
   description?: string
   businessType?: string
+  /** Which build it is: the full site, or the quick design previews. The
+   *  progress steps differ (lib/buildProgress.ts). */
+  kind?: 'full' | 'previews'
 }
 
 type StorageLike = { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -71,6 +74,7 @@ export function loadPendingGeneration(
       businessName: typeof p.businessName === 'string' ? p.businessName : undefined,
       description: typeof p.description === 'string' ? p.description : undefined,
       businessType: typeof p.businessType === 'string' ? p.businessType : undefined,
+      kind: p.kind === 'previews' || p.kind === 'full' ? p.kind : undefined,
     }
   } catch {
     return null
