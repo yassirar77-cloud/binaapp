@@ -89,9 +89,9 @@ def test_a_brief_without_the_material_gets_none_of_the_supplied_sections(name):
     assert not re.search(r"bs-quote|bs-gal-item|bs-promo-card", html[html.index("<body"):])
 
 
-def test_generated_and_stock_images_never_become_a_gallery():
-    """With no uploads the image slots hold generated pictures. A gallery
-    of those would present illustrations as the merchant's shop."""
+def test_generated_images_never_become_a_gallery_on_a_page_with_items():
+    """With no uploads the image slots hold generated pictures, each made
+    for an item's card. One its card did not take is not shown elsewhere."""
     urls = {"hero": HERO, **{f"gallery{i}": f"{C}ai{i}.jpg" for i in range(1, 5)}}
     spec = build_spec(_req("kek"), image_urls=urls, ai_image_urls=list(urls.values()))
     assert spec.gallery == []
@@ -215,6 +215,43 @@ def test_gallery_is_built_only_from_uploads_nothing_else_uses():
     # the merchant's caption is the alt text; a camera file name is not one
     assert spec.gallery[0].alt == "Suasana kedai"
     assert spec.gallery[2].alt == "Kek Mak Teh – gambar 3"
+
+
+def test_a_generated_photo_with_no_item_to_sit_on_is_the_about_picture():
+    """Weezee (live): a photographer with no item list asked for AI images.
+    Four were made under service names, none had a card, and the page went
+    out with the hero alone."""
+    from app.services.sections import compose_page
+    from app.services.sections.copy import fallback_copy
+    from app.services.sections.theme import theme_from_plan
+
+    req = type("R", (), {
+        "business_name": "Weezee", "description": "Professional photographer specializing in weddings and events.",
+        "language": "en", "menu_items": [], "uploaded_images": [], "include_whatsapp": False, "include_maps": False,
+        "include_contact_form": False,
+    })()
+    made = [f"{C}ai-{n}.png" for n in (1, 2, 3)]
+    urls = {"hero": HERO, "gallery1": made[0], "gallery1_name": "Wedding Photography", "gallery2": made[1],
+            "gallery2_name": "Event Coverage", "gallery3": made[2], "gallery3_name": "Pakej Premium"}
+    spec = build_spec(req, image_urls=urls, ai_image_urls=[HERO, *made], language="en")
+    assert spec.about_url == made[0] and spec.about_illustrative
+    # The other two are the gallery's (see the gallery test below).
+    assert [p.url for p in spec.gallery] == made[1:]
+    html = compose_page(spec, theme_from_plan(None), fallback_copy(spec), description=req.description)
+    assert all(url in html for url in made)
+    assert html.count("Image for illustration") == 4  # the hero, the about picture, two gallery tiles
+
+    # With items on the page a named photo belongs to its item, as before.
+    items = _raw("kek")["menu_items"]
+    named = {"hero": HERO, "gallery1": made[0], "gallery1_name": "Sesuatu yang lain"}
+    assert build_spec(_req("kek"), image_urls=named, ai_image_urls=made).about_url == ""
+    assert items
+    # An uploaded photo with a caption is not taken from the gallery.
+    uploads = [{"url": f"{C}u1.jpg", "name": "Suasana kedai"}, {"url": f"{C}u2.jpg", "name": "Majlis"}]
+    req.uploaded_images = uploads
+    up = {"gallery1": uploads[0]["url"], "gallery1_name": "Suasana kedai", "gallery2": uploads[1]["url"], "gallery2_name": "Majlis"}
+    spec = build_spec(req, image_urls=up, language="en")
+    assert spec.about_url == "" and [p.url for p in spec.gallery] == [u["url"] for u in uploads]
 
 
 def test_a_transformed_copy_of_a_used_photo_is_still_the_same_photo():
@@ -548,6 +585,98 @@ def test_job_payload_keeps_what_the_merchant_typed():
     payload = _input_payload_for_job({"testimonials": [{"text": "Servis laju", "name": "Faiz"}], "promo_text": "Diskaun 10%"})
     assert payload["testimonials"] == [{"text": "Servis laju", "name": "Faiz"}]
     assert payload["promo_text"] == "Diskaun 10%"
+
+
+def _photographer(**over):
+    fields = {
+        "business_name": "Weezee", "description": "Professional photographer specializing in weddings and events.",
+        "language": "en", "menu_items": [], "uploaded_images": [], "include_whatsapp": False, "include_maps": False,
+        "include_contact_form": False, "business_type": "services",
+    }
+    fields.update(over)
+    return type("R", (), fields)()
+
+
+def test_spare_generated_photos_are_gallery_tiles_under_their_label():
+    """Weezee (live): the owner asked for the generated photos a page with
+    no item list has no other place for to be shown in the gallery. Each
+    is labelled, and the section is not called the merchant's work."""
+    made = [f"{C}ai-{n}.png" for n in (1, 2, 3, 4)]
+    urls = {"hero": HERO}
+    for i, url in enumerate(made, start=1):
+        urls[f"gallery{i}"], urls[f"gallery{i}_name"] = url, f"Pakej {i}"
+    spec = build_spec(_photographer(), image_urls=urls, ai_image_urls=[HERO, *made], language="en")
+    assert spec.vertical == "services" and spec.about_url == made[0]
+    assert [(p.url, p.illustrative) for p in spec.gallery] == [(u, True) for u in made[1:]]
+    # The name a picture was generated under is not its caption.
+    assert [p.alt for p in spec.gallery] == [f"Weezee – photo {n}" for n in (1, 2, 3)]
+    out = render_gallery(spec)
+    assert out.count('class="bs-gal-item"') == 3 and out.count('<span class="bs-ai-label">Image for illustration</span>') == 3
+    assert "Pakej" not in out
+    # "Our Work" over a generated picture would be a claim; it is a gallery.
+    assert ">Gallery<" in out and "Our Work" not in out
+    from app.services.sections.render import _all_links
+    assert ("#gallery", "Gallery") in _all_links(spec)
+
+    # The merchant's own photos come first and carry no label; with one of
+    # their own in it the section is still not called their work.
+    uploads = [{"url": f"{C}own-{n}.jpg", "name": ""} for n in (1, 2)]
+    spec = build_spec(_photographer(uploaded_images=uploads), image_urls=urls, ai_image_urls=[HERO, *made], language="en")
+    assert [(p.url, p.illustrative) for p in spec.gallery] == [(u["url"], False) for u in uploads] + [(u, True) for u in made[1:]]
+    out = render_gallery(spec)
+    assert out.count("bs-ai-label") == 3 and out.index("own-2.jpg") < out.index("ai-2.png") and "Our Work" not in out
+    # Uploads alone are the merchant's work, as before.
+    own = build_spec(_photographer(uploaded_images=uploads), language="en")
+    assert "Our Work" in render_gallery(own) and "bs-ai-label" not in render_gallery(own)
+
+    # One spare picture is no gallery, and a poster is never a tile.
+    two = {k: v for k, v in urls.items() if k[:8] in ("hero", "gallery1", "gallery2")}
+    assert build_spec(_photographer(), image_urls=two, ai_image_urls=[HERO, *made], language="en").gallery == []
+    spec = build_spec(_photographer(), image_urls=urls, ai_image_urls=[HERO, *made], poster_urls=[made[1]], language="en")
+    assert [p.url for p in spec.gallery] == made[2:]
+    # A picture that was not generated (stock) is not a tile either.
+    assert build_spec(_photographer(), image_urls=urls, ai_image_urls=[HERO], language="en").gallery == []
+
+
+def test_a_generated_gallery_photo_nobody_checked_stays_off_the_page(monkeypatch):
+    """The image check passes a picture it could not reach. The text gate
+    that runs on the finished page would then swap or empty its tile."""
+    from app.services.ai_service import AIService
+    from app.services.image_vision_check import VisionVerdict
+    made = [f"{C}ai-{n}.png" for n in (1, 2, 3, 4)]
+    urls = {"hero": HERO}
+    for i, url in enumerate(made, start=1):
+        urls[f"gallery{i}"], urls[f"gallery{i}_name"] = url, f"Pakej {i}"
+    service = AIService()
+    service._ai_image_urls = [HERO, *made]
+    kw = dict(image_urls=urls, plan=None, color_mode="light", language="en", image_choice="ai")
+    request = WebsiteGenerationRequest(
+        business_name="Weezee", description="Professional photographer specializing in weddings and events.", language="en",
+        subdomain="weezee",
+    )
+
+    def gallery(available, verdicts):
+        monkeypatch.setattr(service, "_image_check_available", lambda: available)
+        service._image_verdicts = verdicts
+        return [p.url for p in service._composed_spec_and_theme(request, **kw)[0].gallery]
+
+    clean, texty = VisionVerdict(has_text=False), VisionVerdict(has_text=True)
+    unreached = VisionVerdict(checked=False)
+    assert gallery(True, {u: clean for u in made}) == made[1:]
+    # the verdict was remembered under the URL before its delivery transform
+    assert gallery(True, {u.replace("/upload/", "/upload/c_fill,w_800/"): clean for u in made}) == made[1:]
+    assert gallery(True, {made[1]: clean, made[2]: unreached, made[3]: clean}) == [made[1], made[3]]
+    assert gallery(True, {made[1]: clean, made[2]: texty}) == []  # one photo is no gallery
+    assert gallery(True, {}) == []
+    # No image check configured: nothing is checked anywhere, nothing is withheld.
+    assert gallery(False, {}) == made[1:]
+
+
+def test_the_gallery_label_sits_clear_of_every_cut_corner():
+    """Some looks clip two corners off a tile; the label is bottom centre."""
+    css = render_css(theme_from_plan(None))
+    rule = re.search(r"\.bs-gal-item \.bs-ai-label\{([^}]*)\}", css)
+    assert rule and all(part in rule.group(1) for part in ("left:50%", "translateX(-50%)", "top:auto", "right:auto", "bottom:"))
 
 
 def test_schema_refuses_a_rating_outside_one_to_five():

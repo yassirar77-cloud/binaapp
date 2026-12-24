@@ -8605,6 +8605,7 @@ IMPORTANT RULES:
             # "No images" means none: the merchant's uploads stay off the
             # page as a gallery too, not only as the hero and item photos.
             spec.gallery = []
+        spec.gallery = self._checked_gallery(spec.gallery)
         theme = theme_from_plan(
             plan, color_mode=color_mode, design_style=getattr(request, "design_style", None),
             brand_colors=getattr(request, "colors", None),
@@ -8613,6 +8614,31 @@ IMPORTANT RULES:
         self._last_site_spec = spec.as_dict()
         self._menu_photo_urls = [it.image_url for it in items if it.image_url]
         return spec, theme
+
+    def _checked_gallery(self, photos):
+        """A generated gallery photo is shown only once the image check has
+        looked at it and found no lettering.
+
+        The check lets a picture through when it could not be reached, and
+        the about / gallery text gate looks again after the page is built:
+        a tile it then refuses is swapped for a picture already on the page
+        or left empty under its label. A tile nobody has looked at stays
+        off the page instead. With no image check configured nothing is
+        looked at anywhere, and the photos stay as they are."""
+        if not any(p.illustrative for p in photos) or not self._image_check_available():
+            return photos
+        from app.services.image_text_gate import _norm
+        from app.services.sections.spec import drawn_gallery
+        verdicts = {_norm(u): v for u, v in (getattr(self, "_image_verdicts", None) or {}).items()}
+
+        def looked_at(url: str) -> bool:
+            v = verdicts.get(_norm(url))
+            return v is not None and v.checked and v.has_text is False
+
+        kept = [p for p in photos if not p.illustrative or looked_at(p.url)]
+        if len(kept) < len(photos):
+            logger.info(f"🖼️ Gallery: {len(photos) - len(kept)} generated photo(s) left out, never checked for lettering")
+        return drawn_gallery(kept)
 
     def _compose_html(self, spec, theme, copy, *, request: WebsiteGenerationRequest, language: str) -> str:
         """Compose the document and fill the menu slot. The maps / contact /
@@ -9597,6 +9623,7 @@ IMPORTANT RULES:
         doodle: bool = False,
         final_prompt: Optional[str] = None,
         verbatim: bool = False,
+        named: bool = True,
     ) -> Optional[str]:
         """Round 2 (§A2): check a generated image; regenerate once with a
         stricter prompt on failure; drop it on a second failure. The
@@ -9619,7 +9646,7 @@ IMPORTANT RULES:
             return url
         logger.warning(f"👁️ Image check {slot_key}: REJECTED — {'; '.join(failures)} [{verdict.reason}] — regenerating stricter")
         self._last_image_rejections.append({"slot": slot_key, "reasons": failures, "reason": verdict.reason, "outcome": "retried"})
-        strict = image_subjects.stricter_prompt(prompt)
+        strict = image_subjects.stricter_prompt(prompt, subject, image_subjects.slot_variant(slot_key), named=named)
         try:
             retry = await self._generate_image(strict, food=(is_food and not verbatim), zai_phase=zai_phase, doodle=doodle)
         except Exception as err:
@@ -9938,6 +9965,9 @@ IMPORTANT RULES:
                         if (slot_key == "hero" and _subject is not None and not getattr(request, "hero_image_prompt", None)) else None
                     ),
                     verbatim=_p in _verbatim_prompts,
+                    # With no item list a gallery picture has no card to
+                    # match: its second attempt is the category's own scene.
+                    named=bool(_supplied) or slot_key == "hero",
                 )
                 return url, bool(url)
             if is_food:

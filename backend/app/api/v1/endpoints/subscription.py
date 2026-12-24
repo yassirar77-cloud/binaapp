@@ -695,6 +695,47 @@ async def use_addon(
 # Transaction History Endpoints
 # =============================================================================
 
+_LEGACY_PAYMENT_STATUS = {"successful": "success", "success": "success", "paid": "success"}
+
+
+def legacy_payment_as_transaction(payment: dict) -> Optional[dict]:
+    """A paid row of the legacy `payments` table in the shape the payment
+    history shows. None for a row that was never paid.
+
+    A plan bought from the upgrade dialog (POST /payments/subscribe/{tier})
+    is recorded in `payments` only, and the history read `transactions`
+    only: a merchant who had just paid RM 5 for Starter saw "Belum ada
+    transaksi"."""
+    status = _LEGACY_PAYMENT_STATUS.get(str(payment.get("status") or "").strip().lower())
+    if status is None or payment.get("id") is None or payment.get("amount") is None or not payment.get("created_at"):
+        return None
+    tier = str(payment.get("tier") or "").strip()
+    return {
+        "transaction_id": f"payment-{payment['id']}",
+        "transaction_type": "subscription",
+        "item_description": f"{tier.upper()} Plan" if tier else "Subscription",
+        "amount": payment["amount"],
+        "payment_status": status,
+        "created_at": payment["created_at"],
+        "paid_at": payment.get("paid_at"),
+        "payment_method": payment.get("payment_method"),
+        "toyyibpay_bill_code": payment.get("bill_code") or payment.get("toyyibpay_bill_code"),
+    }
+
+
+def merge_payment_history(transactions: list, legacy_payments: list, *, limit: int, offset: int) -> list:
+    """The history newest first: the `transactions` rows and the paid
+    legacy payments that are not already among them (same bill code)."""
+    known = {t.get("toyyibpay_bill_code") for t in transactions if t.get("toyyibpay_bill_code")}
+    rows = list(transactions)
+    for payment in legacy_payments:
+        row = legacy_payment_as_transaction(payment)
+        if row and row["toyyibpay_bill_code"] not in known:
+            rows.append(row)
+    rows.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+    return rows[max(offset, 0):max(offset, 0) + max(limit, 0)]
+
+
 @router.get("/transactions")
 async def get_transactions(
     current_user: dict = Depends(get_current_user),
@@ -711,17 +752,25 @@ async def get_transactions(
         user_id = current_user.get("sub")
 
         url = f"{settings.SUPABASE_URL}/rest/v1/transactions"
+        # Both tables are read from the newest row down to the end of the
+        # page asked for, then merged and cut to the page.
+        window = str(max(limit, 0) + max(offset, 0))
         params = {
             "user_id": f"eq.{user_id}",
             "order": "created_at.desc",
-            "limit": str(limit),
-            "offset": str(offset)
+            "limit": window,
+        }
+        legacy_params = {
+            "user_id": f"eq.{user_id}",
+            "status": "in.(successful,success,paid)",
+            "order": "created_at.desc",
+            "limit": window,
         }
 
         if from_date:
-            params["created_at"] = f"gte.{from_date}"
+            params["created_at"] = legacy_params["created_at"] = f"gte.{from_date}"
         if to_date:
-            params["created_at"] = f"lte.{to_date}"
+            params["created_at"] = legacy_params["created_at"] = f"lte.{to_date}"
         if transaction_type and transaction_type != "all":
             params["transaction_type"] = f"eq.{transaction_type}"
 
@@ -734,9 +783,21 @@ async def get_transactions(
         import httpx
         async with httpx.AsyncClient() as client:
             response = await client.get(url, headers=headers, params=params)
+            legacy_payments: list = []
+            if not transaction_type or transaction_type in ("all", "subscription"):
+                try:
+                    legacy = await client.get(
+                        f"{settings.SUPABASE_URL}/rest/v1/payments", headers=headers, params=legacy_params,
+                    )
+                    if legacy.status_code == 200:
+                        legacy_payments = legacy.json() or []
+                    else:
+                        logger.warning(f"Payment history: legacy payments not read ({legacy.status_code})")
+                except Exception as legacy_err:
+                    logger.warning(f"Payment history: legacy payments not read ({legacy_err})")
 
         if response.status_code == 200:
-            transactions = response.json()
+            transactions = merge_payment_history(response.json() or [], legacy_payments, limit=limit, offset=offset)
 
             # Calculate total spent
             total_spent = sum(

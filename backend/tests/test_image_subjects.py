@@ -2,6 +2,7 @@
 the Dobi Layan Diri brief as the fixture."""
 
 import json
+import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -162,7 +163,7 @@ def test_an_unreadable_garment_label_is_not_text_for_the_vision_check():
     # Only the categories that ask for it: the rubric is unchanged elsewhere.
     plain = ivc.build_messages("https://img/x.jpg", "laundry")[1]["content"][1]["text"]
     assert "For this category" not in plain
-    assert all(not s.vision_note for s in isub.SUBJECTS if s.key != "clothing")
+    assert all(not s.vision_note for s in isub.SUBJECTS if s.key not in ("clothing", "photography"))
 
 
 @pytest.mark.asyncio
@@ -175,3 +176,187 @@ async def test_check_image_passes_the_category_note_to_the_model():
 
     await ivc.check_image("https://img/x.jpg", "clothing", call_model=call_model, note="A neck label is not text.")
     assert "For this category: A neck label is not text." in seen[0]
+
+
+# --- A photographer's page keeps its photographs (Weezee, live: all five
+# images rejected twice, the page published with none) ---------------------
+
+WEEZEE = (
+    "Professional photographer specializing in weddings and events. Based in Selangor. "
+    "View my portfolio and book your session today."
+)
+
+
+def test_the_photography_check_asks_for_the_picture_its_prompts_draw():
+    subject = isub.subject_for("general", "Weezee", WEEZEE)
+    assert subject.key == "photography"
+    hero = isub.lock_prompt("hero", subject, context=WEEZEE)
+    assert "the photographer's work" in hero and "from behind" in hero
+    # The prompts draw the work (people at a venue); the label must accept it.
+    # It used to ask for "a photography or creative studio (camera, lights,
+    # backdrop)" and nothing else.
+    label = subject.vision_label.lower()
+    assert "work" in label and "wedding" in label and "venue" in label
+    assert "from behind" in label and "camera" in label
+    # A person whose face cannot be made out is not a face; one whose
+    # features can be made out still is.
+    assert "does NOT count as a face" in subject.vision_note and "DOES count as a face" in subject.vision_note
+    text = ivc.build_messages("https://img/x.jpg", subject.vision_label, subject.vision_note)[1]["content"][1]["text"]
+    assert subject.vision_note in text
+
+
+def test_a_photographers_second_attempt_is_a_scene_of_its_own_per_slot():
+    subject = isub.subject_for("general", "Weezee", WEEZEE)
+    first = isub.lock_prompt("item", subject, item="Pakej Premium", context=WEEZEE)
+    slots = ["hero", "gallery1", "gallery2", "gallery3", "gallery4"]
+    retries = [isub.stricter_prompt(first, subject, isub.slot_variant(k)) for k in slots]
+    for r in retries:
+        assert "no people" in r and r.endswith(isub.NEGATIVE_PROMPT)
+        # No item name and no business text: both come back as captions.
+        assert "Pakej Premium" not in r and "for the business" not in r
+        assert any(r.startswith(c) for c in subject.retry_clauses)
+    # The hero and the first three gallery slots each get a different scene.
+    assert len(set(retries[:4])) == 4
+    assert isub.slot_variant("hero") == 0 and isub.slot_variant("gallery3") == 3 and isub.slot_variant("menuphoto12") == 12
+    # Categories without scenes of their own keep the emptied first prompt.
+    laundry = isub.subject_for("services", "Dobi Layan Diri", DOBI)
+    assert not laundry.retry_clauses
+    p = isub.lock_prompt("hero", laundry)
+    assert isub.stricter_prompt(p, laundry, 2) == isub.stricter_prompt(p)
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_photography_image_is_retried_with_its_people_free_scene(monkeypatch):
+    from app.services import ai_service as ai_mod
+
+    service = ai_mod.AIService.__new__(ai_mod.AIService)
+    service._last_image_rejections = []
+    service._image_verdicts = {}
+    monkeypatch.setattr(service, "_image_check_available", lambda: True)
+    subject = isub.subject_for("general", "Weezee", WEEZEE)
+    first = isub.lock_prompt("item", subject, item="Wedding Photography", context=WEEZEE)
+
+    seen_labels, seen_notes = [], []
+
+    async def fake_check(url, label, *, call_model, note=""):
+        seen_labels.append(label)
+        seen_notes.append(note)
+        if url == "https://img/couple.png":
+            return ivc.VisionVerdict(has_text=False, has_food=False, has_face=True, matches_category=True, reason="faces in profile")
+        return ivc.VisionVerdict(has_text=False, has_food=False, has_face=False, matches_category=True, reason="a decorated hall")
+
+    generated = []
+
+    async def fake_generate(prompt, **_kw):
+        generated.append(prompt)
+        return "https://img/venue.png"
+
+    monkeypatch.setattr(ai_mod.image_vision_check, "check_image", fake_check)
+    monkeypatch.setattr(service, "_generate_image", fake_generate)
+    monkeypatch.setattr(service, "_call_image_check_model", AsyncMock())
+
+    url = await service._vision_gate_image("https://img/couple.png", first, "gallery2", subject=subject, is_food=False)
+    assert url == "https://img/venue.png"
+    assert generated == [isub.stricter_prompt(first, subject, 2)]
+    assert seen_labels == [subject.vision_label] * 2 and seen_notes == [subject.vision_note] * 2
+    assert [r["outcome"] for r in service._last_image_rejections] == ["retried"]
+
+
+
+def test_every_category_has_a_plain_scene_that_names_nothing():
+    """The picture that stands in for a refused one carries no item name
+    and no business text, whatever the business is, and differs per slot."""
+    for subject in isub.SUBJECTS:
+        scenes = [isub.plain_scene_prompt(subject, n) for n in range(1, 5)]
+        assert len(set(scenes)) == 4, subject.key
+        for scene in scenes:
+            assert "{item}" not in scene and "for the business" not in scene, subject.key
+            assert "nothing written or printed anywhere" in scene and scene.endswith(isub.NEGATIVE_PROMPT), subject.key
+        if not subject.retry_clauses:
+            assert all(subject.hero_clause in scene for scene in scenes), subject.key
+
+
+def test_a_slot_with_no_item_card_is_retried_as_the_plain_scene():
+    """With no item list a picture is made under a service name read out of
+    the story. The model lettered "Pakej Premium" into it, and the second
+    attempt carried the same name. Any category, not only photographers."""
+    workshop = isub.subject_for("services", "Sejuk Aircond", "Servis aircond rumah dan pejabat.")
+    first = isub.lock_prompt("item", workshop, item="Pakej Premium", context="Servis aircond rumah dan pejabat")
+    retry = isub.stricter_prompt(first, workshop, 2, named=False)
+    assert retry == isub.plain_scene_prompt(workshop, 2)
+    assert "Pakej Premium" not in retry and "aircond rumah" not in retry
+    # A picture that has an item card to match keeps its item.
+    assert "Pakej Premium" in isub.stricter_prompt(first, workshop, 2)
+    # Food has no subject: its retry is unchanged either way.
+    assert isub.stricter_prompt("nasi lemak", None, 1, named=False) == isub.stricter_prompt("nasi lemak", None, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("named", [True, False])
+async def test_the_image_gate_passes_on_whether_the_slot_has_an_item(monkeypatch, named):
+    from app.services import ai_service as ai_mod
+
+    service = ai_mod.AIService.__new__(ai_mod.AIService)
+    service._last_image_rejections = []
+    service._image_verdicts = {}
+    monkeypatch.setattr(service, "_image_check_available", lambda: True)
+    subject = isub.subject_for("services", "Sejuk Aircond", "Servis aircond rumah dan pejabat.")
+    first = isub.lock_prompt("item", subject, item="Pakej Premium", context="Servis aircond rumah dan pejabat")
+
+    async def fake_check(url, label, *, call_model, note=""):
+        lettered = url.endswith("first.png")
+        return ivc.VisionVerdict(has_text=lettered, has_food=False, has_face=False, matches_category=True, reason="")
+
+    generated = []
+
+    async def fake_generate(prompt, **_kw):
+        generated.append(prompt)
+        return "https://img/second.png"
+
+    monkeypatch.setattr(ai_mod.image_vision_check, "check_image", fake_check)
+    monkeypatch.setattr(service, "_generate_image", fake_generate)
+    monkeypatch.setattr(service, "_call_image_check_model", AsyncMock())
+    url = await service._vision_gate_image("https://img/first.png", first, "gallery3", subject=subject, is_food=False, named=named)
+    assert url == "https://img/second.png"
+    assert generated == [isub.stricter_prompt(first, subject, 3, named=named)]
+    assert ("Pakej Premium" in generated[0]) is named
+
+
+def test_a_professional_office_is_drawn_as_the_room_not_its_paperwork():
+    """An accountant's tools are calculators and filled-in forms, which the
+    text check refuses. Live sweep: hero and item each refused twice."""
+    for words in ("Perunding cukai dan akaun di Kuala Lumpur", "Firma guaman dan peguam syarie", "Ejen takaful dan insurans",
+                  "Accounting and bookkeeping for small businesses", "Ejen hartanah berdaftar"):
+        assert isub.subject_for("services", words).key == "office", words
+    office = isub.subject_for("services", "Perunding cukai dan akaun")
+    for prompt in (isub.lock_prompt("hero", office), isub.lock_prompt("item", office, item="Penyata Cukai")):
+        body = prompt[: -len(isub.NEGATIVE_PROMPT)].lower()
+        assert not re.search(r"calculator|screen|laptop|document|form\b|keypad|paperwork", body), body
+        assert "no people" in body
+    # Words that only look alike stay where they were.
+    assert isub.subject_for("services", "Servis aircond rumah dan pejabat").key == "workshop"
+    assert isub.subject_for("services", "Kereta sewa dan teksi").key != "office"
+
+
+def test_a_car_wash_is_drawn_without_a_badge_or_a_plate():
+    carwash = isub.subject_for("services", "Cuci kereta dan detailing di Melaka")
+    assert carwash.key == "carwash"
+    for prompt in (isub.lock_prompt("hero", carwash), isub.lock_prompt("item", carwash, item="Cuci & Polish")):
+        assert "plain unbranded car" in prompt and "no badge" in prompt and "no number plate" in prompt
+
+
+def test_a_pet_groomer_is_drawn_with_the_pet():
+    pets = isub.subject_for("services", "Kedai grooming kucing dan anjing di Puchong")
+    assert pets.key == "pets" and "a pet" in pets.vision_label
+    for prompt in (isub.lock_prompt("hero", pets), isub.lock_prompt("item", pets, item="Grooming Kucing")):
+        assert re.search(r"\b(dog|cat)\b", prompt) and "grooming table" in prompt and "no people" in prompt
+
+
+def test_a_boutiques_accessories_are_fashion_too():
+    clothing = isub.subject_for("clothing", "Butik pakaian wanita: baju kurung, tudung dan beg tangan")
+    assert clothing.key == "clothing" and "accessory" in clothing.vision_label and "bag" in clothing.vision_label
+    assert isub.garment_words("Beg Tote Kanvas") == "plain tote bag canvas"
+    assert isub.garment_words("Beg Tangan Kulit") == "plain handbag leather"
+    assert isub.garment_words("Begonia") == "Begonia"
+    prompt = isub.lock_prompt("item", clothing, item="Beg Tote Kanvas", context="Butik pakaian wanita")
+    assert "tote bag" in prompt and "Beg Tote" not in prompt and "for the business" not in prompt

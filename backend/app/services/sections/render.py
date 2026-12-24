@@ -284,7 +284,9 @@ def extra_section_words(spec: SiteSpec) -> Dict[str, str]:
     """Headings of the optional sections, per language and vertical."""
     en = spec.lang == "en"
     s = strings(spec)
-    work = spec.vertical in ("salon", "services")
+    # "Our work" is a claim about the photos under it. A generated picture
+    # is not the merchant's work, so a gallery holding one is a gallery.
+    work = spec.vertical in ("salon", "services") and not any(p.illustrative for p in spec.gallery)
     return {
         "promo": "Promotion" if en else "Promosi",
         "gallery": s["heading_our_work"] if work else s["heading_gallery"],
@@ -541,13 +543,16 @@ def render_about(spec: SiteSpec, copy: Copy, *, alt: bool = False) -> str:
 
 
 def render_gallery(spec: SiteSpec, *, alt: bool = False) -> str:
-    """The merchant's own photos in a grid drawn for their count."""
+    """The gallery's photos in a grid drawn for their count, a generated
+    one under the same label the hero and the about picture carry."""
     photos = spec.gallery
     if not photos:
         return ""
     words = extra_section_words(spec)
+    label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>'
     tiles = "".join(
-        f'<figure class="bs-gal-item"><img src="{esc(p.url)}" alt="{esc(p.alt)}" loading="lazy" width="800" height="800"></figure>'
+        f'<figure class="bs-gal-item"><img src="{esc(p.url)}" alt="{esc(p.alt)}" loading="lazy" width="800" height="800">'
+        f'{label if p.illustrative else ""}</figure>'
         for p in photos
     )
     return (
