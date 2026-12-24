@@ -22,7 +22,9 @@ from app.data.malaysian_prompts import (
     get_smart_stability_prompt,
     get_fallback_image
 )
-from app.services.ai_service import AIService
+from app.services.ai_service import AIService, late_image_wait_seconds
+from app.services import build_preview
+from app.services import late_images as _late_images
 from app.models.schemas import WebsiteGenerationRequest, Language
 from app.services.business_types import normalize_business_type
 from app.api.upload import router as upload_router, early_refusal as upload_early_refusal
@@ -1135,6 +1137,10 @@ async def get_generation_status(job_id: str):
         "polled_at": poll_timestamp,  # DEBUG: Track when this was polled
         "updated_at": job.get("updated_at") if job else None  # DEBUG: Track DB update time
     }
+    # While the pictures are still being drawn: the page with tidy
+    # placeholders (preview_html), to look at, not to publish. Once
+    # completed: how many pictures will still be added (images_late).
+    response.update(build_preview.status_fields(job_id, job_status))
 
     if job_status == "completed":
         logger.info(f"✅ Returning COMPLETED status for job {job_id[:8]} with {len(variants) if variants else 0} variants")
@@ -2027,6 +2033,36 @@ Output ONLY improved HTML."""
 
 # ==================== SIMPLE ASYNC GENERATION (NO BACKGROUND TASKS) ====================
 
+async def _site_file_get(path: str) -> Optional[str]:
+    """The published site file at ``path`` in storage, or None."""
+    base = (settings.SUPABASE_URL or "").rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(
+            f"{base}/storage/v1/object/websites/{path}",
+            headers={"apikey": settings.SUPABASE_SERVICE_ROLE_KEY, "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}"},
+        )
+    return resp.text if resp.status_code == 200 else None
+
+
+async def _site_file_put(path: str, html: str) -> None:
+    """Write the published site file at ``path`` (same call the publish
+    paths make: upsert, text/html)."""
+    base = (settings.SUPABASE_URL or "").rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(
+            f"{base}/storage/v1/object/websites/{path}",
+            headers={
+                "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+                "Content-Type": "text/html; charset=utf-8",
+                "x-upsert": "true",
+            },
+            content=html.encode("utf-8"),
+        )
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(f"storage upload {path}: {resp.status_code}")
+
+
 def _check_merchant_items(
     job_id: str,
     html: str,
@@ -2306,10 +2342,15 @@ async def run_generation_task(
             logger.info(f"📊 AI Progress: {progress}% - {message}")
             if supabase:
                 try:
-                    result = supabase.table("generation_jobs").update({
-                        "progress": progress,
-                        "updated_at": datetime.now().isoformat()
-                    }).eq("job_id", job_id).execute()
+                    # Off the event loop: the client is synchronous, and
+                    # with many builds running every progress write would
+                    # otherwise stop every other request for its duration.
+                    result = await asyncio.to_thread(
+                        lambda: supabase.table("generation_jobs").update({
+                            "progress": progress,
+                            "updated_at": datetime.now().isoformat()
+                        }).eq("job_id", job_id).execute()
+                    )
                     logger.info(f"📊 Progress {progress}% update: {len(result.data) if result.data else 0} rows affected")
                 except Exception as e:
                     logger.warning(f"⚠️ Progress update failed: {e}")
@@ -2345,10 +2386,43 @@ async def run_generation_task(
         logger.info("🎨 Starting 4-step generation (Stability AI + Cloudinary + DeepSeek + Qwen)...")
         logger.info(f"   ✅ WhatsApp enabled: {whatsapp_enabled}")
         logger.info(f"   🖼️ Image choice: {normalized_image_choice}")
+        # A preview goes out as soon as the layout and the words are ready
+        # (the pictures are the slow part); pictures that are still being
+        # drawn when the build finishes are added to the page afterwards.
+        async def _preview_callback(preview_html: str, info: dict):
+            build_preview.put(job_id, preview_html, info)
+
+        async def _deliver_late(payload: dict):
+            _left = int(payload.get("remaining") or 0)
+            await build_preview.deliver_late_images(
+                payload, job_id=job_id, website_id=_late_site.get("id"), supabase=supabase,
+                storage_get=_site_file_get, storage_put=_site_file_put,
+                # The look again (a payment publishing at this very moment)
+                # is for the last round; an earlier one is followed by the next.
+                recheck_after=0 if _left else 120.0,
+            )
+            build_preview.note_late(job_id, _left)
+
+        def _late_done():
+            build_preview.drop(job_id)
+            # A page built with no picture at all, whose late pictures never
+            # came either, is a build for a human to look at.
+            if _late_site.get("none_at_build") and not _late.outcome.get("arrived") and supabase:
+                logger.warning(f"🖼️ Job {job_id[:8]}: no late picture arrived for a page built without any — flagged for review")
+                asyncio.ensure_future(asyncio.to_thread(
+                    lambda: supabase.table("generation_jobs").update({"needs_manual_review": True}).eq("job_id", job_id).execute()
+                ))
+
+        _late_site: dict = {}
+        _late = _late_images.LateImages(
+            deliver=_deliver_late, wait_seconds=late_image_wait_seconds(), on_done=_late_done,
+        )
         ai_response = await ai_service.generate_website(
             ai_request,
             image_choice=normalized_image_choice,
-            progress_callback=progress_callback  # NEW: Pass progress callback
+            progress_callback=progress_callback,  # NEW: Pass progress callback
+            preview_callback=_preview_callback,
+            late_images=_late,
         )
         html = ai_response.html_content
 
@@ -2391,7 +2465,10 @@ async def run_generation_task(
                     "needs_manual_review": bool(
                         ai_response.needs_manual_review or _validation_failed or _menu_severe
                     ),
-                    "step_timings": ai_response.step_timings or {},
+                    # The steps' seconds, plus what the image phase cost
+                    # (img_*: requests, seconds per image, queue wait,
+                    # rate-limit refusals, vision-check time, redraws, late).
+                    "step_timings": {**(ai_response.step_timings or {}), **(getattr(ai_response, "image_metrics", None) or {})},
                     "validation": {
                         "ok": ai_response.validation_ok,
                         "errors": list(ai_response.validation_errors or []),
@@ -2781,6 +2858,7 @@ async def run_generation_task(
                     _resp = await ai_service.generate_website(
                         ai_request, image_choice=normalized_image_choice, progress_callback=_regen_progress,
                         reuse_images=(getattr(ai_response, "image_bundle", None) or None),
+                        late_images=_late,
                     )
                     _html = _resp.html_content
                     if location_fixups:
@@ -2982,6 +3060,10 @@ async def run_generation_task(
         # a re-run for the same id idempotent. user_id must be a real auth UUID
         # (FK to auth.users) — anonymous/demo builds are not persisted.
         _persist_uid = user_id if user_id not in (None, "", "anonymous", "demo-user", "guest") else None
+        if _late_images.has_pending_images(html):
+            # Cannot happen (the finished page is composed from real
+            # pictures only); if it ever does, no draft is saved from it.
+            raise RuntimeError("finished page still carries a picture placeholder")
         if supabase and _persist_uid and generated_website_id and html:
             try:
                 uuid.UUID(str(_persist_uid))  # FK requires a real auth.users UUID
@@ -3046,7 +3128,24 @@ async def run_generation_task(
                 f"(user_id={user_id}, job_id={job_id})"
             )
 
+        # The page is stored: pictures that were still being drawn can now
+        # be added to it when they arrive.
+        if _late.count:
+            _late_site["id"] = generated_website_id if _persist_uid else None
+            _late_site["none_at_build"] = bool(
+                ((getattr(ai_response, "image_bundle", None) or {}).get("image_outcome") or {}).get("none_on_page")
+            )
+            build_preview.note_late(job_id, _late.count)
+            _late.page_saved()
+        else:
+            build_preview.drop(job_id)
+
     except Exception as e:
+        try:
+            _late.cancel()
+        except Exception:
+            pass
+        build_preview.drop(job_id)
         logger.error(f"❌ TASK FAILED: {job_id} - {str(e)}")
         import traceback
         logger.error(traceback.format_exc())
@@ -3729,15 +3828,38 @@ MANDATORY REQUIREMENTS:
             _cutoff = (datetime.now() - timedelta(seconds=DEBOUNCE_WINDOW_SECONDS)).isoformat()
             _recent = (
                 supabase.table("generation_jobs")
-                .select("job_id, created_at, status")
+                .select("job_id, created_at, status, input_payload")
                 .eq("user_id", user_id)
                 .gte("created_at", _cutoff)
                 .order("created_at", desc=True)
                 .limit(1)
                 .execute()
             )
-            if _recent.data:
-                _existing = _recent.data[0]
+            _existing = _recent.data[0] if _recent.data else None
+            # Double-click protection is for the SAME brief. A different
+            # business sent while the first is still building used to get
+            # the first job's id back, as if it were its own: the merchant
+            # watched the wrong site being built. It is told so instead.
+            if _existing and not _access.same_brief(_existing.get("input_payload"), body):
+                if (_existing.get("status") or "processing") == "processing":
+                    _first = _access.brief_name(_existing.get("input_payload"))
+                    logger.warning(
+                        f"🚦 GENERATE_ANOTHER_STILL_BUILDING user={user_id} first_job={_existing['job_id']}"
+                    )
+                    return JSONResponse(
+                        status_code=409,
+                        content={
+                            "success": False,
+                            "error": "build_in_progress",
+                            "message": _access.still_building_message(language, _first),
+                            "job_id": _existing["job_id"],
+                            "business_name": _first,
+                            "retry_after": DEBOUNCE_WINDOW_SECONDS,
+                        },
+                        headers={"Retry-After": str(DEBOUNCE_WINDOW_SECONDS)},
+                    )
+                _existing = None
+            if _existing:
                 logger.warning(
                     f"♻️ Debounce: returning in-flight job {_existing['job_id']} for "
                     f"user {user_id} (created {_existing.get('created_at')}) instead of "
@@ -4485,6 +4607,14 @@ async def publish_website(
 
     logger.info(f"📤 Subdomain: {subdomain}, Name: {project_name}")
     logger.info(f"📤 HTML length: {len(html_content)} chars")
+
+    # A preview (pictures still being drawn) is to look at, never to
+    # publish: its placeholders must not reach a live site.
+    if _late_images.has_pending_images(html_content):
+        return JSONResponse(status_code=409, content=_late_images.preview_not_publishable(body.get("language")))
+    # Pictures that were finished after this browser fetched the page
+    # (the build ended without waiting for them) go in before it is live.
+    html_content = build_preview.with_late_images(html_content, _extract_embedded_website_id(html_content))
 
     if not user_id:
         return JSONResponse(status_code=401, content={"success": False, "error": "Unauthorized"})

@@ -4,11 +4,11 @@ Ensures real images and real content - NO placeholders allowed
 """
 
 import os
-import random
 import httpx
 import uuid
 import asyncio
 import base64
+import contextvars
 import time
 import json
 import re
@@ -49,7 +49,9 @@ from app.services.design_plan import (
 from app.services import design_plan_store
 from app.services import designer_prompt_blocks as dpb
 from app.services.anti_template_lint import lint_anti_template
+from app.services import image_queue
 from app.services import image_subjects
+from app.services import late_images as late_images_mod
 from app.services import image_vision_check
 from app.services.data_consistency import format_price as _format_price_dc, reformat_prices, enforce_24h_copy
 from app.services.page_hierarchy import apply_hierarchy_repairs
@@ -210,6 +212,36 @@ def zai_image_phase_budget_seconds() -> float:
         return max(0.0, float(os.getenv("ZAI_IMAGE_PHASE_BUDGET_SECONDS", "300")))
     except (TypeError, ValueError):
         return 300.0
+
+
+def zai_image_hard_limit_seconds() -> float:
+    """The most one image may take from the moment its turn starts
+    (submit, polling, download, upload, rate-limit waits). Past it the
+    image is given up and its place in the queue goes to the next build.
+    ZAI_IMAGE_HARD_LIMIT_SECONDS; 0 switches the limit off."""
+    try:
+        return max(0.0, float(os.getenv("ZAI_IMAGE_HARD_LIMIT_SECONDS", "180")))
+    except (TypeError, ValueError):
+        return 180.0
+
+
+def image_phase_wall_seconds() -> float:
+    """How long a build waits for its pictures before it finishes with
+    the ones it has. The rest keep generating and are added to the page
+    (the draft, and the live site if it was published meanwhile) when
+    they arrive. IMAGE_PHASE_WALL_SECONDS; 0 waits for every picture."""
+    try:
+        return max(0.0, float(os.getenv("IMAGE_PHASE_WALL_SECONDS", "150")))
+    except (TypeError, ValueError):
+        return 150.0
+
+
+def late_image_wait_seconds() -> float:
+    """How long pictures that missed the build may keep generating."""
+    try:
+        return max(0.0, float(os.getenv("LATE_IMAGE_WAIT_SECONDS", "3600")))
+    except (TypeError, ValueError):
+        return 3600.0
 
 
 def free_ai_images_per_site(default: int = 6) -> int:
@@ -576,6 +608,68 @@ try:
 except ImportError:
     logger.warning("⚠️ Stability AI service not available")
     STABILITY_AVAILABLE = False
+
+
+#: Marks a picture that was still generating when its build finished.
+_LATE = object()
+
+#: Which build the image being generated belongs to (for the queue's
+#: per-build numbers when the provider refuses a request).
+_IMAGE_OWNER: "contextvars.ContextVar[str]" = contextvars.ContextVar("binaapp_image_owner", default="")
+
+#: The state of ONE build. AIService is one object for the whole process
+#: and used to keep what it learned about "the" build on itself
+#: (``self._ai_image_urls``, ``self._last_color_mode`` ...). Two builds
+#: running at once then read each other's values at every ``await``: the
+#: wrong pictures labelled, the wrong colour mode enforced. The names in
+#: PER_BUILD_ATTRS now live in a dict held by this context variable:
+#: ``generate_website`` starts a fresh one, every task it spawns shares
+#: it, and another build (another task) has its own. Outside a build the
+#: attributes behave as plain instance attributes, as before.
+_BUILD_STATE: "contextvars.ContextVar[Optional[Dict[str, Any]]]" = contextvars.ContextVar("binaapp_build_state", default=None)
+
+PER_BUILD_ATTRS = (
+    "_ai_image_urls", "_menu_photo_urls",
+    "_last_brief_facts", "_last_color_mode", "_last_copy", "_last_copy_claims", "_last_design_concept",
+    "_last_design_plan", "_last_extract_info", "_last_fact_guard", "_last_hierarchy", "_last_image_outcome",
+    "_last_image_rejections", "_last_menu_fidelity", "_last_menu_source", "_last_palette",
+    "_last_placeholder_examples", "_last_plan_gate", "_last_poster_uploads", "_last_sanitizer_trace",
+    "_last_site_spec", "_last_template_hours", "_last_theme", "_last_copy_obj", "_late_images",
+)
+
+
+def _per_build(name: str) -> property:
+    def _get(self):
+        state = _BUILD_STATE.get()
+        if state is not None and name in state:
+            return state[name]
+        try:
+            return self.__dict__[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def _set(self, value):
+        state = _BUILD_STATE.get()
+        if state is not None:
+            state[name] = value
+        # Also on the object, as before: a caller outside the build's task
+        # (a script after asyncio.run, a test) reads the last build's value.
+        self.__dict__[name] = value
+
+    def _del(self):
+        state = _BUILD_STATE.get()
+        if state is not None:
+            state.pop(name, None)
+        self.__dict__.pop(name, None)
+
+    return property(_get, _set, _del)
+
+
+def start_build_state() -> Dict[str, Any]:
+    """A fresh state for the build that starts in this task."""
+    state: Dict[str, Any] = {}
+    _BUILD_STATE.set(state)
+    return state
 
 
 class AIService:
@@ -1060,7 +1154,6 @@ class AIService:
         # slots (1 for the synchronous endpoint, which 429s on concurrency;
         # 3 by default for async jobs), created lazily inside the event loop,
         # plus the last-request timestamp used to space submissions.
-        self._zai_image_lock: Optional[asyncio.Semaphore] = None
         self._zai_last_request_at: float = 0.0
         self.stability_api_key = os.getenv("STABILITY_API_KEY")
         self.supabase_url = os.getenv("SUPABASE_URL")
@@ -2268,10 +2361,11 @@ Format: Just the image description, no explanations."""
                         if resp.status_code != 429:
                             break
                         if attempt < len(backoffs):
-                            wait = backoffs[attempt]
+                            # Jittered, and no new image starts meanwhile.
+                            wait = self._get_image_queue().note_rate_limited(backoffs[attempt], _IMAGE_OWNER.get())
                             logger.warning(
                                 f"🎨 Z.ai image rate-limited (429/code 1302) — "
-                                f"retry {attempt + 1}/{len(backoffs)} in {wait:.0f}s"
+                                f"retry {attempt + 1}/{len(backoffs)} in {wait:.1f}s"
                             )
                             await asyncio.sleep(wait)
                     return resp
@@ -2410,12 +2504,14 @@ Format: Just the image description, no explanations."""
             if resp.status_code != 429:
                 break
             if attempt < len(backoffs):
+                # Jittered, so the images that were refused together do not
+                # all come back in the same instant; and no new image is
+                # started while the provider is refusing.
+                wait = self._get_image_queue().note_rate_limited(backoffs[attempt], _IMAGE_OWNER.get())
                 logger.warning(
-                    f"🎨 Z.ai async image rate-limited (429) — retry {attempt + 1}/{len(backoffs)} in {backoffs[attempt]:.0f}s"
+                    f"🎨 Z.ai async image rate-limited (429) — retry {attempt + 1}/{len(backoffs)} in {wait:.1f}s"
                 )
-                # A little apart, so the images that were refused together
-                # do not all come back in the same instant.
-                await asyncio.sleep(backoffs[attempt] * (0.8 + 0.2 * random.random()))
+                await asyncio.sleep(wait)
         if resp.status_code == 429:
             logger.error(f"🎨 Z.ai async image rate limit persisted — giving up: {resp.text[:200]}")
             return "failed", None
@@ -2456,11 +2552,49 @@ Format: Just the image description, no explanations."""
         logger.error(f"🎨 Z.ai async image task {task_id} timed out ({ZAI_IMAGE_TIMEOUT_SECONDS:.0f}s cap)")
         return "failed", None
 
-    def _get_zai_image_lock(self) -> asyncio.Semaphore:
-        """Lazily create the Z.ai concurrency gate inside the event loop."""
-        if self._zai_image_lock is None:
-            self._zai_image_lock = asyncio.Semaphore(zai_image_concurrency())
-        return self._zai_image_lock
+    async def _timed_image_check(self, zai_phase: Optional[Dict], url: str, label: str, note):
+        """The vision check of one image, its time added to the build's
+        numbers (``gate_seconds``)."""
+        _t = time.monotonic()
+        try:
+            return await image_vision_check.check_image(url, label, call_model=self._call_image_check_model, note=note)
+        finally:
+            if zai_phase is not None:
+                zai_phase["gate_seconds"] = zai_phase.get("gate_seconds", 0.0) + (time.monotonic() - _t)
+                zai_phase["gate_calls"] = zai_phase.get("gate_calls", 0) + 1
+
+    def image_metrics(self, zai_phase: Optional[Dict]) -> Dict[str, float]:
+        """What the image phase of one build cost, for the job's timings:
+        images asked of the provider, seconds per image, seconds waiting
+        for a turn in the shared queue, provider refusals for rate, time in
+        the vision check, images drawn again after a refusal."""
+        if not zai_phase:
+            return {}
+        q = self._get_image_queue().stats_for(str(zai_phase.get("owner") or "shared")).as_dict()
+        return {
+            "img_requests": q["images"], "img_ok": q["ok"], "img_failed": q["failed"], "img_timeouts": q["timeouts"],
+            "img_seconds_avg": q["run_avg"], "img_seconds_max": q["run_max"],
+            "img_queue_wait_avg": q["queue_wait_avg"], "img_queue_wait_max": q["queue_wait_max"],
+            "img_rate_limited": q["rate_limited"],
+            "img_gate_seconds": round(float(zai_phase.get("gate_seconds", 0.0)), 2),
+            "img_gate_checks": int(zai_phase.get("gate_calls", 0)),
+            "img_regenerated": int(zai_phase.get("regenerated", 0)),
+            "img_late": int(zai_phase.get("late", 0)),
+        }
+
+    def _note_ai_image(self, url: str) -> None:
+        """Generated (not uploaded, not stock): labelled "Gambar hiasan"."""
+        urls = getattr(self, "_ai_image_urls", None)
+        if not isinstance(urls, set):
+            urls = set(urls or ())
+            self._ai_image_urls = urls
+        urls.add(url)
+
+    def _get_image_queue(self) -> "image_queue.FairImageQueue":
+        """The one image queue of this process (shared by every AIService
+        instance and every build): a global limit of
+        zai_image_concurrency() images in flight, builds taking turns."""
+        return image_queue.get_queue("zai", lambda: zai_image_concurrency())
 
     @staticmethod
     def _new_zai_image_phase() -> Dict:
@@ -2479,6 +2613,12 @@ Format: Just the image description, no explanations."""
             "calls": 0,
             "avg": zai_image_expected_seconds(),
             "started": time.monotonic(),
+            # This build's name in the shared image queue (fair turns).
+            "owner": uuid.uuid4().hex[:12],
+            # Seconds spent in the vision check, and images drawn again
+            # after the check refused one.
+            "gate_seconds": 0.0,
+            "regenerated": 0,
         }
 
     def _zai_phase_exhausted(self, zai_phase: Optional[Dict]) -> bool:
@@ -2553,25 +2693,40 @@ Format: Just the image description, no explanations."""
                 return None
             if zai_phase is not None:
                 zai_phase["queued"] = zai_phase.get("queued", 0) + 1
+            _owner = str((zai_phase or {}).get("owner") or "shared")
+
+            async def _one_image():
+                self._zai_last_request_at = time.monotonic()
+                _zai_started = time.monotonic()
+                _token = _IMAGE_OWNER.set(_owner)
+                try:
+                    return await self._generate_image_zai(zai_prompt)
+                finally:
+                    _IMAGE_OWNER.reset(_token)
+                    if zai_phase is not None:
+                        _took = time.monotonic() - _zai_started
+                        zai_phase["spent"] += _took
+                        zai_phase["calls"] = zai_phase.get("calls", 0) + 1
+                        # Running mean of this build's Z.ai images.
+                        zai_phase["avg"] = zai_phase.get("avg", _took) + (_took - zai_phase.get("avg", _took)) / zai_phase["calls"]
+
+            def _budget_spent() -> bool:
+                # Re-check once the turn comes: images ahead of us may have
+                # spent the budget that protects the build's timeout.
+                if self._zai_phase_exhausted(zai_phase):
+                    logger.warning("🎨 Z.ai image phase budget spent while queued — skipping this image")
+                    return True
+                return False
+
             try:
-                async with self._get_zai_image_lock():
-                    # Re-check after queueing: images ahead of us may have
-                    # spent the budget that protects the build's timeout.
-                    if self._zai_phase_exhausted(zai_phase):
-                        logger.warning("🎨 Z.ai image phase budget spent while queued — skipping this image")
-                        return None
-                    await self._pace_zai_image_request()
-                    self._zai_last_request_at = time.monotonic()
-                    _zai_started = time.monotonic()
-                    try:
-                        url = await self._generate_image_zai(zai_prompt)
-                    finally:
-                        if zai_phase is not None:
-                            _took = time.monotonic() - _zai_started
-                            zai_phase["spent"] += _took
-                            zai_phase["calls"] = zai_phase.get("calls", 0) + 1
-                            # Running mean of this build's Z.ai images.
-                            zai_phase["avg"] = zai_phase.get("avg", _took) + (_took - zai_phase.get("avg", _took)) / zai_phase["calls"]
+                # One queue for every build on this server: a global limit,
+                # builds taking turns, a time limit per image.
+                url = await self._get_image_queue().run(
+                    _owner, _one_image,
+                    time_limit=zai_image_hard_limit_seconds(),
+                    before_start=self._pace_zai_image_request,
+                    should_skip=_budget_spent,
+                )
             finally:
                 if zai_phase is not None:
                     zai_phase["queued"] = max(0, zai_phase.get("queued", 1) - 1)
@@ -8682,6 +8837,7 @@ IMPORTANT RULES:
         step_outcomes: Dict[str, str],
         update_progress,
         start_time: float,
+        copy=None,
     ) -> AIGenerationResponse:
         """generate_website's tail for a COMPOSED page: spec + theme → copy →
         compose → menu block → brief-fact check → branding → SEO → quality
@@ -8700,8 +8856,12 @@ IMPORTANT RULES:
             f"fonts={theme.display_font}+{theme.body_font} repairs={theme.repairs or 'none'}"
         )
         await update_progress(55, "Writing the copy")
-        with _timed_step("copy", step_timings, step_outcomes):
-            copy = await self._write_copy(spec)
+        if copy is None:
+            with _timed_step("copy", step_timings, step_outcomes):
+                copy = await self._write_copy(spec)
+        # The words of this build, kept so the page can be composed again
+        # (the preview's words are the final page's words; late pictures).
+        self._last_copy_obj = copy
         await update_progress(70, "Composing the page")
         with _timed_step("compose", step_timings, step_outcomes):
             html = self._compose_html(spec, theme, copy, request=request, language=language)
@@ -9660,7 +9820,7 @@ IMPORTANT RULES:
         # cannot ask for a picture the prompt did not draw.
         label = image_subjects.expected_subject(subject, prompt)
         note = subject.vision_note if subject is not None else ""
-        verdict = await image_vision_check.check_image(url, label, call_model=self._call_image_check_model, note=note)
+        verdict = await self._timed_image_check(zai_phase, url, label, note)
         self._remember_image_verdict(url, verdict)
         failures = verdict.failures(food_allowed=is_food)
         if not failures:
@@ -9674,13 +9834,15 @@ IMPORTANT RULES:
             # A last attempt is never the picture that was just refused.
             final_prompt = image_subjects.plain_scene_prompt(subject, _variant + 2)
         try:
+            if zai_phase is not None:
+                zai_phase["regenerated"] = zai_phase.get("regenerated", 0) + 1
             retry = await self._generate_image(strict, food=(is_food and not verbatim), zai_phase=zai_phase, doodle=doodle)
         except Exception as err:
             logger.warning(f"👁️ Image check {slot_key}: stricter regeneration failed: {err}")
             retry = None
         if retry:
             label = image_subjects.expected_subject(subject, strict)
-            verdict2 = await image_vision_check.check_image(retry, label, call_model=self._call_image_check_model, note=note)
+            verdict2 = await self._timed_image_check(zai_phase, retry, label, note)
             self._remember_image_verdict(retry, verdict2)
             failures2 = verdict2.failures(food_allowed=is_food)
             if not failures2:
@@ -9701,7 +9863,7 @@ IMPORTANT RULES:
                 last = None
             if last:
                 label = image_subjects.expected_subject(subject, final_prompt)
-                verdict3 = await image_vision_check.check_image(last, label, call_model=self._call_image_check_model, note=note)
+                verdict3 = await self._timed_image_check(zai_phase, last, label, note)
                 self._remember_image_verdict(last, verdict3)
                 failures3 = verdict3.failures(food_allowed=is_food)
                 if not failures3:
@@ -9720,6 +9882,8 @@ IMPORTANT RULES:
         zai_phase: Optional[Dict] = None,
         hero_cue: Optional[str] = None,
         progress_callback: Optional[Callable[[int, int], Awaitable[None]]] = None,
+        on_slots: Optional[Callable[[List[Tuple[str, Optional[str]]]], None]] = None,
+        wall_seconds: Optional[float] = None,
     ) -> int:
         """Auto-fill hero/gallery slots that uploads didn't cover (free-by-default).
 
@@ -9945,9 +10109,15 @@ IMPORTANT RULES:
             + ", ".join(slot for slot, _, _ in work)
         )
 
-        # gather still fires the coroutines together, but with provider=zai
-        # the dispatcher's lock serializes the Z.ai requests (concurrency 1
-        # with spacing) — only Stability calls actually run in parallel.
+        # Every slot is its own pipeline (generate, check, and when the
+        # check refuses it, draw again), all started together; the shared
+        # image queue decides whose turn it is. A refused hero is redrawn
+        # at once, not after every other first attempt has finished.
+        if on_slots:
+            try:
+                on_slots([(slot, name) for slot, name, _ in work])
+            except Exception as _slots_err:
+                logger.warning(f"⚠️ Auto-fill slot callback failed: {_slots_err}")
         _gen_started = time.monotonic()
         _done = 0
 
@@ -9965,11 +10135,6 @@ IMPORTANT RULES:
                     except Exception as _cb_err:
                         logger.warning(f"⚠️ Auto-fill progress callback failed: {_cb_err}")
 
-        results = await asyncio.gather(
-            *[_generate_and_report(_p) for _, _, _p in work],
-            return_exceptions=True,
-        )
-        _gen_elapsed = time.monotonic() - _gen_started
 
         async def _checked(slot_key, item_name, _p, result):
             """(url, generated?) for one slot: the vision check (with its
@@ -10018,14 +10183,47 @@ IMPORTANT RULES:
                 logger.info(f"   ⬜ Auto-fill {slot_key}: no image (provider failed) — typographic tile")
             return url, False
 
-        # The checks run together (they were one after another, ~2s each,
-        # longer with a stricter retry); results are applied in slot order.
-        _checks = await asyncio.gather(
-            *[_checked(sk, nm, pr, res) for (sk, nm, pr), res in zip(work, results)],
-            return_exceptions=True,
-        )
+        async def _slot(slot_key, item_name, _p):
+            try:
+                result = await _generate_and_report(_p)
+            except Exception as _gen_err:
+                result = _gen_err
+            return await _checked(slot_key, item_name, _p, result)
+
+        _tasks = [asyncio.ensure_future(_slot(sk, nm, pr)) for sk, nm, pr in work]
+        # The build waits this long for its pictures, then finishes with
+        # the ones it has; the rest are added to the page when they arrive.
+        _wall = image_phase_wall_seconds() if wall_seconds is None else max(0.0, wall_seconds)
+        _late_sink = getattr(self, "_late_images", None)
+        try:
+            if _wall > 0 and _late_sink is not None:
+                await asyncio.wait(_tasks, timeout=_wall)
+            else:
+                await asyncio.wait(_tasks)
+        except asyncio.CancelledError:
+            for _t in _tasks:
+                _t.cancel()
+            raise
+        _gen_elapsed = time.monotonic() - _gen_started
+        _checks: List[Any] = []
+        _late: List[Tuple[str, Optional[str], "asyncio.Future"]] = []
+        for (slot_key, item_name, _p), _t in zip(work, _tasks):
+            if not _t.done():
+                _late.append((slot_key, item_name, _t))
+                _checks.append(_LATE)
+            elif _t.cancelled():
+                _checks.append((None, False))
+            elif _t.exception() is not None:
+                _checks.append(_t.exception())
+            else:
+                _checks.append(_t.result())
+        if zai_phase is not None:
+            zai_phase["late"] = len(_late)
         generated = 0
         for (slot_key, item_name, _p), checked in zip(work, _checks):
+            if checked is _LATE:
+                logger.info(f"   ⏳ Auto-fill {slot_key}: still generating after {_wall:.0f}s — will be added when it arrives")
+                checked = (None, False)
             if isinstance(checked, Exception):
                 logger.warning(f"   ⚠️ Image check for {slot_key} failed: {checked}")
                 checked = (None, False)
@@ -10033,7 +10231,7 @@ IMPORTANT RULES:
             if _is_generated:
                 generated += 1
                 # Generated (not uploaded, not stock): "Gambar hiasan".
-                self.__dict__.setdefault("_ai_image_urls", set()).add(url)
+                self._note_ai_image(url)
             if url:
                 image_urls[slot_key] = url
                 if item_name:
@@ -10051,9 +10249,12 @@ IMPORTANT RULES:
             )
         _slots_wanted = [sk for sk, _, _ in work if sk == "hero" or sk.startswith("gallery")]
         _slots_filled = [sk for sk in _slots_wanted if image_urls.get(sk)]
+        if _late and _late_sink is not None:
+            _late_sink.hand_over(_late, interim=dict(image_urls))
         self._last_image_outcome = {
             "wanted": len(work),
             "generated": generated,
+            "late": len(_late),
             "stock_fallback": _stock,
             "hero_missing": "hero" in _slots_wanted and not image_urls.get("hero"),
             "none_on_page": bool(_slots_wanted) and not _slots_filled,
@@ -10115,7 +10316,7 @@ IMPORTANT RULES:
                 image_urls[slot_key] = url
                 if names.get(slot_key):
                     image_urls[f"{slot_key}_name"] = names[slot_key]
-                self.__dict__.setdefault("_ai_image_urls", set()).add(url)
+                self._note_ai_image(url)
                 filled += 1
                 logger.warning(f"🖼️ Safe fallback: {slot_key} ← stock photo for '{subject.key}' ({url[:70]})")
                 break
@@ -10139,6 +10340,120 @@ IMPORTANT RULES:
             logger.warning(f"🖼️ Safe fallback: stock photo refused — {'; '.join(failures)} [{verdict.reason}]")
         return not failures
 
+    async def _design_plan_step(
+        self,
+        request: WebsiteGenerationRequest,
+        image_urls: Dict,
+        *,
+        color_mode: str,
+        language: str,
+        image_choice: str,
+        design_brief,
+        step_timings: Dict[str, float],
+    ):
+        """Pass 1 of two-pass generation: the design plan. Returns
+        (plan, concept, color_mode). A picture that is still being drawn
+        (the early preview) counts as a picture for the plan; only real
+        pictures are measured for quality and colour."""
+        _ordered_for_concept = self._ordered_prompt_image_urls(image_urls)
+        with _timed_step("design_plan", step_timings):
+            _hero_url = image_urls.get("hero") if isinstance(image_urls, dict) else None
+            _real = [
+                u for u in [_hero_url] + [image_urls.get(f"gallery{i}") for i in range(1, 5)]
+                if u and not late_images_mod.is_pending_image(u)
+            ]
+            _hero_ok, _image_colours = True, []
+            try:
+                from app.services.image_intelligence import hero_quality, dominant_colours
+                if _hero_url and not late_images_mod.is_pending_image(_hero_url):
+                    _hero_ok = (await hero_quality(_hero_url)).full_bleed_ok
+                if _real and _hero_url in _real:
+                    _image_colours = await dominant_colours(_real)
+            except Exception as _img_err:
+                logger.warning(f"🖼️ Image intelligence skipped: {_img_err}")
+            plan_brief = self._plan_brief_for(
+                request,
+                color_mode=color_mode,
+                has_images=(image_choice != "none" and bool(_ordered_for_concept)),
+                image_count=len(_ordered_for_concept),
+                design_brief=design_brief,
+                language=language,
+                image_colours=_image_colours,
+                hero_full_bleed_ok=_hero_ok,
+                gallery_count=self._gallery_image_count(request),
+            )
+            # The resolved theme is the wall for everything downstream
+            # (colour-mode guard included): the brief may have overruled
+            # the toggle.
+            color_mode = "dark" if plan_brief.theme == "dark" else "light"
+            plans = await self._direct_design_plan(
+                plan_brief, preferred_plan=getattr(request, "preferred_plan", None)
+            )
+            plan = plans[0]
+            concept = plan.to_concept(language)
+            self._last_design_concept = concept.as_dict()
+        return plan, concept, color_mode
+
+    async def _early_preview(
+        self,
+        request: WebsiteGenerationRequest,
+        image_urls: Dict,
+        slots: Sequence[Tuple[str, Optional[str]]],
+        *,
+        plan_mode: bool,
+        color_mode: str,
+        language: str,
+        image_choice: str,
+        step_timings: Dict[str, float],
+        start_time: float,
+        preview_callback: Callable[[str, Dict[str, Any]], Awaitable[None]],
+    ) -> Dict[str, Any]:
+        """The page as it will be, with a tidy placeholder where a picture
+        is still being drawn: the plan and the words are written here,
+        while the image phase runs, and handed to ``preview_callback``.
+        Returns what the final compose reuses (plan, concept, colour mode,
+        words), so nothing is written twice."""
+        preview_urls = dict(image_urls)
+        for slot, name in slots:
+            if not preview_urls.get(slot):
+                preview_urls[slot] = late_images_mod.pending_image_url()
+                if name:
+                    preview_urls[f"{slot}_name"] = name
+        plan, concept, mode, planned = None, None, color_mode, False
+        if plan_mode:
+            plan, concept, mode = await self._design_plan_step(
+                request, preview_urls, color_mode=color_mode, language=language, image_choice=image_choice,
+                design_brief=normalize_design_brief(getattr(request, "design_brief", None)), step_timings=step_timings,
+            )
+            planned = True
+        plan_state = getattr(self, "_last_design_plan", None)
+
+        async def _quiet(*_a, **_k):
+            return None
+
+        _t: Dict[str, float] = {}
+        response = await self._generate_composed(
+            request, image_urls=preview_urls, plan=plan, color_mode=mode, language=language,
+            image_choice=image_choice, ai_images_generated=0,
+            poster_uploads=list(getattr(self, "_last_poster_uploads", None) or []),
+            step_timings=_t, step_outcomes={}, update_progress=_quiet, start_time=start_time,
+        )
+        if "copy" in _t:
+            step_timings["copy"] = _t["copy"]
+        step_timings["preview_ready"] = round(time.time() - start_time, 3)
+        logger.info(
+            f"👀 Preview ready in {step_timings['preview_ready']:.1f}s "
+            f"({len(slots)} picture(s) still being drawn)"
+        )
+        await preview_callback(response.html_content, {
+            "images_total": len(slots),
+            "seconds": step_timings["preview_ready"],
+        })
+        return {
+            "plan": plan, "concept": concept, "color_mode": mode, "planned": planned,
+            "plan_state": plan_state, "copy": getattr(self, "_last_copy_obj", None),
+        }
+
     async def generate_website(
         self,
         request: WebsiteGenerationRequest,
@@ -10147,6 +10462,8 @@ IMPORTANT RULES:
         progress_callback: Optional[Callable[[int, str], Awaitable[None]]] = None,  # NEW: callback for progress updates
         max_ai_images: Optional[int] = None,  # NEW: hard cap on AI images (caller's remaining quota)
         reuse_images: Optional[Dict[str, Any]] = None,
+        preview_callback: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
+        late_images: Optional["late_images_mod.LateImages"] = None,
     ) -> AIGenerationResponse:
         """Generate website with Stability AI + Cloudinary + DeepSeek + Qwen
 
@@ -10170,6 +10487,10 @@ IMPORTANT RULES:
         """
 
         import time
+        # This build's own state: another build running at the same
+        # moment (another task) never reads or writes it.
+        start_build_state()
+        self._late_images = late_images
         start_time = time.time()
 
         # Step-by-step timing breakdown — instrumented to identify the bottleneck
@@ -10258,6 +10579,49 @@ IMPORTANT RULES:
             except Exception as _roles_err:
                 logger.warning(f"🖼️ Upload role classification skipped: {_roles_err}")
 
+        # The pictures are the slow part (one image 47-79 s, a few at a
+        # time for the whole server). With a preview callback the plan and
+        # the words are written WHILE the pictures are drawn, and a preview
+        # with tidy placeholders goes out as soon as those are ready.
+        _early: Dict[str, Any] = {}
+        _early_ok = bool(
+            preview_callback and page_mode() == PAGE_MODE_DETERMINISTIC
+            and not getattr(request, "template_id", None)
+        )
+
+        async def _fill_images(progress_base: int) -> int:
+            _slots: "asyncio.Future" = asyncio.get_running_loop().create_future()
+
+            def _on_slots(slots):
+                if not _slots.done():
+                    _slots.set_result(list(slots))
+
+            _task = asyncio.ensure_future(self._autofill_missing_images(
+                request, image_urls, max_ai_images, zai_phase=_zai_image_phase,
+                hero_cue=_hero_cue, progress_callback=_image_progress_from(progress_base), on_slots=_on_slots,
+            ))
+            if _early_ok:
+                try:
+                    await asyncio.wait([_task, _slots], return_when=asyncio.FIRST_COMPLETED)
+                    if _slots.done() and not _task.done():
+                        _early.update(await self._early_preview(
+                            request, image_urls, _slots.result(),
+                            plan_mode=_plan_mode_requested,
+                            # As resolved further down, for the final compose.
+                            color_mode=("dark" if getattr(request, "color_mode", "light") == "dark" else "light"),
+                            language=request.language.value if hasattr(request, "language") and request.language else "ms",
+                            image_choice=image_choice, step_timings=step_timings, start_time=start_time,
+                            preview_callback=preview_callback,
+                        ))
+                except asyncio.CancelledError:
+                    _task.cancel()
+                    raise
+                except Exception as _early_err:
+                    logger.warning(f"👀 Early preview skipped (the build goes on): {_early_err}")
+            if not _slots.done():
+                _slots.cancel()
+            return await _task
+
         if _reused:
             image_urls = dict(reuse_images["image_urls"])
             self._ai_image_urls = set(reuse_images.get("ai_image_urls") or ())
@@ -10311,10 +10675,7 @@ IMPORTANT RULES:
             # has_images decision downstream so a partially-covered site
             # still takes the photo-slots prompt branch.
             with _timed_step("stability_images", step_timings):
-                ai_images_generated = await self._autofill_missing_images(
-                    request, image_urls, max_ai_images, zai_phase=_zai_image_phase,
-                    hero_cue=_hero_cue, progress_callback=_image_progress_from(35),
-                )
+                ai_images_generated = await _fill_images(35)
             if ai_images_generated:
                 await update_progress(45, "AI images generated")
 
@@ -10331,10 +10692,7 @@ IMPORTANT RULES:
             )
 
             with _timed_step("stability_images", step_timings):
-                ai_images_generated = await self._autofill_missing_images(
-                    request, image_urls, max_ai_images, zai_phase=_zai_image_phase,
-                    hero_cue=_hero_cue, progress_callback=_image_progress_from(25),
-                )
+                ai_images_generated = await _fill_images(25)
 
             await update_progress(45, "AI images generated")
 
@@ -10508,47 +10866,24 @@ IMPORTANT RULES:
         concept: Optional[DesignConcept] = None
         plan: Optional[DesignPlan] = None
         self._last_design_concept = None
-        self._last_design_plan = None
+        if not _early.get("planned"):
+            self._last_design_plan = None
         self._last_plan_gate = None
         _ordered_for_concept = self._ordered_prompt_image_urls(image_urls)
-        if designer_mode and not _tpl_id and design_plan_enabled():
+        if designer_mode and not _tpl_id and design_plan_enabled() and _early.get("planned"):
+            # Written while the pictures were being drawn (early preview).
+            plan, concept, color_mode = _early["plan"], _early["concept"], _early["color_mode"]
+            self._last_design_concept = concept.as_dict() if concept else None
+            self._last_design_plan = _early.get("plan_state")
+        elif designer_mode and not _tpl_id and design_plan_enabled():
             # Two-pass generation, Pass 1: the design plan. Replaces the
             # free-form concept step; the plan's concept adapter keeps the
             # palette/font wiring below unchanged.
             await update_progress(48, "Designer writing the plan")
-            with _timed_step("design_plan", step_timings):
-                _hero_url = image_urls.get("hero") if isinstance(image_urls, dict) else None
-                _hero_ok, _image_colours = True, []
-                try:
-                    from app.services.image_intelligence import hero_quality, dominant_colours
-                    if _hero_url:
-                        _hero_ok = (await hero_quality(_hero_url)).full_bleed_ok
-                        _image_colours = await dominant_colours([_hero_url] + [
-                            image_urls.get(f"gallery{i}") for i in range(1, 5) if image_urls.get(f"gallery{i}")
-                        ])
-                except Exception as _img_err:
-                    logger.warning(f"🖼️ Image intelligence skipped: {_img_err}")
-                plan_brief = self._plan_brief_for(
-                    request,
-                    color_mode=color_mode,
-                    has_images=(image_choice != "none" and bool(_ordered_for_concept)),
-                    image_count=len(_ordered_for_concept),
-                    design_brief=design_brief,
-                    language=language,
-                    image_colours=_image_colours,
-                    hero_full_bleed_ok=_hero_ok,
-                    gallery_count=self._gallery_image_count(request),
-                )
-                # The resolved theme is the wall for everything downstream
-                # (colour-mode guard included): the brief may have overruled
-                # the toggle.
-                color_mode = "dark" if plan_brief.theme == "dark" else "light"
-                plans = await self._direct_design_plan(
-                    plan_brief, preferred_plan=getattr(request, "preferred_plan", None)
-                )
-                plan = plans[0]
-                concept = plan.to_concept(language)
-                self._last_design_concept = concept.as_dict()
+            plan, concept, color_mode = await self._design_plan_step(
+                request, image_urls, color_mode=color_mode, language=language, image_choice=image_choice,
+                design_brief=design_brief, step_timings=step_timings,
+            )
         elif designer_mode and design_concept_enabled():
             await update_progress(48, "Designer drafting the concept")
             with _timed_step("design_concept", step_timings):
@@ -10588,10 +10923,57 @@ IMPORTANT RULES:
                 step_outcomes=step_outcomes,
                 update_progress=update_progress,
                 start_time=start_time,
+                copy=_early.get("copy"),
             )
             _composed.image_bundle = _image_bundle
+            _composed.image_metrics = self.image_metrics(_zai_image_phase)
             if _reused:
                 _composed.ai_images_count = 0  # nothing new was generated
+            if late_images is not None and late_images.count:
+                # Pictures that were still being drawn: when they arrive
+                # the page is composed again with them (same plan, same
+                # words) and they are put into the stored page.
+                _final_urls = dict(image_urls)
+                _state = _BUILD_STATE.get()
+                _copy_used = getattr(self, "_last_copy_obj", None)
+                _crop = bool(_plan_mode_requested)
+
+                async def _recompose(arrived, _plan=plan, _mode=color_mode):
+                    if _state is not None:
+                        _BUILD_STATE.set(dict(_state))  # this task's own copy
+                    fresh = {slot: url for slot, (url, _n, _g) in arrived.items()}
+                    for _slot, (_url, _n, _generated) in arrived.items():
+                        if _generated:
+                            self._note_ai_image(_url)
+                    if _crop:
+                        try:
+                            from app.services.image_intelligence import apply_section_crops
+                            _role = "menu" if normalize_business_type(getattr(request, "business_type", None)) in ("food", "bakery", None, "") else "product"
+                            fresh = apply_section_crops(fresh, item_role=_role)
+                        except Exception as _crop_err:
+                            logger.warning(f"🖼️ Late image crops skipped: {_crop_err}")
+                    merged = {**_final_urls, **fresh}
+                    for _slot, (_url, _name, _g) in arrived.items():
+                        if _name:
+                            merged[f"{_slot}_name"] = _name
+
+                    async def _quiet(*_a, **_k):
+                        return None
+
+                    _resp = await self._generate_composed(
+                        request, image_urls=merged, plan=_plan, color_mode=_mode, language=language,
+                        image_choice=image_choice, ai_images_generated=ai_images_generated,
+                        poster_uploads=_poster_uploads, step_timings={}, step_outcomes={},
+                        update_progress=_quiet, start_time=time.time(), copy=_copy_used,
+                    )
+                    _hero = "hero" in arrived
+                    return {
+                        "html": _resp.html_content, "slots": sorted(arrived),
+                        "hero_from": _final_urls.get("hero") if _hero else None,
+                        "hero_to": merged.get("hero") if _hero else None,
+                    }
+
+                late_images.set_recompose(_recompose)
             return self._flag_missing_images(_composed)
 
         prompt = self._build_strict_prompt(
@@ -11508,7 +11890,14 @@ IMPORTANT INSTRUCTIONS:
         """A build that asked for AI pictures and has none on the page is
         not a pass: it is flagged for a human and says why."""
         outcome = getattr(self, "_last_image_outcome", None) or {}
-        if outcome.get("none_on_page"):
+        if outcome.get("none_on_page") and outcome.get("late"):
+            # Not missing: still being drawn (a busy image queue). They are
+            # added to the page as they arrive; the job is flagged later
+            # only if none ever does (main.py, when the wait ends).
+            response.validation_warnings = list(response.validation_warnings or []) + [
+                f"images_late: {outcome['late']} AI image(s) were still being drawn when the build finished"
+            ]
+        elif outcome.get("none_on_page"):
             response.needs_manual_review = True
             response.validation_warnings = list(response.validation_warnings or []) + [
                 f"images_missing: {outcome.get('wanted', 0)} AI image(s) were requested and none reached the page"
@@ -11916,4 +12305,8 @@ IMPORTANT INSTRUCTIONS:
 
 
 # Create singleton instance
+for _name in PER_BUILD_ATTRS:
+    setattr(AIService, _name, _per_build(_name))
+del _name
+
 ai_service = AIService()
