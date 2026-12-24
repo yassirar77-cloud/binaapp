@@ -62,6 +62,7 @@ from app.services.site_ready_email import note_status_poll, schedule_site_ready_
 # Email polling system
 from app.api.v1.endpoints.email_polling import router as email_polling_router
 from app.utils.html_inject import insert_before_body
+from app.core.pii import mask_email
 
 # Initialize AI service
 ai_service = AIService()
@@ -557,7 +558,7 @@ def check_rate_limit(user_id: str = "anonymous", user_email: Optional[str] = Non
 
     # Founders have unlimited access - bypass limit check
     if user_email and user_email.lower() in [e.lower() for e in UNLIMITED_ACCESS_EMAILS]:
-        logger.info(f"🔓 Founder access granted: {user_email} - bypassing limit")
+        logger.info(f"🔓 Founder access granted: {mask_email(user_email)} - bypassing limit")
         return {
             "allowed": True,
             "remaining": 999,  # Unlimited
@@ -588,7 +589,7 @@ def increment_usage(user_id: str = "anonymous", user_email: Optional[str] = None
     """Increment usage count for non-founder users"""
     # Don't increment for founders (they have unlimited access)
     if user_email and user_email.lower() in [e.lower() for e in UNLIMITED_ACCESS_EMAILS]:
-        logger.info(f"🔓 Founder {user_email} - not incrementing usage count")
+        logger.info(f"🔓 Founder {mask_email(user_email)} - not incrementing usage count")
         return
 
     user_usage[user_id]["count"] += 1
@@ -3515,7 +3516,7 @@ async def _start_generation_from_body(
         from app.services.data_consistency import prefer_full_address
         _full = prefer_full_address(address, description)
         if _full and _full != address:
-            logger.info(f"📍 Address field {address!r} is a place name — using the brief's full address {_full!r}")
+            logger.info(f"📍 Address field is a place name ({len(address)} chars) — using the brief's full address ({len(_full)} chars)")
             address = _full
     if not address:
         # The address field was empty but the story carries one ("Alamat:
@@ -3525,7 +3526,7 @@ async def _start_generation_from_body(
         from app.services.data_consistency import address_from_brief
         address = address_from_brief(description) or None
         if address:
-            logger.info(f"📍 Address read from the brief (field was empty): {address!r}")
+            logger.info(f"📍 Address read from the brief (field was empty): {len(address)} chars")
     social_media = body.get("social_media") or None
     payment = body.get("payment") or None  # Payment methods (cod, qr, qr_image)
     business_name = body.get("business_name") or body.get("businessName") or None  # Actual business name
@@ -4015,7 +4016,7 @@ MANDATORY REQUIREMENTS:
     job_id = str(uuid.uuid4())
 
     logger.info(f"📝 Creating job: {job_id}")
-    logger.info(f"   User: {user_email or user_id}")
+    logger.info(f"   User: {mask_email(user_email) if user_email else user_id}")
     logger.info(f"   Description: {description[:60]}...")
     logger.info(f"   Images: {len(images) if images else 0} uploaded")
     logger.info(f"   Dish names: {dish_names if dish_names else 'None'}")
@@ -5000,7 +5001,7 @@ async def publish_website(
                     if getattr(_geo, "found", False):
                         map_geo["lat"], map_geo["lng"] = float(_geo.lat), float(_geo.lng)
                 except Exception as _geo_err:
-                    logger.warning(f"🗺️ Geocode failed for {_addr[:60]!r}: {_geo_err} — using address search embed")
+                    logger.warning(f"🗺️ Geocode failed for an address of {len(_addr)} chars: {_geo_err} — using address search embed")
                 _src = build_map_embed_src(lat=map_geo["lat"], lng=map_geo["lng"], address=_addr)
                 if _src:
                     html_content = rewrite_map_embeds(html_content, _src)

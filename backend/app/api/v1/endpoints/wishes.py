@@ -30,6 +30,7 @@ from typing import Deque, Dict, List, Optional
 import cloudinary.uploader
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from loguru import logger
+from app.core.pii import mask_email
 
 from app.services import wishes as W
 
@@ -339,7 +340,7 @@ async def create_wish(
 
     status_link = W.status_url(row["id"], token)
     if free:
-        logger.info(f"💌 wish {slug} created FREE for {email}" + (" (launch offer)" if promo else ""))
+        logger.info(f"💌 wish {slug} created FREE for {mask_email(email)}" + (" (launch offer)" if promo else ""))
         W._promo_cache["at"] = None
         asyncio.create_task(W._safe_advance(row))
         return {"id": row["id"], "token": token, "status_url": status_link, "payment_url": None}

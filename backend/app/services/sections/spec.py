@@ -155,15 +155,35 @@ def option_chips_from_facts(facts: Iterable[Any], lang: str = "ms") -> List[Opti
     return chips
 
 
+def _banner_key(title: str, text: str) -> tuple:
+    """What a visitor reads on the card, ignoring case, spacing and end
+    punctuation: two cards with the same key say the same thing."""
+    def norm(value: str) -> str:
+        return re.sub(r"\s+", " ", str(value or "")).strip(" .!").casefold()
+    return (norm(title), norm(text))
+
+
 def banners_from_facts(facts: Iterable[Any], lang: str = "ms") -> List[Banner]:
+    """One info card per thing the brief says. The brief reader returns one
+    charge fact per RM amount (each amount is checked on the page), so a
+    sentence with three amounts ("RM10 ... RM20 ... free above RM300")
+    arrives three times with the same words; it is one card, not three."""
     out: List[Banner] = []
+    seen = set()
+
+    def add(kind: str, title: str, text: str) -> None:
+        key = _banner_key(title, text)
+        if key not in seen:
+            seen.add(key)
+            out.append(Banner(kind, title, text))
+
     for fact in facts:
         kind = getattr(fact, "kind", "")
         text = str(getattr(fact, "text", "") or "").strip()
         if not text:
             continue
         if kind == "refill":
-            out.append(Banner("refill", "Free refill" if lang == "en" else "Refill percuma", text))
+            add("refill", "Free refill" if lang == "en" else "Refill percuma", text)
         elif kind == "charge":
             kws = [k.lower() for k in (getattr(fact, "keywords", []) or [])]
             if any("away" in k or "bungkus" in k for k in kws):
@@ -172,7 +192,7 @@ def banners_from_facts(facts: Iterable[Any], lang: str = "ms") -> List[Banner]:
                 title = "Delivery" if lang == "en" else "Penghantaran"
             else:
                 title = "Charges" if lang == "en" else "Caj tambahan"
-            out.append(Banner("charge", title, text))
+            add("charge", title, text)
     return out
 
 

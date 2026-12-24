@@ -7,6 +7,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from typing import Optional, List
 from loguru import logger
+from app.core.pii import mask_email
 from app.core.config import settings
 
 
@@ -116,11 +117,11 @@ class EmailService:
                 start_tls=start_tls
             )
 
-            logger.info(f"Email sent successfully to {to_email}: {subject}")
+            logger.info(f"Email sent successfully to {mask_email(to_email)}: {subject}")
             return True
 
         except Exception as e:
-            logger.error(f"Failed to send email to {to_email}: {str(e)}")
+            logger.error(f"Failed to send email to {mask_email(to_email)}: {str(e)}")
             return False
 
     # =====================

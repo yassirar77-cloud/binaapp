@@ -11,6 +11,7 @@ from typing import Dict, Optional
 from loguru import logger
 
 from app.core.config import settings
+from app.core.pii import mask_email, mask_name, mask_phone
 
 
 class ToyyibPayService:
@@ -86,7 +87,7 @@ class ToyyibPayService:
 
         # Validate length (should be 11-12 digits: 60 + 9-10 digit number)
         if len(phone) < 11 or len(phone) > 13:
-            logger.warning(f"Invalid phone length after formatting: {phone}")
+            logger.warning(f"Invalid phone length after formatting: {mask_phone(phone)} ({len(phone)} digits)")
             return '60123456789'  # Fallback to default
 
         return phone
@@ -164,9 +165,9 @@ class ToyyibPayService:
             logger.info("📤 Creating ToyyibPay bill:")
             logger.info(f"   Bill Name: {cleaned_bill_name}")
             logger.info(f"   Amount: RM{bill_amount} ({amount_in_cents} cents)")
-            logger.info(f"   Email: {bill_email}")
-            logger.info(f"   Phone: {formatted_phone}")
-            logger.info(f"   Customer: {cleaned_name}")
+            logger.info(f"   Email: {mask_email(bill_email)}")
+            logger.info(f"   Phone: {mask_phone(formatted_phone)}")
+            logger.info(f"   Customer: {mask_name(cleaned_name)}")
             logger.info(f"   Ref: {bill_external_reference_no}")
 
             data = {

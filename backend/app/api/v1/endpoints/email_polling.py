@@ -6,6 +6,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from loguru import logger
+from app.core.pii import mask_email
 
 from app.core.admin import require_admin
 
@@ -110,7 +111,7 @@ async def start_polling(current_user: dict = Depends(require_admin)):
     success = await start_email_polling()
 
     if success:
-        logger.info(f"Email polling started by user: {current_user.get('email', 'unknown')}")
+        logger.info(f"Email polling started by user: {mask_email(current_user.get('email', 'unknown'))}")
         return PollingActionResponse(
             success=True,
             message="Email polling scheduler started successfully",
@@ -142,7 +143,7 @@ async def stop_polling(current_user: dict = Depends(require_admin)):
     success = email_polling_scheduler.stop()
 
     if success:
-        logger.info(f"Email polling stopped by user: {current_user.get('email', 'unknown')}")
+        logger.info(f"Email polling stopped by user: {mask_email(current_user.get('email', 'unknown'))}")
         return PollingActionResponse(
             success=True,
             message="Email polling scheduler stopped successfully",
@@ -167,7 +168,7 @@ async def restart_polling(current_user: dict = Depends(require_admin)):
     success = email_polling_scheduler.restart()
 
     if success:
-        logger.info(f"Email polling restarted by user: {current_user.get('email', 'unknown')}")
+        logger.info(f"Email polling restarted by user: {mask_email(current_user.get('email', 'unknown'))}")
         return PollingActionResponse(
             success=True,
             message="Email polling scheduler restarted successfully",
@@ -189,7 +190,7 @@ async def trigger_poll(current_user: dict = Depends(require_admin)):
     """
     from app.core.scheduler import email_polling_scheduler
 
-    logger.info(f"Manual poll triggered by user: {current_user.get('email', 'unknown')}")
+    logger.info(f"Manual poll triggered by user: {mask_email(current_user.get('email', 'unknown'))}")
 
     result = await email_polling_scheduler.trigger_now()
 
@@ -223,7 +224,7 @@ async def test_imap_connection(current_user: dict = Depends(require_admin)):
     """
     from app.services.email_polling_service import email_polling_service
 
-    logger.info(f"IMAP connection test requested by user: {current_user.get('email', 'unknown')}")
+    logger.info(f"IMAP connection test requested by user: {mask_email(current_user.get('email', 'unknown'))}")
 
     result = await email_polling_service.test_connection()
 

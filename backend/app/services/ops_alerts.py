@@ -23,8 +23,16 @@ Configuration (Render dashboard; never in code):
   OPS_ALERT_IGNORE_USERS   comma-separated user ids or emails to leave out
                            of alerts and the summary (test accounts)
 
+Three more alerts are about the support inbox, not a build (core/scheduler.py
+and services/email_polling_service.py): ``support_inbox_down`` when the
+inbox could not be read several polls in a row, ``support_inbox_recovered``
+when it works again, and ``support_email_stuck`` when one email could not
+be answered and is waiting, unread and starred, for a person.
+
 Without a token or chat id nothing is sent and the alert is only logged
-(``OPS_ALERT ...``). Sending never blocks or fails a build.
+(``OPS_ALERT ...``). Sending never blocks or fails a build. The three
+support-inbox alerts are the exception: when Telegram is not configured or
+refuses, they are emailed to ADMIN_EMAIL instead.
 """
 
 from __future__ import annotations
@@ -40,6 +48,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import httpx
 from loguru import logger
 
+from app.core.pii import mask_email
+
 TELEGRAM_API = "https://api.telegram.org"
 #: The same alert (kind + account + reason) is not repeated within this
 #: window: a merchant retrying three times is one alert, not three.
@@ -52,7 +62,13 @@ KIND_TITLES = {
     "location_conflict": "⚠️ Build refused before starting: location question",
     "gate_warning": "⚠️ Rebuilt page shipped with design problems the gate could not fix",
     "gate_watch": "⚠️ A merchant's own change left the page with design problems",
+    "support_inbox_down": "🚨 Support inbox cannot be read: customer emails are waiting",
+    "support_inbox_recovered": "✅ Support inbox is being read again",
+    "support_email_stuck": "⚠️ A support email needs a person",
 }
+#: Alerts about BinaApp itself, not about one merchant's build: they carry
+#: no merchant or website line.
+SYSTEM_KINDS = {"support_inbox_down", "support_inbox_recovered", "support_email_stuck"}
 
 
 def _uuid(value: Any) -> Optional[str]:
@@ -78,11 +94,12 @@ def is_ignored(user_id: Optional[str], email: Optional[str]) -> bool:
 def format_alert(kind: str, *, business_name: str = "", email: str = "", user_id: str = "", website_id: str = "",
                  job_id: str = "", reason: str = "", details: Optional[Dict[str, Any]] = None) -> str:
     lines = [f"BinaApp {KIND_TITLES.get(kind, kind)}"]
-    who = business_name or "(no business name)"
-    acct = ", ".join(x for x in (email, user_id) if x)
-    lines.append(f"Merchant: {who}" + (f" ({acct})" if acct else ""))
-    lines.append(f"Website: {website_id or 'none yet (refused before a site was created)'}"
-                 + (f"  Job: {job_id}" if job_id else ""))
+    if kind not in SYSTEM_KINDS:
+        who = business_name or "(no business name)"
+        acct = ", ".join(x for x in (email, user_id) if x)
+        lines.append(f"Merchant: {who}" + (f" ({acct})" if acct else ""))
+        lines.append(f"Website: {website_id or 'none yet (refused before a site was created)'}"
+                     + (f"  Job: {job_id}" if job_id else ""))
     lines.append(f"Reason: {reason or '-'}")
     for key, value in (details or {}).items():
         if value:
@@ -123,9 +140,36 @@ def _record_event(row: Dict[str, Any]) -> None:
         logger.warning(f"📣 ops_events insert skipped ({type(err).__name__}): {str(err)[:160]}")
 
 
+async def _email_operator(kind: str, text: str) -> bool:
+    """A support-inbox alert by email to ADMIN_EMAIL, for when Telegram is
+    not set up or refuses: an alert nobody receives is not an alert.
+    Outgoing mail (SMTP) is a different connection from the inbox (IMAP), so
+    it usually still works while the inbox cannot be read."""
+    try:
+        from html import escape
+
+        from app.core.config import settings
+        from app.services.email_service import email_service
+        admin = (settings.ADMIN_EMAIL or "").strip()
+        if not admin or admin.lower() == (settings.SUPPORT_EMAIL or "").strip().lower():
+            return False  # would land in the very inbox it is about
+        title = re.sub(r"^\W+", "", KIND_TITLES.get(kind, kind))
+        return bool(await email_service._send_email(
+            to_email=admin, subject=f"[BinaApp alert] {title}",
+            html_content=f"<pre style=\"font-family:inherit;white-space:pre-wrap\">{escape(text)}</pre>",
+            text_content=text, from_email=settings.NOREPLY_EMAIL, from_name="BinaApp Alerts",
+        ))
+    except Exception as err:
+        logger.warning(f"📣 Alert email failed: {type(err).__name__}: {str(err)[:160]}")
+        return False
+
+
 async def _deliver(kind: str, text: str, row: Dict[str, Any]) -> None:
     await asyncio.to_thread(_record_event, row)
     sent = await send_telegram(text)
+    if not sent and kind in SYSTEM_KINDS and await _email_operator(kind, text):
+        logger.info(f"📣 OPS_ALERT kind={kind} sent=by email to the admin address | " + text.replace("\n", " | ")[:400])
+        return
     logger.info(f"📣 OPS_ALERT kind={kind} sent={'yes' if sent else 'no (telegram not configured)' if not telegram_configured() else 'FAILED'} "
                 + text.replace("\n", " | ")[:400])
 
@@ -135,7 +179,7 @@ def alert(kind: str, *, business_name: str = "", email: str = "", user_id: str =
     """Record and send one alert in the background. Returns False when the
     account is ignored or the same alert went out within DEDUPE_SECONDS."""
     if is_ignored(user_id, email):
-        logger.info(f"📣 OPS_ALERT kind={kind} skipped: ignored account {email or user_id}")
+        logger.info(f"📣 OPS_ALERT kind={kind} skipped: ignored account {user_id or mask_email(email)}")
         return False
     key = (kind, str(user_id or email or business_name), re.sub(r"\s+", " ", reason or "")[:120])
     now = time.monotonic()

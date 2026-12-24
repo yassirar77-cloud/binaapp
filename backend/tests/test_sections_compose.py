@@ -441,3 +441,58 @@ def test_order_bar_shows_after_the_hero_and_steps_aside(panglima, tmp_path):
             assert desktop.evaluate("getComputedStyle(document.getElementById('bs-orderbar')).display") == "none"
         finally:
             browser.close()
+
+
+# ---------------------------------------------------------------------------
+# Info cards: one card per thing the brief says
+# ---------------------------------------------------------------------------
+
+DELIVERY_SENTENCE = (
+    "Penghantaran ke seluruh Malaysia: RM10.00 untuk Semenanjung, RM20.00 untuk Sabah dan Sarawak, "
+    "percuma untuk pembelian RM300.00 ke atas."
+)
+
+
+def test_a_sentence_with_three_amounts_is_one_info_card(panglima):
+    """maison-dahlia-couture.binaapp.my showed the same "Penghantaran" card
+    three times: the brief reader returns one charge fact per RM amount, and
+    each became a card with the same sentence."""
+    from app.services.brief_facts import extract_key_facts
+    from app.services.sections.render import render_banners
+    from app.services.sections.spec import banners_from_facts
+
+    brief = "Butik dres malam dan baju kurung moden di Bangsar. " + DELIVERY_SENTENCE
+    facts = extract_key_facts(brief)
+    # The three amounts stay three facts: each is checked on the page.
+    assert [f.amount for f in facts if f.kind == "charge"] == ["10.00", "20.00", "300.00"]
+
+    banners = banners_from_facts(facts, "ms")
+    assert [(b.title, b.text) for b in banners] == [("Penghantaran", DELIVERY_SENTENCE)]
+
+    spec = build_spec(_request(panglima, description=brief, menu_items=panglima["menu_items"][:2]))
+    html = render_banners(spec)
+    assert html.count('class="bs-banner"') == 1
+    assert html.count("<strong>Penghantaran</strong>") == 1
+    for amount in ("RM10.00", "RM20.00", "RM300.00"):
+        assert amount in html
+
+
+def test_info_cards_that_differ_are_all_kept():
+    from types import SimpleNamespace as Fact
+
+    from app.services.sections.spec import banners_from_facts
+
+    facts = [
+        Fact(kind="charge", text="Penghantaran RM5 dalam Klang.", keywords=["penghantaran"]),
+        Fact(kind="charge", text="penghantaran  RM5 dalam Klang", keywords=["penghantaran"]),  # same words
+        Fact(kind="charge", text="Penghantaran RM8 luar Klang.", keywords=["penghantaran"]),
+        Fact(kind="charge", text="Take away caj RM2.00.", keywords=["take[\\s-]*away"]),
+        Fact(kind="refill", text="FREE refill nasi & sambal."),
+        Fact(kind="refill", text="FREE refill nasi & sambal."),
+    ]
+    assert [(b.title, b.text) for b in banners_from_facts(facts, "ms")] == [
+        ("Penghantaran", "Penghantaran RM5 dalam Klang."),
+        ("Penghantaran", "Penghantaran RM8 luar Klang."),
+        ("Bungkus", "Take away caj RM2.00."),
+        ("Refill percuma", "FREE refill nasi & sambal."),
+    ]

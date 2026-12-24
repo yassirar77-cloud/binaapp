@@ -113,3 +113,116 @@ class TestInvoiceGeneration:
             invoice = await service.generate_invoice_number()
 
         assert invoice == "INV-20260309-0001"
+
+
+class TestStarterIsNotBelowFree:
+    """A merchant who pays RM5 (Starter) must never get a smaller AI
+    allowance than one who pays nothing. Live test, 24 Dec 2026: the plans
+    table said Free = 3 heroes + 10 images a month, Starter = 1 + 5."""
+
+    #: What the Free plan is sold with (migration 025, Terms of Service).
+    FREE_AI_HEROES = 3
+    FREE_AI_IMAGES = 10
+
+    def test_enforced_starter_allowance_is_at_least_free(self):
+        from app.services.subscription_service import SubscriptionService
+
+        starter = SubscriptionService.TIER_LIMITS["starter"]
+        assert starter["ai_hero_limit"] >= self.FREE_AI_HEROES
+        assert starter["ai_images_limit"] >= self.FREE_AI_IMAGES
+
+    @pytest.mark.asyncio
+    async def test_free_and_starter_subscribers_get_the_same_enforced_allowance(self):
+        from app.services.subscription_service import SubscriptionService
+
+        service = SubscriptionService()
+        got = {}
+        for tier in ("free", "starter"):
+            with patch.object(service, "get_user_subscription", AsyncMock(return_value={"tier": tier})):
+                got[tier] = await service.get_user_limits("user-1")
+        assert got["starter"]["ai_hero_limit"] >= got["free"]["ai_hero_limit"] >= self.FREE_AI_HEROES
+        assert got["starter"]["ai_images_limit"] >= got["free"]["ai_images_limit"] >= self.FREE_AI_IMAGES
+
+    def test_terms_of_service_starter_row_matches_the_enforced_allowance(self):
+        from pathlib import Path
+
+        from app.services.subscription_service import SubscriptionService
+
+        starter = SubscriptionService.TIER_LIMITS["starter"]
+        legal = Path(__file__).resolve().parents[2] / "frontend" / "src" / "lib" / "legal"
+        wording = {
+            "terms-content-bm.ts": ("{n} imej AI hero / bulan", "{n} imej AI menu / bulan"),
+            "terms-content-en.ts": ("{n} AI hero images / month", "{n} AI menu images / month"),
+        }
+        for name, (hero, images) in wording.items():
+            text = (legal / name).read_text(encoding="utf-8")
+            block = text.split("tier: 'Starter'", 1)[1].split("tier: 'Basic'", 1)[0]
+            assert f"'{hero.format(n=starter['ai_hero_limit'])}'" in block, name
+            assert f"'{images.format(n=starter['ai_images_limit'])}'" in block, name
+
+
+class TestMigration077:
+    """The prepared (not applied) migration: only the starter row moves, only
+    upward, and a second run changes nothing. Run here on SQLite with
+    GREATEST and NOW supplied, since the statement is otherwise plain SQL."""
+
+    COLUMNS = "plan_name, price, websites_limit, ai_hero_limit, ai_images_limit"
+
+    def _db(self, rows):
+        import sqlite3
+
+        conn = sqlite3.connect(":memory:", isolation_level=None)
+        conn.execute("ATTACH DATABASE ':memory:' AS public")
+        conn.create_function("GREATEST", 2, max)
+        conn.create_function("NOW", 0, lambda: "now")
+        conn.execute(
+            "CREATE TABLE public.subscription_plans (plan_name TEXT PRIMARY KEY, price REAL, websites_limit INTEGER, "
+            "ai_hero_limit INTEGER, ai_images_limit INTEGER, updated_at TEXT)"
+        )
+        conn.executemany(f"INSERT INTO public.subscription_plans ({self.COLUMNS}) VALUES (?, ?, ?, ?, ?)", rows)
+        return conn
+
+    def _sql(self):
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[1] / "migrations" / "077_starter_ai_limits_match_free.sql"
+        return path.read_text(encoding="utf-8")
+
+    def _rows(self, conn):
+        return conn.execute(f"SELECT {self.COLUMNS} FROM public.subscription_plans ORDER BY price, plan_name").fetchall()
+
+    PRODUCTION = [
+        ("free", 0.0, 1, 3, 10),
+        ("starter", 5.0, 1, 1, 5),
+        ("basic", 29.0, 5, 10, 30),
+        ("pro", 49.0, None, None, None),
+    ]
+
+    def test_raises_only_the_starter_row_and_is_idempotent(self):
+        conn = self._db(self.PRODUCTION)
+        conn.executescript(self._sql())
+        expected = [
+            ("free", 0.0, 1, 3, 10),
+            ("starter", 5.0, 1, 3, 10),
+            ("basic", 29.0, 5, 10, 30),
+            ("pro", 49.0, None, None, None),
+        ]
+        assert self._rows(conn) == expected
+        stamped = conn.execute("SELECT plan_name FROM public.subscription_plans WHERE updated_at IS NOT NULL").fetchall()
+        assert stamped == [("starter",)]
+        conn.execute("UPDATE public.subscription_plans SET updated_at = NULL")
+        conn.executescript(self._sql())
+        assert self._rows(conn) == expected
+        assert conn.execute("SELECT COUNT(*) FROM public.subscription_plans WHERE updated_at IS NOT NULL").fetchone() == (0,)
+
+    def test_never_lowers_a_starter_plan_that_is_already_higher_or_unlimited(self):
+        conn = self._db([("free", 0.0, 1, 3, 10), ("starter", 5.0, 1, 8, None)])
+        conn.executescript(self._sql())
+        assert self._rows(conn) == [("free", 0.0, 1, 3, 10), ("starter", 5.0, 1, 8, None)]
+
+    def test_touches_nothing_but_the_two_ai_columns_of_starter(self):
+        sql = "\n".join(line for line in self._sql().splitlines() if not line.strip().startswith("--"))
+        assert sql.count("UPDATE ") == 1 and "DELETE" not in sql.upper() and "INSERT" not in sql.upper()
+        assert "s.plan_name = 'starter'" in sql and "f.plan_name = 'free'" in sql
+        for column in ("price", "websites_limit", "menu_items_limit", "features", "is_active"):
+            assert column not in sql

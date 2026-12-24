@@ -16,6 +16,7 @@ To enable real WhatsApp sending:
 import os
 from typing import Optional, List, Dict
 from loguru import logger
+from app.core.pii import mask_phone
 
 WHATSAPP_API_URL = "https://graph.facebook.com/v18.0"
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_API_TOKEN")
@@ -45,8 +46,8 @@ def send_whatsapp_message(
         formatted_phone = "60" + formatted_phone[1:]
 
     # Log the message that would be sent
-    logger.info(f"[WhatsApp] Would send to {formatted_phone}:")
-    logger.info(f"[WhatsApp] Message: {message[:100]}...")  # Log first 100 chars
+    logger.info(f"[WhatsApp] Would send to {mask_phone(formatted_phone)}:")
+    logger.info(f"[WhatsApp] Message: {len(message)} characters")  # the text names the customer; never log it
 
     # TODO: Uncomment when WhatsApp Business API is set up
     # if not WHATSAPP_TOKEN or not WHATSAPP_PHONE_ID:
@@ -69,7 +70,7 @@ def send_whatsapp_message(
     #     )
     #
     #     if response.status_code == 200:
-    #         logger.info(f"[WhatsApp] Message sent successfully to {formatted_phone}")
+    #         logger.info(f"[WhatsApp] Message sent successfully to {mask_phone(formatted_phone)}")
     #         return True
     #     else:
     #         logger.error(f"[WhatsApp] Failed to send: {response.status_code} - {response.text}")
