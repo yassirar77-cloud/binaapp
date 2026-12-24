@@ -35,7 +35,11 @@ export default function EarlyPreview({
         <iframe
           srcDoc={html}
           title={text.title}
-          sandbox="allow-scripts"
+          // Same as the finished preview on this page: the page is shown,
+          // its scripts do not run. (With scripts on and no origin, the
+          // site's own script failed on localStorage, and a browser
+          // emulating a phone drew the frame at half width.)
+          sandbox="allow-same-origin"
           style={{ width: '100%', height: '100%', border: 0, display: 'block' }}
         />
       </div>
