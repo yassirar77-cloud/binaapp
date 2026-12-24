@@ -184,6 +184,7 @@ CLEANED_FILES = [
     "app/services/email_service.py",
     "app/services/subscription_reminder_service.py",
     "app/services/ai_email_support.py",
+    "app/services/email_polling_service.py",
     "app/cron/subscription_cron.py",
     "app/api/v1/endpoints/payments.py",
     "app/api/v1/endpoints/auth.py",
@@ -201,7 +202,9 @@ _RAW_CONTACT = re.compile(
     re.IGNORECASE,
 )
 #: Interpolations that mention "email" but carry no address.
-_HARMLESS = re.compile(r"\{\s*(?:email_sent|self\.email|len\(\w+\)|email_result\[[^\]]+\]|email_data\['uid'\])\s*\}")
+_HARMLESS = re.compile(
+    r"\{\s*(?:email_sent|self\.email|len\(\w+\)|email_result\[[^\]]+\]|email_data\['uid'\]|email_error|MAX_EMAIL_ATTEMPTS)\s*\}"
+)
 
 
 @pytest.mark.parametrize("relative", CLEANED_FILES)

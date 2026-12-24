@@ -4,6 +4,8 @@ Uses APScheduler to run periodic tasks like email polling
 """
 import asyncio
 import os
+import random
+import time
 from datetime import datetime
 from typing import Optional, Dict, Any
 from loguru import logger
@@ -23,6 +25,34 @@ from app.core.config import settings
 # Maximum time (seconds) a single poll cycle is allowed to run before being cancelled
 POLL_TIMEOUT_SECONDS = 180
 
+#: Longest wait between two attempts while the support inbox is unreachable.
+POLL_BACKOFF_CAP_SECONDS = 900
+#: While the inbox stays down the operator is reminded this often.
+INBOX_ALERT_REPEAT_SECONDS = 6 * 3600
+
+
+def inbox_alert_after_failures() -> int:
+    """Failed polls in a row before the operator is alerted. With the
+    backoff below, the default of 4 is about a quarter of an hour."""
+    try:
+        return max(1, int(os.getenv("SUPPORT_INBOX_ALERT_AFTER_FAILURES", "4")))
+    except ValueError:
+        return 4
+
+
+def poll_backoff_seconds(consecutive_failures: int, interval_seconds: float, jitter: Optional[float] = None) -> float:
+    """How long to leave the mail server alone after a run of failed polls.
+
+    One failure is usually a dropped connection, so the next scheduled poll
+    goes ahead (0). From the second failure the wait doubles each time
+    (2x, 4x, 8x the poll interval) up to POLL_BACKOFF_CAP_SECONDS, with
+    +/-10% jitter so retries do not land on a fixed beat.
+    """
+    if consecutive_failures <= 1:
+        return 0.0
+    wait = min(interval_seconds * (2 ** (consecutive_failures - 1)), POLL_BACKOFF_CAP_SECONDS)
+    return wait * (jitter if jitter is not None else random.uniform(0.9, 1.1))
+
 
 class EmailPollingScheduler:
     """Scheduler for email polling background tasks"""
@@ -37,8 +67,57 @@ class EmailPollingScheduler:
         self._last_job_run: Optional[datetime] = None
         self._job_run_count = 0
         self._consecutive_failures = 0
+        #: time.monotonic() before which scheduled polls are skipped (backoff).
+        self._backoff_until = 0.0
+        self._outage_started: Optional[float] = None
+        self._outage_alerted_at: Optional[float] = None
 
         self._create_scheduler()
+
+    def _poll_succeeded(self) -> None:
+        """The inbox was read: end the backoff and, if the operator was told
+        it was down, tell them it is back."""
+        if self._outage_alerted_at is not None:
+            from app.services import ops_alerts
+            minutes = max(1, round((time.monotonic() - (self._outage_started or time.monotonic())) / 60))
+            ops_alerts.alert(
+                "support_inbox_recovered",
+                reason=(f"The support inbox is readable again after {self._consecutive_failures} failed polls "
+                        f"(about {minutes} minutes). Emails that arrived meanwhile stayed unread and are being answered now."),
+            )
+        self._consecutive_failures = 0
+        self._backoff_until = 0.0
+        self._outage_started = None
+        self._outage_alerted_at = None
+
+    def _poll_failed(self, error: str) -> None:
+        """Count the failure, back off, and alert once it keeps failing."""
+        now = time.monotonic()
+        self._consecutive_failures += 1
+        if self._outage_started is None:
+            self._outage_started = now
+        wait = poll_backoff_seconds(self._consecutive_failures, settings.EMAIL_POLLING_INTERVAL_SECONDS)
+        self._backoff_until = now + wait
+        if wait:
+            logger.warning(f"Support inbox: {self._consecutive_failures} failed polls in a row, next attempt in about {wait:.0f}s")
+
+        if self._consecutive_failures < inbox_alert_after_failures():
+            return
+        if self._outage_alerted_at is not None and now - self._outage_alerted_at < INBOX_ALERT_REPEAT_SECONDS:
+            return
+        from app.services import ops_alerts
+        minutes = max(1, round((now - self._outage_started) / 60))
+        self._outage_alerted_at = now
+        ops_alerts.alert(
+            "support_inbox_down",
+            reason=(f"{self._consecutive_failures} polls in a row failed over about {minutes} minutes. "
+                    f"Customer emails are not being answered. Last error: {str(error)[:200]}"),
+            details={
+                "What to do": "Check the mailbox login and the mail provider's status. Emails stay unread "
+                              "in the inbox and are answered automatically when the connection returns.",
+                "Next attempt": f"in about {max(wait, settings.EMAIL_POLLING_INTERVAL_SECONDS) / 60:.0f} minutes",
+            },
+        )
 
     def _create_scheduler(self):
         """Create a fresh APScheduler instance (needed after shutdown)"""
@@ -84,6 +163,11 @@ class EmailPollingScheduler:
         Wraps poll_inbox in a timeout to prevent hanging forever."""
         from app.services.email_polling_service import email_polling_service
 
+        remaining = self._backoff_until - time.monotonic()
+        if remaining > 0:
+            logger.debug(f"Email polling skipped: backing off for another {remaining:.0f}s")
+            return
+
         self._last_job_run = datetime.utcnow()
         self._job_run_count += 1
 
@@ -99,26 +183,26 @@ class EmailPollingScheduler:
             )
 
             if result.get("success"):
-                self._consecutive_failures = 0
+                self._poll_succeeded()
                 logger.info(
                     f"Polling job #{self._job_run_count} completed: "
                     f"{result.get('emails_processed', 0)} emails processed"
                 )
             else:
-                self._consecutive_failures += 1
+                self._poll_failed(str(result.get("error")))
                 logger.error(
                     f"Polling job #{self._job_run_count} failed: {result.get('error')} "
                     f"(consecutive failures: {self._consecutive_failures})"
                 )
 
         except asyncio.TimeoutError:
-            self._consecutive_failures += 1
+            self._poll_failed(f"the poll did not finish within {POLL_TIMEOUT_SECONDS}s")
             logger.error(
                 f"Polling job #{self._job_run_count} TIMED OUT after {POLL_TIMEOUT_SECONDS}s "
                 f"(consecutive failures: {self._consecutive_failures})"
             )
         except Exception as e:
-            self._consecutive_failures += 1
+            self._poll_failed(str(e))
             logger.error(
                 f"Error in polling job #{self._job_run_count}: {e} "
                 f"(consecutive failures: {self._consecutive_failures})"
@@ -165,6 +249,7 @@ class EmailPollingScheduler:
             self._is_running = True
             self._started_at = datetime.utcnow()
             self._consecutive_failures = 0
+            self._backoff_until = 0.0
 
             logger.info(f"Email polling scheduler started (interval: {interval_seconds}s)")
             return True
@@ -249,6 +334,10 @@ class EmailPollingScheduler:
                 email_polling_service.poll_inbox(),
                 timeout=POLL_TIMEOUT_SECONDS
             )
+            if result.get("success"):
+                # A manual poll is never held back by the backoff, and one
+                # that works ends it.
+                self._poll_succeeded()
             return {
                 "success": True,
                 "message": "Manual poll completed",
@@ -292,6 +381,8 @@ class EmailPollingScheduler:
             "last_job_run": self._last_job_run.isoformat() if self._last_job_run else None,
             "job_run_count": self._job_run_count,
             "consecutive_failures": self._consecutive_failures,
+            "backoff_seconds_remaining": max(0, round(self._backoff_until - time.monotonic())),
+            "outage_alert_sent": self._outage_alerted_at is not None,
             "next_run_time": next_run_time,
             "polling_interval_seconds": settings.EMAIL_POLLING_INTERVAL_SECONDS,
             "job_info": job_info
