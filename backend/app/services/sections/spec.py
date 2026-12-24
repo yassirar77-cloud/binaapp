@@ -36,6 +36,8 @@ class Promo:
 class GalleryPhoto:
     url: str
     alt: str = ""
+    #: A generated picture, shown under the "Gambar hiasan" label.
+    illustrative: bool = False
 
 
 @dataclass
@@ -51,7 +53,8 @@ class Faq:
     answer: str
 
 
-#: A gallery is a section from this many of the merchant's own photos.
+#: A gallery is a section from this many photos: the merchant's own, and
+#: on a page with no item list the generated ones nothing else shows.
 GALLERY_MIN_PHOTOS = 2
 #: The grids are drawn for these counts; any other count shows the largest
 #: one that fits (seven photos show six).
@@ -219,11 +222,14 @@ def _photo_alt(name: str, business_name: str, index: int, lang: str) -> str:
 
 def gallery_photos(
     request: Any, *, taken: Iterable[str] = (), items: Sequence[MenuItemSpec] = (), business_name: str = "", lang: str = "ms",
+    generated: Sequence[str] = (),
 ) -> List[GalleryPhoto]:
     """The merchant's uploaded photos that no other part of the page uses:
     not the hero, the about photo or the logo, not a menu item's photo
-    (attached or named after an item), not a poster and never a generated
-    image. Fewer than ``GALLERY_MIN_PHOTOS`` is no gallery."""
+    (attached or named after an item) and not a poster. After them come
+    the ``generated`` pictures the caller found spare, each marked
+    illustrative so it is drawn under its label and never passes for the
+    merchant's own photo. Fewer than ``GALLERY_MIN_PHOTOS`` is no gallery."""
     from app.services.image_roles import same_image
     used = [u for u in taken if u] + [it.image_url for it in items if it.image_url]
     item_names = {(it.name or "").strip().lower() for it in items}
@@ -242,6 +248,20 @@ def gallery_photos(
             continue
         used.append(url)
         photos.append(GalleryPhoto(url=url, alt=_photo_alt(name, business_name, len(photos) + 1, lang)))
+    for url in generated:
+        if not url or any(same_image(url, u) for u in used):
+            continue
+        used.append(url)
+        # The name a generated picture was made under is a prompt, not a
+        # caption: a second attempt draws a scene that names no service.
+        photos.append(GalleryPhoto(url=url, alt=_photo_alt("", business_name, len(photos) + 1, lang), illustrative=True))
+    return drawn_gallery(photos)
+
+
+def drawn_gallery(photos: Sequence[GalleryPhoto]) -> List[GalleryPhoto]:
+    """The photos a gallery shows: none below ``GALLERY_MIN_PHOTOS``, else
+    the largest count a grid is drawn for."""
+    photos = list(photos)
     if len(photos) < GALLERY_MIN_PHOTOS:
         return []
     count = max(c for c in GALLERY_COUNTS if c <= len(photos))
@@ -403,7 +423,8 @@ def _first_free_photo(
     read out of the story). With no item on the page that name has no card
     to sit on, and the photo was thrown away: a photographer who asked for
     AI images got a hero and nothing else (Weezee, live). The first such
-    photo is the about picture, under its "Gambar hiasan" label."""
+    photo is the about picture, under its "Gambar hiasan" label; the rest
+    are the gallery's (``_spare_generated``)."""
     used = {it.image_url for it in items if it.image_url}
     generated = set(ai_urls or ()) if not items else set()
     for i in range(1, 5):
@@ -413,6 +434,27 @@ def _first_free_photo(
         if not image_urls.get(f"gallery{i}_name") or url in generated:
             return url
     return ""
+
+
+def _spare_generated(
+    image_urls: Dict[str, Any], items: Sequence[MenuItemSpec], posters: Sequence[str], ai_urls: Iterable[str],
+    shown: Iterable[str] = (),
+) -> List[str]:
+    """Generated pictures with no place on the page, in slot order: the
+    gallery's, under their labels.
+
+    Only on a page with no item list. With items a generated picture is
+    made for one item and sits on its card; one its card refused is not
+    shown somewhere else instead."""
+    if items:
+        return []
+    generated, skip = set(ai_urls or ()), {u for u in shown if u} | set(posters)
+    spare: List[str] = []
+    for i in range(1, 10):
+        url = image_urls.get(f"gallery{i}")
+        if isinstance(url, str) and url in generated and url not in skip and url not in spare:
+            spare.append(url)
+    return spare
 
 
 def build_spec(
@@ -444,6 +486,7 @@ def build_spec(
     if hero in posters:
         hero = ""
     about = _first_free_photo(image_urls, items, posters, ai_urls)
+    spare = _spare_generated(image_urls, items, posters, ai_urls, shown=(hero, about))
     socials = {}
     if bool(getattr(request, "include_social", False)):
         for k, v in (getattr(request, "social_media", None) or {}).items():
@@ -490,7 +533,8 @@ def build_spec(
         color_mode=str(color_mode or "light"),
         promo=promo_for(request),
         gallery=gallery_photos(
-            request, taken=[hero, about, logo, *posters, *ai_urls], items=items, business_name=business_name, lang=lang,
+            request, taken=[hero, about, logo, *posters, *(u for u in ai_urls if u not in spare)], items=items,
+            business_name=business_name, lang=lang, generated=spare,
         ),
         testimonials=testimonials_for(request),
     )

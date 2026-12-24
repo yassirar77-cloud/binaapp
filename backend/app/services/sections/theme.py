@@ -790,6 +790,8 @@ section[id="home"].bs-hero.bs-hero-solid.bs-hero-solid{min-height:0!important;pa
 .bs-gal-item{position:relative;margin:0;min-width:0;overflow:hidden;aspect-ratio:1/1;background:var(--tint-2);border:var(--card-border);border-radius:var(--radius)}
 .bs-gal-item img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
 @media (hover:hover){.bs-gal-item:hover img{transform:scale(1.045)}}
+/* a generated photo's label: bottom centre, clear of every look's cut corners */
+.bs-gal-item .bs-ai-label{top:auto;right:auto;left:50%;bottom:.6rem;transform:translateX(-50%);white-space:nowrap;z-index:3}
 /* an odd count leads with one wide photo, so the last row is never short */
 .bs-gal-3 .bs-gal-item:first-child,.bs-gal-5 .bs-gal-item:first-child{grid-column:1 / -1;aspect-ratio:16/10}
 @media (min-width:768px){
