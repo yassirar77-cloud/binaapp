@@ -411,16 +411,19 @@ class TestHeroPrompts:
         retail = service._autofill_item_prompt("retail", "Baju Kurung", "clothing store")
         # The garment is described in words the image model can draw: given
         # "Baju Kurung" it wrote the name across the picture as a caption.
-        assert retail.startswith("flat-lay or mannequin shot of long-sleeved long tunic with a matching long skirt")
+        assert retail.startswith("flat-lay or mannequin shot of closed-front pullover long-sleeved knee-length tunic")
         assert "Baju Kurung" not in retail
         assert "no people's faces" in retail
         assert "product photography" in retail
         assert NO_TEXT_SUFFIX in retail
         creative = service._autofill_item_prompt("creative", "Wedding Photography", "photography")
-        assert "Wedding Photography" in creative
+        # A photographer's package is drawn as a people-free scene of the
+        # trade; the package name stays out ("Wedding Photography" drew a
+        # couple's faces, which the check refuses).
+        assert "Wedding Photography" not in creative and "camera" in creative and "no people" in creative
         assert NO_TEXT_SUFFIX in creative
-        # Round 2: an aircond service item is the trade's tools on a
-        # workbench (category-locked), never a person at work.
+        # An aircond service item is an air-conditioner being serviced
+        # (category-locked), never a person at work.
         generic = service._autofill_item_prompt("generic", "Servis Aircond", "aircond service")
-        assert generic.startswith("Servis Aircond, the tools and parts for it")
+        assert "air-conditioner" in generic and "no people" in generic
         assert NO_TEXT_SUFFIX in generic

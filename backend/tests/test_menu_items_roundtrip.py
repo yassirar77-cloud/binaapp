@@ -66,6 +66,8 @@ def _quota_client():
 
 
 def _post(client, body):
+    # A brief needs a way to reach the business (contact_method_required).
+    body = {"whatsapp_number": "0126973105", **body}
     captured = {}
 
     def _fake_task(*args, **kwargs):
