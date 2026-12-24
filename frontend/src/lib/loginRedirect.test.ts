@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { loginPath, safeRedirectTarget } from './loginRedirect'
+import { afterVerifyPath, loginPath, safeRedirectTarget } from './loginRedirect'
 
 const APP = resolve(__dirname, '../app')
 
@@ -35,6 +35,39 @@ describe('loginPath', () => {
   it('carries the page to come back to', () => {
     expect(loginPath('/referrals')).toBe('/login?redirect=%2Freferrals')
     expect(loginPath('https://evil.example')).toBe('/login')
+  })
+})
+
+describe('after email verification', () => {
+  it('a new account goes straight to /create', () => {
+    expect(afterVerifyPath(null)).toBe('/create')
+    expect(afterVerifyPath(undefined)).toBe('/create')
+    expect(afterVerifyPath('')).toBe('/create')
+  })
+  it('a page that asked for the verification gets the visitor back', () => {
+    expect(afterVerifyPath('/dashboard/billing')).toBe('/dashboard/billing')
+    expect(afterVerifyPath('/my-projects?publish=abc')).toBe('/my-projects?publish=abc')
+  })
+  it('never another website', () => {
+    for (const bad of ['https://evil.example', '//evil.example', '/\\evil.example', 'javascript:alert(1)']) {
+      expect(afterVerifyPath(bad), bad).toBe('/create')
+    }
+  })
+  it('the verify page, its skip link and a no-verification signup all use it', () => {
+    const verify = readFileSync(join(APP, 'verify-email/page.tsx'), 'utf-8')
+    expect(verify).toMatch(/const redirectUrl = afterVerifyPath\(safeRedirectTarget\(searchParams\.get\('redirect'\)\)\)/)
+    expect(verify).toMatch(/await verifyEmail\(cleaned\)[\s\S]{0,120}router\.push\(redirectUrl\)/)
+    expect(verify).toMatch(/<Link href=\{redirectUrl\}/)
+    expect(verify).not.toContain("'/dashboard'")
+    const register = readFileSync(join(APP, 'register/page.tsx'), 'utf-8')
+    expect(register).toMatch(/router\.push\(afterVerifyPath\(redirectUrl\)\)/)
+    expect(register).not.toContain("router.push('/dashboard')")
+    // the redirect a page asked for still travels through the verification
+    expect(register).toMatch(/if \(redirectUrl\) params\.set\('redirect', redirectUrl\)/)
+  })
+  it('signing in to an existing account still opens the dashboard', () => {
+    const login = readFileSync(join(APP, 'login/page.tsx'), 'utf-8')
+    expect(login).toMatch(/if \(redirectUrl\) \{\s*router\.push\(redirectUrl\)\s*\} else \{\s*router\.push\('\/dashboard'\)/)
   })
 })
 
