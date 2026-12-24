@@ -370,3 +370,38 @@ def test_a_boutiques_accessories_are_fashion_too():
     assert isub.garment_words("Begonia") == "Begonia"
     prompt = isub.lock_prompt("item", clothing, item="Beg Tote Kanvas", context="Butik pakaian wanita")
     assert "tote bag" in prompt and "Beg Tote" not in prompt and "for the business" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Found by the ten-business final test
+# ---------------------------------------------------------------------------
+
+HOMESTAY = (
+    "Homestay 3 bilik di Pantai Cenang, Langkawi. Sesuai untuk keluarga, ada dapur, "
+    "WiFi dan tempat letak kereta. Tempah melalui WhatsApp."
+)
+BENGKEL = (
+    "Bengkel kereta di Ipoh. Servis minyak hitam, brek, tayar dan aircond kereta. "
+    "Datang terus atau WhatsApp untuk temujanji."
+)
+
+
+def test_a_homestay_with_a_kitchen_is_not_a_food_business():
+    """'ada dapur' is a food word; the page got a photo of Malay dishes."""
+    from app.services.business_types import detect_business_type
+
+    assert detect_business_type(HOMESTAY) == "services"
+    assert isub.subject_for(detect_business_type(HOMESTAY), "Homestay Damai Langkawi", HOMESTAY).key == "lodging"
+    # A real kitchen stays food, and so does a restaurant that names a homestay once.
+    assert detect_business_type("Dapur Mak Jah. Nasi lemak, lauk kampung dan kuih. Makan di kedai atau bungkus.") == "food"
+    assert detect_business_type("Restoran nasi kandar dan roti canai, sebelah Homestay Damai. Menu makan tengah hari.") == "food"
+
+
+def test_a_car_workshop_that_also_does_car_aircond_is_a_workshop():
+    """One mention of car air-cond tied with 'bengkel' and 'tayar', the tie
+    went to the air-cond service, and the page got split air-conditioners."""
+    assert isub.subject_for("services", "Bengkel Kereta Ah Seng", BENGKEL).key == "workshop"
+    # An air-cond service is still an air-cond service.
+    aircond = "Servis aircond rumah dan pejabat di Klang. Juruteknik datang ke rumah."
+    assert isub.subject_for("services", "Sejuk Aircond Servis", aircond).key == "aircond"
+    assert isub.subject_for("services", "Bengkel aircond dan paip").key == "aircond"

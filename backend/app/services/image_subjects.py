@@ -223,7 +223,7 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
              "an electrician's pliers, a tester screwdriver and coils of wire laid on a clean workbench, no markings, no people"),
         ),
         verticals=("services", "general"),
-        keywords=("bengkel", "workshop", "paip", "plumbing", "elektrik", "electrical", "repair", "baiki", "servis kereta", "tayar", "mekanik", "renovation", "kontraktor", "pembinaan", "wiring", "cctv"),
+        keywords=("bengkel", "workshop", "paip", "plumbing", "elektrik", "electrical", "repair", "baiki", "servis kereta", "bengkel kereta", "bengkel motor", "aircond kereta", "car aircond", "minyak hitam", "engine oil", "tayar", "brek", "mekanik", "renovation", "kontraktor", "pembinaan", "wiring", "cctv"),
     ),
     ImageSubject(
         key="cleaning",
