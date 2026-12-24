@@ -149,6 +149,11 @@ def test_a_look_fixes_its_own_alignment_and_tone():
 
 def test_the_plan_may_name_a_look_as_its_surface():
     assert set(dd.LOOKS) <= set(dp.LAYOUT_SURFACE)
+    # The plan prompt's JSON shape names every one of them: the list stopped
+    # at "window", and a custom plan built on the thread look came out as index.
+    shape = next(line for line in dp._PLAN_JSON_SHAPE.splitlines() if '"layout"' in line)
+    offered = [w.strip() for w in shape.split('"surface": "')[1].split('"')[0].split("|")]
+    assert offered == list(dp.LAYOUT_SURFACE)
     theme = _theme("warung_cerah", "studio", layout={"surface": "lab", "align": "center", "tone": "bold"})
     assert theme.variant == "lab" and theme.align == "left" and theme.tone == "quiet"
 
@@ -481,3 +486,20 @@ def test_every_style_the_picker_offers_survives_the_generate_endpoint():
     assert _picked_design_style({"design_style": " Studio "}) == "studio"
     for junk in ({}, {"design_style": None}, {"design_style": "neon"}, {"design_style": ["studio"]}):
         assert _picked_design_style(junk) is None
+
+
+def test_the_footer_wordmark_keeps_its_descenders():
+    """The wordmark is cropped at the baseline, which suits capitals; in a
+    look that keeps the name's own case it cut the "g" of "Benang" in half."""
+    assert "padding-bottom:var(--fw-drop,0)" in studio._SHARED_CSS
+    for look in studio.STUDIO_VARIANTS:
+        for display_class in ("condensed", "serif", "grotesk"):
+            tokens = studio.root_tokens(look, display_class, "monospace")
+            assert tokens["--fw-drop"] == ("0em" if tokens["--h-case"] == "uppercase" else ".2em")
+
+
+def test_thread_without_a_photograph_still_lies_in_layers():
+    css = studio.css_for("thread")
+    assert ".bs-hero-card::before{background:var(--primary-color);transform:translateZ(-70px)" in css
+    assert ".bs-hero-card::after{background:var(--accent-fill);transform:translateZ(-35px)" in css
+    assert "rotateY(calc(var(--mx) * 5deg))" in css

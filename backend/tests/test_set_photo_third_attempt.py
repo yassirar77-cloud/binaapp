@@ -89,3 +89,61 @@ async def test_items_outside_the_set_tier_keep_two_attempts(monkeypatch):
     assert urls.get("gallery1_name") == "Set A – Ayam Gepuk"
     assert "gallery2" not in urls  # Mee Goreng: 2 attempts, then dropped
     assert len(prompts) == 4  # hero, Set A, Mee x2 — no third attempt
+
+
+# ---------------------------------------------------------------------------
+# The hero of a non-F&B page gets a third, plain attempt too: the studio looks
+# drawn in depth are composed around that photograph, and three drafts of a
+# clothing shop went out without one.
+# ---------------------------------------------------------------------------
+
+SHOP_CLEAN = '{"has_text": false, "has_food": false, "has_face": false, "matches_category": true, "reason": "ok"}'
+SHOP_TEXT = '{"has_text": true, "has_food": false, "has_face": false, "matches_category": true, "reason": "a caption"}'
+
+
+def _shop_req():
+    return WebsiteGenerationRequest(
+        description="Butik Benang ialah butik pakaian yang menjual baju kurung dan tudung", language=Language.MALAY,
+        business_name="Butik Benang", business_type="clothing", subdomain="butikbenang",
+        menu_items=[MenuItemInput(name="Baju Kurung Moden", category="Baju Kurung")],
+    )
+
+
+def _shop_svc(monkeypatch, passes):
+    """A service whose vision check passes an image only when ``passes``
+    says so for the prompt that made it (the checks run side by side, so a
+    list of verdicts in order would depend on scheduling)."""
+    svc, prompts = _svc(monkeypatch, [])
+
+    async def _check(messages):
+        url = messages[1]["content"][0]["image_url"]["url"]
+        prompt = prompts[int(url.rsplit("/", 1)[1].split(".")[0]) - 1][0]
+        return SHOP_CLEAN if passes(prompt) else SHOP_TEXT
+
+    svc._call_image_check_model = _check
+    return svc, prompts
+
+
+@pytest.mark.asyncio
+async def test_a_shop_hero_passes_on_the_plain_third_attempt(monkeypatch):
+    from app.services import image_subjects
+
+    plain = image_subjects.plain_hero_prompt(image_subjects.subject_for("clothing", "", ""))
+    # Every hero is lettered until the plain one; the item is clean.
+    svc, prompts = _shop_svc(monkeypatch, lambda p: p == plain or p.startswith("flat-lay or mannequin shot"))
+    urls = {}
+    await svc._autofill_missing_images(_shop_req(), urls)
+    sent = [p for p, _food in prompts]
+    assert urls.get("hero") and sent.count(plain) == 1 and len(sent) == 4  # hero x3, item x1
+    # The shop's name and the Malay item name are in none of the prompts.
+    assert all("butik benang" not in p.lower() and "baju kurung" not in p.lower() for p in sent)
+    assert any(r.get("slot") == "hero" and r.get("outcome") == "passed_on_attempt_3" for r in svc._last_image_rejections)
+
+
+@pytest.mark.asyncio
+async def test_a_shop_item_keeps_two_attempts(monkeypatch):
+    svc, prompts = _shop_svc(monkeypatch, lambda p: not p.startswith("flat-lay or mannequin shot"))
+    urls = {}
+    await svc._autofill_missing_images(_shop_req(), urls)
+    assert urls.get("hero") and "gallery1" not in urls
+    assert len(prompts) == 3  # hero, item, item again: no third attempt for an item

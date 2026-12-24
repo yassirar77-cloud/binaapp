@@ -459,10 +459,15 @@ _PLAN_JSON_SHAPE = """{
   "hero_treatment": "photo-full-bleed | photo-split | typographic | pattern | menu-first",
   "signature_element": "the ONE memorable thing on this page, described concretely (what, where, which colour, how big)",
   "layout_notes": "alignment, grid, card vs. no-card, section rhythm",
-  "layout": {"align": "left | center", "tone": "bold | quiet", "surface": "soft | outline | editorial | grand | atelier | lab | console | index | resort | gazette | sprint | block | quiet | raw | dial | plate | cinema | atlas | pulse | window"},
+  "layout": {"align": "left | center", "tone": "bold | quiet", "surface": "__LAYOUT_SURFACES__"},
   "motion": "one page-load moment, described; nothing else",
   "avoid": ["default tells this plan deliberately does not use"]
-}"""
+}""".replace(
+    # Every look the validator accepts (LAYOUT_SURFACE). The list was typed
+    # out here and stopped at "window": a custom plan "built on the thread
+    # look" could not name it, and the page came out as index.
+    "__LAYOUT_SURFACES__", " | ".join(("soft", "outline", "editorial") + dd.LOOKS)
+)
 
 
 def _direction_row(d: dd.Direction) -> str:

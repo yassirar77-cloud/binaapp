@@ -102,7 +102,8 @@ class TestShaping:
         prompt = svc._autofill_item_prompt("retail", "Baju Kurung Moden", "clothing", "Butik A")
         shaped = svc._shape_image_prompt(prompt, food=False, doodle=True)
         assert "photography" not in shaped.lower()
-        assert "Baju Kurung Moden" in shaped
+        # The garment in picture words (image_subjects.garment_words), not its name.
+        assert "modern long tunic with a matching long skirt" in shaped and "Baju Kurung" not in shaped
 
 
 class TestAutofillWiring:

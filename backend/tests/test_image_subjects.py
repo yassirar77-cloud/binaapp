@@ -107,3 +107,63 @@ async def test_check_image_passes_when_model_unavailable():
     assert v.checked is False
     face = await ivc.check_image("https://img/x.jpg", "laundry", call_model=AsyncMock(return_value='{"has_text": false, "has_food": false, "has_face": true, "matches_category": true}'))
     assert face.failures(food_allowed=False) == ["a person's face in the image"]
+
+
+# ---------------------------------------------------------------------------
+# Clothing: three drafts of a boutique lost 11 of 15 photographs to the text
+# check. The model lettered the shop's name and the Malay item names across
+# the pictures, and sewed a maker's label into every collar.
+# ---------------------------------------------------------------------------
+
+def test_the_shop_name_is_never_part_of_an_image_prompt():
+    ctx = isub.without_business_name("Butik Benang Demo ialah butik pakaian yang menjual baju kurung dan tudung", "Butik Benang Demo")
+    assert ctx == "butik pakaian yang menjual baju kurung dan tudung"
+    assert isub.without_business_name("Kedai A, jual baju", "kedai a") == "jual baju"
+    assert isub.without_business_name("Kedai A", "Kedai A") == ""
+    assert isub.without_business_name("jual baju", "") == "jual baju" and isub.without_business_name("", "Kedai A") == ""
+
+
+def test_a_garment_is_described_in_words_the_image_model_can_draw():
+    assert isub.garment_words("Kebaya Labuh") == "long fitted long-sleeved blouse with a front opening and a long skirt"
+    assert isub.garment_words("Tudung Bawal") == "square headscarf"
+    assert isub.garment_words("Kemeja Linen Putih") == "button-up shirt Linen white"
+    # Whole words only, and what it does not know is left alone.
+    assert isub.garment_words("Blue denim jacket") == "Blue denim jacket"
+    assert isub.garment_words("Bajuku Studio") == "Bajuku Studio"
+    clothing = isub.subject_for("clothing", "Butik", "baju kurung dan kebaya")
+    item = isub.lock_prompt("item", clothing, item="Baju Kurung Moden", context="butik yang menjual kebaya")
+    assert "Baju Kurung" not in item and "kebaya" not in item.lower()
+    assert item.startswith("flat-lay or mannequin shot of modern long tunic with a matching long skirt")
+    # Other categories keep the item's own name.
+    salon = isub.subject_for("salon", "Salon Seri", "gunting rambut")
+    assert "Kebaya" in isub.lock_prompt("item", salon, item="Solekan Kebaya")
+
+
+def test_the_last_hero_attempt_names_no_item_and_no_business():
+    clothing = isub.subject_for("clothing", "", "")
+    plain = isub.plain_hero_prompt(clothing)
+    assert plain.startswith(clothing.hero_clause) and "for the business" not in plain and "showing" not in plain
+    assert plain.endswith(isub.NEGATIVE_PROMPT)
+
+
+def test_an_unreadable_garment_label_is_not_text_for_the_vision_check():
+    clothing = isub.subject_for("clothing", "", "")
+    assert "does NOT count as text" in clothing.vision_note and "DOES count as text" in clothing.vision_note
+    with_note = ivc.build_messages("https://img/x.jpg", clothing.vision_label, clothing.vision_note)[1]["content"][1]["text"]
+    assert clothing.vision_note in with_note
+    # Only the categories that ask for it: the rubric is unchanged elsewhere.
+    plain = ivc.build_messages("https://img/x.jpg", "laundry")[1]["content"][1]["text"]
+    assert "For this category" not in plain
+    assert all(not s.vision_note for s in isub.SUBJECTS if s.key != "clothing")
+
+
+@pytest.mark.asyncio
+async def test_check_image_passes_the_category_note_to_the_model():
+    seen = []
+
+    async def call_model(messages):
+        seen.append(messages[1]["content"][1]["text"])
+        return '{"has_text": false, "has_food": false, "has_face": false, "matches_category": true}'
+
+    await ivc.check_image("https://img/x.jpg", "clothing", call_model=call_model, note="A neck label is not text.")
+    assert "For this category: A neck label is not text." in seen[0]

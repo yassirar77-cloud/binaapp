@@ -409,7 +409,10 @@ class TestHeroPrompts:
         # Round 2: a clothing store's item is a flat-lay / mannequin shot of
         # the item, and nobody is in frame.
         retail = service._autofill_item_prompt("retail", "Baju Kurung", "clothing store")
-        assert retail.startswith("flat-lay or mannequin shot of Baju Kurung")
+        # The garment is described in words the image model can draw: given
+        # "Baju Kurung" it wrote the name across the picture as a caption.
+        assert retail.startswith("flat-lay or mannequin shot of long-sleeved long tunic with a matching long skirt")
+        assert "Baju Kurung" not in retail
         assert "no people's faces" in retail
         assert "product photography" in retail
         assert NO_TEXT_SUFFIX in retail
