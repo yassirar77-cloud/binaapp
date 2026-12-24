@@ -20,6 +20,7 @@ from app.services.storage_service import storage_service
 from app.services.supabase_client import supabase_service
 from app.core.security import get_optional_current_user
 from app.core.config import settings
+from app.services.delivery_markers import has_delivery_markers
 from app.services.subscription_service import subscription_service
 from app.utils.html_inject import insert_before_body
 
@@ -892,14 +893,9 @@ def inject_delivery_widget_if_needed(html: str, website_id: str, business_name: 
     # Only inject if HTML has delivery content from generation step.
     # These markers are added by inject_ordering_system / inject_delivery_section
     # when the user explicitly enabled "Delivery Sendiri".
-    delivery_markers = [
-        "binaapp-delivery-btn",   # Inline delivery button
-        "showDeliveryPage",       # Delivery page JS function
-        "deliveryMenuData",       # Inline ordering system JS variable
-        "deliveryCart",           # Inline ordering system JS variable
-        "Delivery Button - BinaApp",  # HTML comment from injection
-    ]
-    has_delivery_content = any(marker in html for marker in delivery_markers)
+    # (The order-bar script's CSS selector "#binaapp-delivery-btn" is not a
+    # marker: see delivery_markers.)
+    has_delivery_content = has_delivery_markers(html)
 
     if not has_delivery_content:
         return html
