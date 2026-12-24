@@ -627,6 +627,10 @@ def render_faq(spec: SiteSpec, *, alt: bool = False) -> str:
     )
 
 
+def _email_label(spec: SiteSpec) -> str:
+    return "Email" if spec.lang == "en" else "E-mel"
+
+
 def _info_rows(spec: SiteSpec) -> str:
     s = strings(spec)
     rows: List[str] = []
@@ -638,7 +642,7 @@ def _info_rows(spec: SiteSpec) -> str:
     if spec.wa_digits:
         rows.append(f'<div class="bs-info-row">{icon("phone")}<div><strong>{esc(s["cta_call"])}</strong><a href="{esc(tel_link(spec.wa_digits))}">{esc(spec.phone_display)}</a></div></div>')
     if spec.email:
-        rows.append(f'<div class="bs-info-row">{icon("mail")}<div><strong>E-mel</strong><a href="mailto:{esc(spec.email)}">{esc(spec.email)}</a></div></div>')
+        rows.append(f'<div class="bs-info-row">{icon("mail")}<div><strong>{_email_label(spec)}</strong><a href="mailto:{esc(spec.email)}">{esc(spec.email)}</a></div></div>')
     return "".join(rows)
 
 
@@ -668,7 +672,7 @@ def render_contact(spec: SiteSpec, copy: Copy) -> str:
         ctas.append(primary_cta(spec))
         ctas.append(f'<a class="bs-btn bs-btn-ghost" href="{esc(tel_link(spec.wa_digits))}">{icon("phone")}{esc(s["cta_call"])} {esc(spec.phone_display)}</a>')
     if spec.email:
-        ctas.append(f'<a class="bs-btn bs-btn-ghost" href="mailto:{esc(spec.email)}">{icon("mail")}E-mel</a>')
+        ctas.append(f'<a class="bs-btn bs-btn-ghost" href="mailto:{esc(spec.email)}">{icon("mail")}{_email_label(spec)}</a>')
     socials = "".join(
         f'<a class="bs-btn bs-btn-ghost" href="{esc(url)}" target="_blank" rel="noopener">{icon(name)}{esc(name.title())}</a>'
         for name, url in spec.socials.items() if name in ("instagram", "facebook", "tiktok")
