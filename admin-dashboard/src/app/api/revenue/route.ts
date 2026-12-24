@@ -1,5 +1,13 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import {
+  PAID_ADDON_STATUSES,
+  PAID_PAYMENT_STATUSES,
+  addonDisplayStatus,
+  paymentDisplayStatus,
+  sumAddons,
+  sumPayments,
+} from '@/lib/revenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,40 +28,40 @@ export async function GET() {
     const [allPayRes, todayPayRes, weekPayRes, monthPayRes, recentPayRes, allAddonRes, todayAddonRes, weekAddonRes, monthAddonRes, recentAddonRes] = await Promise.all([
       // All time payments
       supabaseAdmin.from('payments').select('amount, tier, type')
-        .eq('status', 'paid'),
+        .in('status', PAID_PAYMENT_STATUSES),
       // Today payments
       supabaseAdmin.from('payments').select('amount')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', startOfDay),
       // This week payments
       supabaseAdmin.from('payments').select('amount')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', startOfWeek),
       // This month payments
       supabaseAdmin.from('payments').select('amount')
-        .eq('status', 'paid')
+        .in('status', PAID_PAYMENT_STATUSES)
         .gte('created_at', startOfMonth),
       // Recent payments with details
-      supabaseAdmin.from('payments').select('id, transaction_id, amount, tier, type, status, created_at, user_id')
+      supabaseAdmin.from('payments').select('id, amount, tier, type, status, created_at, user_id')
         .order('created_at', { ascending: false })
         .limit(40),
       // All time addon purchases
-      supabaseAdmin.from('addon_purchases').select('amount, addon_type')
-        .eq('status', 'paid'),
+      supabaseAdmin.from('addon_purchases').select('total_price, addon_type')
+        .in('status', PAID_ADDON_STATUSES),
       // Today addon purchases
-      supabaseAdmin.from('addon_purchases').select('amount')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', startOfDay),
       // This week addon purchases
-      supabaseAdmin.from('addon_purchases').select('amount')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', startOfWeek),
       // This month addon purchases
-      supabaseAdmin.from('addon_purchases').select('amount')
-        .eq('status', 'paid')
+      supabaseAdmin.from('addon_purchases').select('total_price')
+        .in('status', PAID_ADDON_STATUSES)
         .gte('created_at', startOfMonth),
       // Recent addon purchases with details
-      supabaseAdmin.from('addon_purchases').select('id, transaction_id, amount, addon_type, status, created_at, user_id')
+      supabaseAdmin.from('addon_purchases').select('id, transaction_id, total_price, addon_type, status, created_at, user_id')
         .order('created_at', { ascending: false })
         .limit(10),
     ])
@@ -67,18 +75,23 @@ export async function GET() {
     console.log('[Revenue] addons all:', allAddonRes.data?.length, 'error:', allAddonRes.error?.message)
     console.log('[Revenue] addons recent:', recentAddonRes.data?.length, 'error:', recentAddonRes.error?.message)
 
-    const sum = (data: { amount: number }[] | null) =>
-      (data ?? []).reduce((s, t) => s + (Number(t.amount) || 0), 0)
-
     // Combine recent payments and addon purchases for the transaction list
     const allRecent = [
       ...(recentPayRes.data ?? []).map(p => ({
-        ...p,
+        id: `payment-${p.id}`,
+        amount: Number(p.amount) || 0,
+        status: paymentDisplayStatus(p.status),
+        created_at: p.created_at,
+        user_id: p.user_id,
         source: 'payment' as const,
         description: p.tier ? `${p.tier} subscription` : (p.type || 'Subscription'),
       })),
       ...(recentAddonRes.data ?? []).map(a => ({
-        ...a,
+        id: a.transaction_id || `addon-${a.id}`,
+        amount: Number(a.total_price) || 0,
+        status: addonDisplayStatus(a.status),
+        created_at: a.created_at,
+        user_id: a.user_id,
         source: 'addon' as const,
         description: `Add-on: ${a.addon_type || 'Unknown'}`,
       })),
@@ -113,13 +126,13 @@ export async function GET() {
       byPlan[plan] = (byPlan[plan] || 0) + (Number(t.amount) || 0)
     }
     // Add addon revenue
-    const addonTotal = sum(allAddonRes.data)
+    const addonTotal = sumAddons(allAddonRes.data)
     if (addonTotal > 0) {
       byPlan['addon'] = addonTotal
     }
 
     const transactions = allRecent.slice(0, 50).map(t => ({
-      id: t.transaction_id || t.id,
+      id: t.id,
       amount: t.amount,
       description: t.description,
       type: t.source,
@@ -129,10 +142,10 @@ export async function GET() {
     }))
 
     return NextResponse.json({
-      today: sum(todayPayRes.data) + sum(todayAddonRes.data),
-      week: sum(weekPayRes.data) + sum(weekAddonRes.data),
-      month: sum(monthPayRes.data) + sum(monthAddonRes.data),
-      allTime: sum(allPayRes.data) + sum(allAddonRes.data),
+      today: sumPayments(todayPayRes.data) + sumAddons(todayAddonRes.data),
+      week: sumPayments(weekPayRes.data) + sumAddons(weekAddonRes.data),
+      month: sumPayments(monthPayRes.data) + sumAddons(monthAddonRes.data),
+      allTime: sumPayments(allPayRes.data) + sumAddons(allAddonRes.data),
       byPlan,
       transactions,
     })
