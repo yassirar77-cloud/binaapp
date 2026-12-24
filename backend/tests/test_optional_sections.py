@@ -672,6 +672,50 @@ def test_a_generated_gallery_photo_nobody_checked_stays_off_the_page(monkeypatch
     assert gallery(False, {}) == made[1:]
 
 
+def test_generated_photos_are_still_known_after_the_section_crops(monkeypatch):
+    """Weezee, built on production after the gallery change: the page had a
+    hero with no label and nothing else. A designed page crops every image
+    URL for its section after the generated photos were noted down, so no
+    cropped URL was found among them."""
+    from app.services.ai_service import AIService
+    from app.services.image_intelligence import apply_section_crops
+    from app.services.image_vision_check import VisionVerdict
+    from app.services.sections.render import render_about, render_hero
+    made = [f"{C}v179809874/binaapp/ai-{n}.jpg" for n in (1, 2, 3, 4)]
+    urls = {"hero": HERO}
+    for i, url in enumerate(made, start=1):
+        urls[f"gallery{i}"], urls[f"gallery{i}_name"] = url, f"Pakej {i}"
+    cropped = apply_section_crops(urls, item_role="product")
+    assert cropped["hero"] != HERO and all(cropped[f"gallery{i}"] != made[i - 1] for i in (1, 2, 3, 4))
+
+    spec = build_spec(_photographer(), image_urls=cropped, ai_image_urls=[HERO, *made], language="en")
+    assert spec.hero_url == cropped["hero"] and spec.hero_illustrative
+    assert spec.about_url == cropped["gallery1"] and spec.about_illustrative
+    assert [(p.url, p.illustrative) for p in spec.gallery] == [(cropped[f"gallery{i}"], True) for i in (2, 3, 4)]
+    copy = fallback_copy(spec)
+    label = '<span class="bs-ai-label">Image for illustration</span>'
+    assert label in render_hero(spec, copy) and label in render_about(spec, copy) and render_gallery(spec).count(label) == 3
+    # A cropped poster is still a poster: not the about picture, not a tile.
+    spec = build_spec(_photographer(), image_urls=cropped, ai_image_urls=[HERO, *made], poster_urls=[made[0]], language="en")
+    assert spec.about_url == cropped["gallery2"] and [p.url for p in spec.gallery] == [cropped["gallery3"], cropped["gallery4"]]
+
+    # The same page through the service, whose verdicts are remembered
+    # under the URLs as they were generated.
+    service = AIService()
+    service._ai_image_urls = {HERO, *made}
+    service._image_verdicts = {u: VisionVerdict(has_text=False) for u in made}
+    monkeypatch.setattr(service, "_image_check_available", lambda: True)
+    request = WebsiteGenerationRequest(
+        business_name="Weezee", description="Professional photographer specializing in weddings and events.", language="en",
+        subdomain="weezee",
+    )
+    spec, _theme = service._composed_spec_and_theme(
+        request, image_urls=cropped, plan=None, color_mode="light", language="en", image_choice="ai",
+    )
+    assert spec.hero_illustrative and spec.about_url == cropped["gallery1"]
+    assert [p.url for p in spec.gallery] == [cropped[f"gallery{i}"] for i in (2, 3, 4)]
+
+
 def test_the_gallery_label_sits_clear_of_every_cut_corner():
     """Some looks clip two corners off a tile; the label is bottom centre."""
     css = render_css(theme_from_plan(None))
