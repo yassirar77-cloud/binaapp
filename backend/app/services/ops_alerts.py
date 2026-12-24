@@ -40,6 +40,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import httpx
 from loguru import logger
 
+from app.core.pii import mask_email
+
 TELEGRAM_API = "https://api.telegram.org"
 #: The same alert (kind + account + reason) is not repeated within this
 #: window: a merchant retrying three times is one alert, not three.
@@ -135,7 +137,7 @@ def alert(kind: str, *, business_name: str = "", email: str = "", user_id: str =
     """Record and send one alert in the background. Returns False when the
     account is ignored or the same alert went out within DEDUPE_SECONDS."""
     if is_ignored(user_id, email):
-        logger.info(f"📣 OPS_ALERT kind={kind} skipped: ignored account {email or user_id}")
+        logger.info(f"📣 OPS_ALERT kind={kind} skipped: ignored account {user_id or mask_email(email)}")
         return False
     key = (kind, str(user_id or email or business_name), re.sub(r"\s+", " ", reason or "")[:120])
     now = time.monotonic()

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Depends, status
 from typing import List, Optional
 from pydantic import BaseModel
 from loguru import logger
+from app.core.pii import mask_email
 from supabase import Client
 
 from app.models.schemas import (
@@ -65,7 +66,7 @@ async def generate_food_image(
     - Input: "Ayam Goreng Berempah" → Generates Malaysian fried chicken image
     """
     try:
-        logger.info(f"🎨 User {current_user['email']} requesting image for: {request.food_name}")
+        logger.info(f"🎨 User {mask_email(current_user['email'])} requesting image for: {request.food_name}")
 
         # Enforce the owner's per-plan AI-image quota (same as the website
         # generator and create_menu_item). Over quota → graceful skip, not 500.

@@ -10,6 +10,7 @@ from supabase import Client
 import re
 from typing import Any, List, Optional
 from loguru import logger
+from app.core.pii import mask_name, mask_phone
 from decimal import Decimal
 from uuid import UUID
 from datetime import datetime, timezone
@@ -4263,7 +4264,7 @@ def rider_login(
             expires_delta=timedelta(days=30),
         )
 
-        logger.info(f"✅ Rider {rider['name']} ({phone}) logged in successfully")
+        logger.info(f"✅ Rider {rider.get('id')} ({mask_name(rider['name'])}, {mask_phone(phone)}) logged in successfully")
 
         return {
             "success": True,

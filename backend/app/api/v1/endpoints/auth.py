@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status, Depends, Request
 from loguru import logger
+from app.core.pii import mask_email
 
 from app.models.schemas import (
     UserCreate,
@@ -43,7 +44,7 @@ async def _issue_verification_code(user_id: str, email: str, full_name: str = No
         expires_at_iso=expires_at,
     )
     if not stored:
-        logger.error(f"Failed to store verification code for {email}")
+        logger.error(f"Failed to store verification code for {mask_email(email)}")
         return False
 
     sent = await email_service.send_verification_code(
@@ -53,7 +54,7 @@ async def _issue_verification_code(user_id: str, email: str, full_name: str = No
         ttl_minutes=ttl,
     )
     if not sent:
-        logger.warning(f"Verification code stored but email send failed for {email}")
+        logger.warning(f"Verification code stored but email send failed for {mask_email(email)}")
     return sent
 
 
@@ -162,7 +163,7 @@ async def register(user_data: UserCreate, request: Request):
                     full_name=user_data.full_name,
                 )
             except Exception as e:
-                logger.error(f"Verification code issuance failed for {user_email}: {e}")
+                logger.error(f"Verification code issuance failed for {mask_email(user_email)}: {e}")
                 email_sent = False
 
             if not email_sent:
@@ -180,7 +181,7 @@ async def register(user_data: UserCreate, request: Request):
                     ),
                 )
 
-        logger.info(f"✅ User registered successfully: {user_email} (verification email sent: {email_sent})")
+        logger.info(f"✅ User registered successfully: {mask_email(user_email)} (verification email sent: {email_sent})")
 
         return {
             "message": "User registered successfully",
@@ -243,7 +244,7 @@ async def login(credentials: UserLogin):
             }
         )
 
-        logger.info(f"User logged in: {user_email}")
+        logger.info(f"User logged in: {mask_email(user_email)}")
 
         return {
             "message": "Login successful",
@@ -342,7 +343,7 @@ async def verify_email(
     from app.services.referral_service import referral_service
     await referral_service.apply_signup_referral(user_id)
 
-    logger.info(f"✅ Email verified for user: {email}")
+    logger.info(f"✅ Email verified for user: {mask_email(email)}")
     return {"message": "Email verified successfully", "email_verified": True}
 
 
@@ -443,9 +444,9 @@ async def change_email(
         try:
             sent = await _issue_verification_code(user_id=user_id, email=new_email)
         except Exception as e:
-            logger.error(f"Verification code issuance failed for {new_email}: {e}")
+            logger.error(f"Verification code issuance failed for {mask_email(new_email)}: {e}")
 
-    logger.info(f"✅ Email changed for unverified user {user_id}: {old_email} -> {new_email} (code sent: {sent})")
+    logger.info(f"✅ Email changed for unverified user {user_id}: {mask_email(old_email)} -> {mask_email(new_email)} (code sent: {sent})")
 
     return {
         "message": "Email updated",
@@ -519,7 +520,7 @@ async def logout(current_user: dict = Depends(get_current_user)):
     """
     Logout user (client should discard token)
     """
-    logger.info(f"User logged out: {current_user.get('email')}")
+    logger.info(f"User logged out: {mask_email(current_user.get('email'))}")
 
     return {
         "message": "Logged out successfully"
@@ -572,7 +573,7 @@ async def refresh_token(request: Request):
         }
     )
 
-    logger.info(f"Token refreshed for user: {email}")
+    logger.info(f"Token refreshed for user: {mask_email(email)}")
 
     return {
         "message": "Token refreshed successfully",

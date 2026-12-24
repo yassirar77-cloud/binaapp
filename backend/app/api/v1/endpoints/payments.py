@@ -29,6 +29,7 @@ from app.services.toyyibpay_service import toyyibpay_service
 from app.core.security import get_current_user, require_verified_email
 from app.core.admin import require_admin
 from app.core.config import settings
+from app.core.pii import mask_email, mask_name, mask_phone
 from app.utils.html_inject import insert_before_body
 
 router = APIRouter()
@@ -1756,19 +1757,19 @@ async def create_subscription_payment(
         user_data = await supabase_service.get_user_by_id(user_id)
         if user_data and user_data.get("email"):
             email = user_data.get("email")
-            logger.info(f"Found email from users table: {email}")
+            logger.info(f"Found email from users table: {mask_email(email)}")
 
         # Fallback: try to get from auth system
         if not email:
             auth_user = await supabase_service.get_user(user_id)
             if auth_user and hasattr(auth_user, 'email'):
                 email = auth_user.email
-                logger.info(f"Found email from auth: {email}")
+                logger.info(f"Found email from auth: {mask_email(email)}")
 
         # Final fallback: generate email
         if not email:
             email = f"user{user_id[:8]}@binaapp.my"
-            logger.warning(f"Using generated email for user {user_id[:8]}: {email}")
+            logger.warning(f"Using generated email for user {user_id[:8]}: {mask_email(email)}")
 
         # Truncate external reference to avoid ToyyibPay limits (max 50 chars)
         external_ref = f"SUB_{tier}_{user_id[:20]}"
@@ -1788,9 +1789,9 @@ async def create_subscription_payment(
         logger.info("📝 Creating subscription payment:")
         logger.info(f"   Tier: {tier}")
         logger.info(f"   Price: RM{price}")
-        logger.info(f"   Email: {email}")
-        logger.info(f"   Phone: {user_phone}")
-        logger.info(f"   Name: {customer_name}")
+        logger.info(f"   Email: {mask_email(email)}")
+        logger.info(f"   Phone: {mask_phone(user_phone)}")
+        logger.info(f"   Name: {mask_name(customer_name)}")
         logger.info(f"   Ref: {external_ref}")
 
         # Create ToyyibPay bill
@@ -1957,7 +1958,7 @@ async def purchase_addon(
 
         if not email:
             email = f"user{user_id[:8]}@binaapp.my"
-            logger.warning(f"Using generated email for addon purchase: {email}")
+            logger.warning(f"Using generated email for addon purchase: {mask_email(email)}")
 
         unit_price = ADDON_PRICES[addon_type]
         total_price = unit_price * quantity
@@ -1980,8 +1981,8 @@ async def purchase_addon(
         logger.info("📝 Creating addon purchase:")
         logger.info(f"   Addon: {addon_type} x{quantity}")
         logger.info(f"   Price: RM{total_price}")
-        logger.info(f"   Email: {email}")
-        logger.info(f"   Phone: {user_phone}")
+        logger.info(f"   Email: {mask_email(email)}")
+        logger.info(f"   Phone: {mask_phone(user_phone)}")
 
         # Create ToyyibPay bill
         result = await asyncio.to_thread(

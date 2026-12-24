@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List, Tuple
 from datetime import datetime, timedelta
 from loguru import logger
+from app.core.pii import mask_email
 
 
 def _sanitize_email_for_ai(email: str) -> str:
@@ -520,9 +521,9 @@ Write a helpful, professional response in the same language the customer used (E
             )
 
             if result:
-                logger.info(f"AI reply sent to {to_email} for thread {thread_id}")
+                logger.info(f"AI reply sent to {mask_email(to_email)} for thread {thread_id}")
             else:
-                logger.error(f"Failed to send AI reply to {to_email}")
+                logger.error(f"Failed to send AI reply to {mask_email(to_email)}")
 
             return result
 
@@ -795,9 +796,9 @@ Pasukan BinaApp"""
             )
 
             if result:
-                logger.info(f"Business inquiry auto-reply sent to {to_email}")
+                logger.info(f"Business inquiry auto-reply sent to {mask_email(to_email)}")
             else:
-                logger.error(f"Failed to send business inquiry auto-reply to {to_email}")
+                logger.error(f"Failed to send business inquiry auto-reply to {mask_email(to_email)}")
 
             return result
 
@@ -1014,7 +1015,7 @@ Pasukan BinaApp"""
                         thread_id=thread_id
                     )
 
-                logger.info(f"Business inquiry ({category}) forwarded to admin: {sender_email}")
+                logger.info(f"Business inquiry ({category}) forwarded to admin: {mask_email(sender_email)}")
 
             elif should_escalate:
                 result["escalated"] = True

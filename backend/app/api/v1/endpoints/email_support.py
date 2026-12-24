@@ -12,6 +12,7 @@ from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 from loguru import logger
+from app.core.pii import mask_email
 
 from app.core.admin import require_admin
 from app.core.config import settings
@@ -278,7 +279,7 @@ async def receive_email_webhook(
             html_body=body_html
         )
 
-        logger.info(f"Email from {sender_email} queued for processing")
+        logger.info(f"Email from {mask_email(sender_email)} queued for processing")
 
         return {
             "status": "received",

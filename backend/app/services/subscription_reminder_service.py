@@ -7,6 +7,7 @@ import httpx
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from loguru import logger
+from app.core.pii import mask_email
 from app.core.config import settings
 from app.services.email_service import email_service
 
@@ -412,7 +413,7 @@ class SubscriptionReminderService:
         """
         Send reminder email via Zoho SMTP.
         """
-        logger.info(f"[EMAIL] Sending reminder ({days_before} days) to {email}")
+        logger.info(f"[EMAIL] Sending reminder ({days_before} days) to {mask_email(email)}")
 
         renewal_link = f"{settings.FRONTEND_URL}/dashboard/billing"
 
@@ -430,7 +431,7 @@ class SubscriptionReminderService:
         """
         Send subscription expired email via Zoho SMTP.
         """
-        logger.info(f"[EMAIL] Sending subscription expired notification to {email}")
+        logger.info(f"[EMAIL] Sending subscription expired notification to {mask_email(email)}")
 
         renewal_link = f"{settings.FRONTEND_URL}/dashboard/billing"
 
@@ -447,7 +448,7 @@ class SubscriptionReminderService:
         """
         Send welcome back email after subscription reactivation via Zoho SMTP.
         """
-        logger.info(f"[EMAIL] Sending subscription reactivated notification to {email}")
+        logger.info(f"[EMAIL] Sending subscription reactivated notification to {mask_email(email)}")
 
         return await email_service.send_subscription_reactivation(
             user_email=email,

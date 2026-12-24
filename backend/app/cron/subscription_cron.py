@@ -21,6 +21,7 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import List, Dict, Any
 from loguru import logger
+from app.core.pii import mask_email
 import httpx
 
 from app.core.config import settings
@@ -402,7 +403,7 @@ class SubscriptionCronJob:
 
             # Check if email was already sent
             if await self._was_email_sent_recently(user_id, "reminder_5_days", hours=24):
-                logger.debug(f"5-day reminder already sent to {email}")
+                logger.debug(f"5-day reminder already sent to {mask_email(email)}")
                 results["skipped"] += 1
                 continue
 
@@ -432,10 +433,10 @@ class SubscriptionCronJob:
             if sent:
                 await self._log_email_sent(user_id, subscription_id, "reminder_5_days", email)
                 results["sent"] += 1
-                logger.info(f"Sent 5-day reminder to {email}")
+                logger.info(f"Sent 5-day reminder to {mask_email(email)}")
             else:
                 results["failed"] += 1
-                logger.error(f"Failed to send 5-day reminder to {email}")
+                logger.error(f"Failed to send 5-day reminder to {mask_email(email)}")
 
         return results
 
@@ -499,7 +500,7 @@ class SubscriptionCronJob:
             if sent:
                 await self._log_email_sent(user_id, subscription_id, "reminder_3_days", email)
                 results["sent"] += 1
-                logger.info(f"Sent 3-day reminder to {email}")
+                logger.info(f"Sent 3-day reminder to {mask_email(email)}")
             else:
                 results["failed"] += 1
 
@@ -569,7 +570,7 @@ class SubscriptionCronJob:
                     if sent:
                         await self._log_email_sent(user_id, subscription_id, "expired", email)
                         results["emails_sent"] += 1
-                        logger.info(f"Sent expiry notice to {email}")
+                        logger.info(f"Sent expiry notice to {mask_email(email)}")
             else:
                 results["failed"] += 1
 
@@ -663,7 +664,7 @@ class SubscriptionCronJob:
             if sent:
                 await self._log_email_sent(user_id, subscription_id, "lock_warning", email)
                 results["sent"] += 1
-                logger.info(f"Sent lock warning to {email}")
+                logger.info(f"Sent lock warning to {mask_email(email)}")
             else:
                 results["failed"] += 1
 
@@ -729,7 +730,7 @@ class SubscriptionCronJob:
                     if sent:
                         await self._log_email_sent(user_id, subscription_id, "locked", email)
                         results["emails_sent"] += 1
-                        logger.info(f"Sent lock notice to {email}")
+                        logger.info(f"Sent lock notice to {mask_email(email)}")
             else:
                 results["failed"] += 1
 
