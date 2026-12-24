@@ -459,6 +459,9 @@ class AIGenerationResponse(BaseModel):
     # generate_website(reuse_images=...) so a visual-gate regeneration
     # rewrites the page without paying for the images twice.
     image_bundle: Dict[str, Any] = {}
+    # What the image phase cost (requests, seconds per image, queue wait,
+    # rate-limit refusals, vision-check time, images drawn again, late).
+    image_metrics: Dict[str, float] = {}
     # Post-generation validation result (generation_validator). validation_ok
     # False means the output contradicts the merchant's own brief — callers
     # MUST fail closed and surface validation_errors rather than publishing.

@@ -95,16 +95,18 @@ async def test_vision_check_rejects_then_retries_then_drops(service):
     service._call_image_check_model = AsyncMock(side_effect=verdicts)
     image_urls = {}
     n = await service._autofill_missing_images(_dobi(), image_urls, max_ai_images=6)
-    assert image_urls["hero"] == "https://res.cloudinary.com/demo/image/upload/v1/img6.jpg"  # stricter retry
+    # A refused picture is drawn again at once (each slot is its own
+    # pipeline), not after every other first attempt has finished.
+    assert image_urls["hero"] == "https://res.cloudinary.com/demo/image/upload/v1/img2.jpg"  # stricter retry
     assert "gallery1" not in image_urls  # dropped → typographic tile
-    assert image_urls["gallery2"].endswith("img8.jpg")
+    assert image_urls["gallery2"].endswith("img6.jpg")
     assert n == 4
     # Second attempts: the hero keeps its prompt with every exclusion; a
     # gallery slot is retried as a DIFFERENT picture (the category's plain
     # scene in that slot's framing), not the first prompt reworded.
     assert len(calls) == 8 and sum("no people at all" in p for p in calls) == 1
     subject = image_subjects.subject_for("services", "", DOBI_DESC)
-    assert {image_subjects.plain_scene_prompt(subject, 1), image_subjects.plain_scene_prompt(subject, 2)} <= set(calls[5:])
+    assert {image_subjects.plain_scene_prompt(subject, 1), image_subjects.plain_scene_prompt(subject, 2)} <= set(calls)
     rejections = service._last_image_rejections
     assert [(r["slot"], r["outcome"]) for r in rejections] == [
         ("hero", "retried"), ("gallery1", "retried"), ("gallery1", "dropped"), ("gallery2", "retried"),

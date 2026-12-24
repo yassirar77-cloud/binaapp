@@ -11,6 +11,8 @@ import VisualImageUpload from './components/VisualImageUpload'
 import DevicePreview from './components/DevicePreview'
 import MultiDevicePreview from './components/MultiDevicePreview'
 import LiveBuildStudio from './components/LiveBuildStudio'
+import EarlyPreview from './components/EarlyPreview'
+import { imagesLateText, readEarlyPreview, readImagesLate, stillBuildingMessage, watchLateImages, type EarlyPreview as EarlyPreviewData } from '@/lib/earlyPreview'
 import VoiceStoryButton from './components/VoiceStoryButton'
 import { UpgradeModal } from '@/components/UpgradeModal'
 import InstallAppButton from '@/components/pwa/InstallAppButton'
@@ -201,6 +203,11 @@ export default function CreatePage() {
   // button at all, so this is the only way to have one.
   const [whatsappNumber, setWhatsappNumber] = useState('')
   const [language, setLanguage] = useState<'ms' | 'en'>('ms')
+  // The page while its pictures are still being drawn (to look at, not to publish).
+  const [earlyPreview, setEarlyPreview] = useState<EarlyPreviewData | null>(null)
+  // Stops the watch for pictures that are added after the build finished.
+  const stopLateImagesRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => { stopLateImagesRef.current?.() }, [])
   const [loading, setLoading] = useState(false)
   const [generatedHtml, setGeneratedHtml] = useState('')
   const [detectedFeatures, setDetectedFeatures] = useState<string[]>([])
@@ -1171,6 +1178,7 @@ export default function CreatePage() {
         // Update progress bar
         const newProgress = statusData.progress || 0;
         setProgress(newProgress);
+        setEarlyPreview(readEarlyPreview(statusData));
 
         // STALE PROGRESS DETECTION: warn if progress has not changed for 40 polls
         // (2 minutes). One AI image takes ~80s, so 30s of the same number is
@@ -1192,6 +1200,28 @@ export default function CreatePage() {
           if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
           console.log('✅ Generation complete!');
+          const imagesLate = readImagesLate(statusData);
+          stopLateImagesRef.current?.();
+          stopLateImagesRef.current = null;
+          if (imagesLate > 0 && statusData.html && !(statusData.variants?.length > 0)) {
+            toast(imagesLateText(language, imagesLate), { id: 'images-late', duration: 9000 });
+            // The page on screen follows the stored one as pictures arrive
+            // (unless the merchant has changed it here meanwhile).
+            let shown: string = statusData.html;
+            stopLateImagesRef.current = watchLateImages({
+              initialHtml: shown,
+              fetchStatus: async () => {
+                const r = await fetch(`${DIRECT_BACKEND_URL}/api/generate/status/${jobId}?t=${Date.now()}`);
+                return r.ok ? r.json() : null;
+              },
+              onHtml: (html) => {
+                const before = shown;
+                shown = html;
+                setStyleVariations(prev => prev.map(v => (v.html === before ? { ...v, html } : v)));
+                setGeneratedHtml(prev => (prev === before ? html : prev));
+              },
+            });
+          }
 
           // Set progress to 100% FIRST (before hiding modal)
           setProgress(100);
@@ -1426,6 +1456,9 @@ export default function CreatePage() {
     setError('');
     setStyleVariations([]);
     setProgress(0);
+    setEarlyPreview(null);
+    stopLateImagesRef.current?.();
+    stopLateImagesRef.current = null;
 
     try {
       console.log('🚀 Starting async generation...');
@@ -1562,6 +1595,14 @@ export default function CreatePage() {
         }
         if (startResponse.status === 429 && (errorData.error === 'rate_limited' || errorData.error === 'too_many_running' || errorData.error === 'daily_build_limit')) {
           setError(errorData.message || 'Terlalu banyak penjanaan dalam masa singkat. Sila cuba lagi sebentar lagi.')
+          setLoading(false)
+          return
+        }
+        // A different site was started while one is still building: say
+        // so, rather than showing the first site as if it were this one.
+        const stillBuilding = stillBuildingMessage(errorData, language)
+        if (startResponse.status === 409 && stillBuilding) {
+          setError(stillBuilding)
           setLoading(false)
           return
         }
@@ -3786,6 +3827,13 @@ export default function CreatePage() {
                       </div>
                     </div>
                   </div>
+                ) : earlyPreview ? (
+                  <EarlyPreview
+                    html={earlyPreview.html}
+                    imagesPending={earlyPreview.imagesPending}
+                    progress={progress}
+                    language={language}
+                  />
                 ) : (
                   <LiveBuildStudio
                     progress={progress}
