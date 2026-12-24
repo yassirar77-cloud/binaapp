@@ -125,7 +125,7 @@ def test_the_shop_name_is_never_part_of_an_image_prompt():
 
 def test_a_garment_is_described_in_words_the_image_model_can_draw():
     assert isub.garment_words("Kebaya Labuh") == "long fitted long-sleeved blouse with a front opening and a long skirt"
-    assert isub.garment_words("Tudung Bawal") == "plain square hijab headscarf, a folded square of soft fabric"
+    assert isub.garment_words("Tudung Bawal") == "plain square hijab headscarf of thin silky fabric"
     assert isub.garment_words("Kemeja Linen Putih") == "button-up shirt Linen white"
     # Whole words only, and what it does not know is left alone.
     assert isub.garment_words("Blue denim jacket") == "Blue denim jacket"
@@ -133,6 +133,14 @@ def test_a_garment_is_described_in_words_the_image_model_can_draw():
     clothing = isub.subject_for("clothing", "Butik", "baju kurung dan kebaya")
     item = isub.lock_prompt("item", clothing, item="Baju Kurung Moden", context="butik yang menjual kebaya")
     assert "Baju Kurung" not in item and "kebaya" not in item.lower()
+    # A garment the glossary knows carries no business line: it lists the
+    # shop's other garments, and "Tudung Bawal" came back as a tunic.
+    assert "for the business" not in item
+    scarf = isub.lock_prompt("item", clothing, item="Tudung Bawal", context="butik yang menjual baju kurung dan jubah")
+    assert "tunic" not in scarf and "robe" not in scarf and "hijab headscarf" in scarf
+    # A title the glossary does not know keeps it (and it is still in picture words).
+    generic = isub.lock_prompt("item", clothing, item="Koleksi Terbaru", context="butik yang menjual kebaya")
+    assert "for the business: butik yang menjual fitted long-sleeved blouse" in generic
     assert item.startswith("flat-lay or mannequin shot of modern long tunic with a matching long skirt")
     # Other categories keep the item's own name.
     salon = isub.subject_for("salon", "Salon Seri", "gunting rambut")

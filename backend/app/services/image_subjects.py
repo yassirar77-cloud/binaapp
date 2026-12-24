@@ -332,8 +332,8 @@ _GARMENT_WORDS: Tuple[Tuple[str, str], ...] = (
     ("kurung", "long-sleeved long tunic with a matching long skirt"),
     ("jubah", "long loose ankle-length robe dress"),
     ("telekung", "white prayer garment set"),
-    ("tudung bawal", "plain square hijab headscarf, a folded square of soft fabric"),
-    ("tudung sarung", "plain slip-on hijab headscarf"), ("tudung", "plain hijab headscarf, a folded piece of soft fabric"),
+    ("tudung bawal", "plain square hijab headscarf of thin silky fabric"),
+    ("tudung sarung", "plain slip-on hijab headscarf"), ("tudung", "plain hijab headscarf of thin silky fabric"),
     ("selendang", "long shawl"), ("kain batik", "batik-patterned cloth"), ("kain pelikat", "checked sarong"),
     ("kain sarung", "sarong"), ("kain ela", "bolt of cloth"), ("songket", "gold-thread brocade"), ("sampin", "brocade waist cloth"),
     ("songkok", "black velvet cap"), ("kemeja-t", "t-shirt"), ("baju t", "t-shirt"), ("kemeja", "button-up shirt"),
@@ -399,7 +399,13 @@ def lock_prompt(
         body = subject.hero_clause
     else:
         named = scrub_brands((item or "the service").strip()) or "the service"
-        body = subject.item_clause.format(item=garment_words(named) if subject.key == "clothing" else named)
+        drawn = garment_words(named) if subject.key == "clothing" else named
+        body = subject.item_clause.format(item=drawn)
+        if drawn != named:
+            # A garment the glossary knows is fully described already. The
+            # business line lists everything else the shop sells, and the
+            # model drew that instead: "Tudung Bawal" came back as a tunic.
+            context = None
     if context:
         context = scrub_brands(scrub_fnb_wording(context))
         body = f"{body}, for the business: {garment_words(context) if subject.key == 'clothing' else context}"
