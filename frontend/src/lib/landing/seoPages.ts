@@ -39,7 +39,7 @@ export interface SeoPage {
 const COMMON_STEPS = [
   'Daftar akaun percuma dengan e-mel anda.',
   'Ceritakan kedai anda dalam Bahasa Melayu atau Manglish: nama, apa yang dijual, lokasi, waktu buka.',
-  'AI bina website penuh dalam kira-kira 60 saat. Semak, tukar warna atau teks jika perlu.',
+  'AI bina website penuh dalam beberapa minit. Semak, tukar warna atau teks jika perlu.',
   'Terbitkan dengan RM 5 sebulan dan kongsi link namakedai.binaapp.my kepada pelanggan.',
 ]
 
@@ -49,9 +49,9 @@ export const SEO_PAGES: SeoPage[] = [
     label: 'Website restoran',
     title: 'Website Restoran dengan Menu & Order WhatsApp | BinaApp',
     description:
-      'Bina website restoran dalam 60 saat: menu bergambar, pesanan terus ke WhatsApp, QR meja dan lokasi Google Maps. RM 5 sebulan, tiada komisen.',
+      'Bina website restoran dalam beberapa minit: menu bergambar, pesanan terus ke WhatsApp, QR meja dan lokasi Google Maps. RM 5 sebulan, tiada komisen.',
     eyebrow: 'Untuk restoran',
-    h1: 'Website restoran siap dalam 60 saat, RM 5 sebulan',
+    h1: 'Website restoran siap dalam beberapa minit, RM 5 sebulan',
     intro:
       'Pelanggan mencari menu, harga dan waktu buka sebelum mereka datang. BinaApp membina website restoran anda daripada penerangan ringkas: menu bergambar, butang pesanan WhatsApp, peta lokasi dan waktu operasi, semuanya dalam satu halaman yang laju di telefon.',
     features: [
@@ -61,7 +61,7 @@ export const SEO_PAGES: SeoPage[] = [
       },
       {
         title: 'Pesanan masuk terus ke WhatsApp',
-        body: 'Pelanggan pilih hidangan dalam troli, tekan hantar, dan pesanan lengkap sampai di WhatsApp restoran anda.',
+        body: 'Setiap hidangan ada butang Pesan. Pelanggan tekan, dan WhatsApp terbuka dengan mesej yang sudah menyebut hidangan itu, terus ke nombor restoran anda.',
       },
       {
         title: 'QR untuk setiap meja',
@@ -97,7 +97,7 @@ export const SEO_PAGES: SeoPage[] = [
     label: 'Website kedai makan & warung',
     title: 'Website Kedai Makan & Warung, RM 5 Sebulan | BinaApp',
     description:
-      'Website untuk kedai makan, warung dan gerai: senarai menu, harga, lokasi dan butang WhatsApp. Taip dalam Bahasa Melayu, siap dalam 60 saat.',
+      'Website untuk kedai makan, warung dan gerai: senarai menu, harga, lokasi dan butang WhatsApp. Taip dalam Bahasa Melayu, siap dalam beberapa minit.',
     eyebrow: 'Untuk kedai makan, warung dan gerai',
     h1: 'Website kedai makan anda, tanpa upah pereka',
     intro:
@@ -143,7 +143,7 @@ export const SEO_PAGES: SeoPage[] = [
   {
     slug: 'website-kafe',
     label: 'Website kafe',
-    title: 'Website Kafe yang Cantik dalam 60 Saat | BinaApp',
+    title: 'Website Kafe yang Cantik dalam Beberapa Minit | BinaApp',
     description:
       'Website kafe dengan reka bentuk sendiri: pilih mood, warna dan fon, tunjuk menu kopi dan pastri, terima pesanan WhatsApp. RM 5 sebulan.',
     eyebrow: 'Untuk kafe dan kedai kopi',
@@ -180,7 +180,7 @@ export const SEO_PAGES: SeoPage[] = [
       },
       {
         q: 'Boleh pelanggan pesan untuk ambil sendiri?',
-        a: 'Boleh. Pelanggan menyusun pesanan di website dan menghantarnya ke WhatsApp kafe anda untuk disahkan.',
+        a: 'Boleh. Pelanggan tekan butang Pesan pada item yang dimahukan, dan mesej WhatsApp sampai ke kafe anda untuk disahkan.',
       },
       {
         q: 'Berapa harganya?',
@@ -197,15 +197,15 @@ export const SEO_PAGES: SeoPage[] = [
     eyebrow: 'Untuk bakeri dan peniaga kek dari rumah',
     h1: 'Katalog kek dan tempahan dalam satu link',
     intro:
-      'Menjawab "ada kek apa, berapa harga?" berulang kali memakan masa. Dengan website BinaApp, pelanggan melihat semua kek, saiz dan harga sendiri, kemudian menghantar tempahan yang lengkap ke WhatsApp anda.',
+      'Menjawab "ada kek apa, berapa harga?" berulang kali memakan masa. Dengan website BinaApp, pelanggan melihat semua kek, saiz dan harga sendiri, kemudian menekan butang pesan untuk terus ke WhatsApp anda.',
     features: [
       {
         title: 'Katalog dengan saiz dan pilihan',
         body: 'Senaraikan setiap kek dengan pilihan saiz dan tambahan seperti topper atau perisa, lengkap dengan harga masing-masing.',
       },
       {
-        title: 'Tempahan yang lengkap',
-        body: 'Pesanan tiba di WhatsApp dengan item, saiz dan jumlah, jadi anda tidak perlu bertanya semula satu demi satu.',
+        title: 'Tempahan terus ke WhatsApp',
+        body: 'Setiap kek ada butang pesan. WhatsApp terbuka dengan nama kek itu sudah ditulis, dan pelanggan menambah saiz, tarikh dan butiran lain dalam mesej yang sama.',
       },
       {
         title: 'Baucar dan kad setia',
@@ -289,19 +289,22 @@ export const SEO_PAGES: SeoPage[] = [
     label: 'Sistem order WhatsApp',
     title: 'Sistem Order WhatsApp untuk Kedai Makan | BinaApp',
     description:
-      'Terima pesanan tersusun di WhatsApp: pelanggan pilih menu dalam troli, pesanan lengkap sampai sebagai satu mesej. Tiada komisen, RM 5 sebulan.',
+      'Terima pesanan di WhatsApp: setiap item menu ada butang Pesan yang membuka WhatsApp dengan mesej siap ditulis. Tiada komisen, RM 5 sebulan.',
     eyebrow: 'Pesanan melalui WhatsApp',
     h1: 'Sistem order WhatsApp tanpa komisen',
     intro:
-      'Mengambil pesanan melalui chat biasa mudah tersilap: item tertinggal, kuantiti salah, alamat ditanya dua kali. BinaApp memberi pelanggan menu dengan troli, kemudian menghantar pesanan yang sudah lengkap ke WhatsApp anda sebagai satu mesej.',
+      'Menjawab "ada menu apa, berapa harga, macam mana nak order?" berulang kali memakan masa. BinaApp memberi pelanggan menu dengan harga dan butang Pesan pada setiap item: satu tekan membuka WhatsApp dengan mesej yang sudah menyebut item itu, terus ke nombor anda.',
     features: [
       {
-        title: 'Troli, bukan taip manual',
-        body: 'Pelanggan memilih item, saiz dan tambahan daripada menu. Jumlah dikira secara automatik.',
+        title: 'Butang Pesan pada setiap item',
+        body: 'Pelanggan tekan Pesan pada item yang dimahukan. WhatsApp terbuka dengan mesej yang sudah menyebut nama item itu, dan pelanggan menambah kuantiti atau permintaan lain sebelum menghantar.',
       },
       {
-        title: 'Satu mesej yang lengkap',
-        body: 'Pesanan tiba dengan senarai item, kuantiti dan jumlah, sedia untuk anda sahkan.',
+        // The cart is the Delivery ordering flow, not the WhatsApp buttons:
+        // it appears only when Delivery was switched on for the site, and
+        // its orders are saved to the Pesanan dashboard.
+        title: 'Troli untuk pesanan Delivery',
+        body: 'Hidupkan ciri Delivery semasa membina website dan tetapkan zon penghantaran di papan pemuka. Pelanggan kemudian memilih beberapa item dalam troli, jumlah dikira secara automatik, dan pesanan masuk ke halaman Pesanan anda, bukan ke WhatsApp.',
       },
       {
         title: 'QR "imbas untuk pesan"',
@@ -328,7 +331,7 @@ export const SEO_PAGES: SeoPage[] = [
       },
       {
         q: 'Bagaimana dengan penghantaran?',
-        a: 'Pelan Bisnes (RM 49 sebulan) menambah zon penghantaran, papan pemuka pesanan dan penjejakan GPS untuk rider anda sendiri.',
+        a: 'Pelan Permulaan merangkumi satu zon penghantaran dengan troli pesanan apabila ciri Delivery dihidupkan. Pelan Bisnes (RM 49 sebulan) memberi zon tanpa had, rider anda sendiri dan penjejakan GPS.',
       },
     ],
   },

@@ -136,13 +136,16 @@ async def get_subscription_plans():
         # Add feature descriptions. AI images are free product-wide, so no
         # plan advertises an image count. Pro is positioned as the business
         # plan: the pitch is delivery operations, not website count.
+        # The cart belongs to the Delivery ordering flow (orders land on the
+        # Pesanan dashboard); a site without Delivery has one WhatsApp order
+        # button per item. Never list the two as one "WhatsApp + troli".
         feature_descriptions = {
             "starter": [
                 "1 laman web",
                 "20 item menu",
                 "Imej AI percuma",
-                "WhatsApp + troli",
-                "1 zon penghantaran",
+                "Butang pesanan WhatsApp",
+                "1 zon penghantaran + troli pesanan",
                 "Subdomain percuma",
                 "Sokongan e-mel"
             ],

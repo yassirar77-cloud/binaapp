@@ -84,6 +84,35 @@ class TestPlansEndpoint:
             for stale in ("5 imej ai", "30 imej ai", "imej ai/bulan"):
                 assert stale not in features
 
+    @pytest.mark.asyncio
+    async def test_no_plan_sells_a_cart_as_part_of_whatsapp_ordering(self):
+        """A site's WhatsApp ordering is one order button per item. The cart
+        belongs to the Delivery ordering flow, so a plan may only list it
+        next to its delivery zones — never as "WhatsApp + troli", which a
+        merchant reads as a cart that sends the order to WhatsApp."""
+        from app.api.v1.endpoints.subscription import get_subscription_plans
+
+        fallback = [
+            {"plan_name": "starter", "display_name": "Starter", "price": 5.00},
+            {"plan_name": "basic", "display_name": "Basic", "price": 29.00},
+            {"plan_name": "pro", "display_name": "Pro", "price": 49.00},
+        ]
+        with patch(
+            "app.api.v1.endpoints.subscription.subscription_service.get_subscription_plans",
+            AsyncMock(return_value=fallback),
+        ):
+            result = await get_subscription_plans()
+
+        for plan in result["plans"]:
+            for feature in plan["feature_list"]:
+                text = feature.lower()
+                if "troli" in text or "cart" in text:
+                    assert "whatsapp" not in text, feature
+                    assert "penghantaran" in text or "delivery" in text, feature
+
+        starter = next(p for p in result["plans"] if p["plan_name"] == "starter")
+        assert "Butang pesanan WhatsApp" in starter["feature_list"]
+
 
 class TestAddonCatalog:
     @pytest.mark.asyncio

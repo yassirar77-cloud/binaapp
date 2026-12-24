@@ -9,7 +9,7 @@
  * Both languages share one shape (`CreateText`), so a line added in one
  * and forgotten in the other does not compile. `createText.test.ts` keeps
  * English UI words out of the Malay column and the two speed/model claims
- * ("60 saat", a model's name) out of both.
+ * (a build time in seconds, a model's name) out of both.
  *
  * Product and brand names are not translated: BinaApp, WhatsApp, Google
  * Maps, Instagram, Facebook, TikTok, DuitNow, ToyyibPay, FPX.
