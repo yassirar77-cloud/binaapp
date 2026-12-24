@@ -167,7 +167,9 @@ def test_an_unreadable_garment_label_is_not_text_for_the_vision_check():
     # Only the categories that ask for it: the rubric is unchanged elsewhere.
     plain = ivc.build_messages("https://img/x.jpg", "laundry")[1]["content"][1]["text"]
     assert "For this category" not in plain
-    assert all(not s.vision_note for s in isub.SUBJECTS if s.key not in ("clothing", "photography"))
+    # The fresh-market categories say one thing more: the goods are raw.
+    with_notes = ("clothing", "photography", "fishmonger", "butcher", "greengrocer")
+    assert all(not s.vision_note for s in isub.SUBJECTS if s.key not in with_notes)
 
 
 @pytest.mark.asyncio

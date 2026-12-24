@@ -68,6 +68,9 @@ class ImageSubject:
     #: product): the same item in another presentation. A retry that only
     #: adds "no text" to the first prompt draws the first picture again.
     item_retry_clause: str = ""
+    #: The category's own goods are food (raw fish, meat, produce), so the
+    #: check's "food in a non-F&B image" rule does not apply to it.
+    food_allowed: bool = False
 
 
 SUBJECTS: Tuple[ImageSubject, ...] = (
@@ -399,6 +402,102 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         verticals=("clothing",),
         keywords=("baju", "kurung", "kebaya", "hijab", "tudung", "fesyen", "fashion", "pakaian", "apparel", "clothing", "garment", "streetwear", "butik", "boutique", "t-shirt", "jersey"),
     ),
+    # Sellers of RAW fish, meat and produce. They were classified as
+    # restaurants (their words are ingredient words) and every photo came
+    # back as a cooked dish: fried fish in sambal for "Ikan Kembung", a
+    # curry for "Sotong" (Kedai ikan wee, 25 Dec 2026). The goods as they
+    # lie on the counter are the subject, and the check is told that a
+    # cooked dish is the wrong picture.
+    ImageSubject(
+        key="fishmonger",
+        vision_label="fresh raw fish and seafood for sale (whole uncooked fish, prawns, squid or shellfish, usually on ice)",
+        hero_clause=(
+            "fresh whole raw fish, prawns and squid laid out on crushed ice at a clean fish market counter, "
+            "uncooked, glistening, bright natural daylight, seen from above, no people"
+        ),
+        item_clause=(
+            "{item}, fresh whole raw fish laid on crushed ice at a clean fish market counter, uncooked, "
+            "seen from above, natural daylight, no people"
+        ),
+        item_retry_clause=(
+            "two fresh whole raw fish side by side on a bed of crushed ice, uncooked, nothing else in the picture, "
+            "seen from above, soft daylight, nothing written or printed anywhere, no people"
+        ),
+        service_scenes=(
+            (("udang", "prawn", "shrimp"),
+             "a pile of fresh raw whole prawns in their shells on crushed ice, uncooked, seen from above, natural daylight, no people"),
+            (("sotong", "squid", "cumi"),
+             "fresh raw whole squid on crushed ice, uncooked, seen from above, natural daylight, no people"),
+            (("ketam", "crab"),
+             "fresh raw whole crabs on crushed ice, uncooked, seen from above, natural daylight, no people"),
+            (("kerang", "lala", "kupang", "siput", "clam", "mussel", "cockle"),
+             "fresh raw shellfish in their shells on crushed ice, uncooked, seen from above, natural daylight, no people"),
+        ),
+        vision_note=(
+            "The fish or seafood must be RAW and uncooked, as it is sold at a market. A cooked, fried, grilled "
+            "or plated meal, a curry, a sauce or rice does NOT match the category."
+        ),
+        verticals=("general",),
+        keywords=("kedai ikan", "pasar ikan", "gerai ikan", "ikan segar", "pembekal ikan", "borong ikan",
+                  "fishmonger", "fish market", "fresh fish", "hasil laut", "seafood", "nelayan", "jeti",
+                  "udang", "sotong", "ketam", "siakap", "kembung", "tenggiri", "bawal", "kerapu"),
+        food_allowed=True,
+    ),
+    ImageSubject(
+        key="butcher",
+        vision_label="fresh raw meat or poultry for sale (uncooked cuts on a butcher's counter or tray)",
+        hero_clause=(
+            "fresh raw cuts of beef and whole raw chicken arranged on a clean steel butcher's counter, uncooked, "
+            "bright clean lighting, seen from above, no people"
+        ),
+        item_clause=(
+            "{item}, fresh raw uncooked cuts arranged on a clean steel tray at a butcher's counter, "
+            "seen from above, bright clean lighting, no people"
+        ),
+        item_retry_clause=(
+            "fresh raw uncooked cuts of beef on a plain steel tray, nothing else in the picture, seen from above, "
+            "soft light, nothing written or printed anywhere, no people"
+        ),
+        service_scenes=(
+            (("ayam", "chicken"),
+             "fresh raw whole chicken and raw chicken pieces on a clean steel tray, uncooked, seen from above, bright clean lighting, no people"),
+            (("kambing", "mutton", "lamb"),
+             "fresh raw cuts of mutton on a clean steel tray, uncooked, seen from above, bright clean lighting, no people"),
+        ),
+        vision_note=(
+            "The meat or poultry must be RAW and uncooked, as it is sold at a butcher's. A cooked, fried, grilled "
+            "or plated meal, a curry, a sauce or rice does NOT match the category."
+        ),
+        verticals=("general",),
+        keywords=("kedai daging", "daging segar", "daging lembu", "daging kambing", "pembekal daging", "butcher",
+                  "kedai ayam", "ayam segar", "ayam proses", "pembekal ayam", "kedai potong"),
+        food_allowed=True,
+    ),
+    ImageSubject(
+        key="greengrocer",
+        vision_label="fresh vegetables or fruit for sale (whole uncooked produce on a stall, in crates or baskets)",
+        hero_clause=(
+            "fresh whole vegetables and fruit piled in crates and baskets at a clean market stall, uncooked, "
+            "bright natural daylight, no people"
+        ),
+        item_clause=(
+            "{item}, fresh whole uncooked produce piled in a basket at a clean market stall, "
+            "seen from above, natural daylight, no people"
+        ),
+        item_retry_clause=(
+            "fresh whole vegetables and fruit in a plain woven basket, nothing else in the picture, seen from above, "
+            "soft daylight, nothing written or printed anywhere, no people"
+        ),
+        vision_note=(
+            "The produce must be whole and uncooked, as it is sold at a market. A cooked or plated meal, a salad "
+            "bowl, a juice or a dessert does NOT match the category."
+        ),
+        verticals=("general",),
+        keywords=("kedai sayur", "gerai sayur", "sayur segar", "sayur-sayuran", "pembekal sayur", "kedai buah",
+                  "gerai buah", "buah segar", "buah-buahan", "pembekal buah", "pasar tani", "greengrocer",
+                  "fresh vegetables", "fresh fruit"),
+        food_allowed=True,
+    ),
     ImageSubject(
         key="retail",
         vision_label="retail products on display (product photography)",
@@ -500,6 +599,9 @@ FALLBACK_PHOTOS: Dict[str, Tuple[str, ...]] = {
     "florist": ("1487530811176-3780de880c2d",),
     "clothing": ("1489987707025-afc232f7ea0f", "1567401893414-76b7b1e5a7a5", "1441986300917-64674bd600d8"),
     "retail": ("1607082348824-0a96f2a4b9da",),
+    "fishmonger": ("1615141982883-c7ad0e69fd62", "1498654200943-1088dd4438ae"),
+    "butcher": ("1551028150-64b9f398f678",),
+    "greengrocer": ("1566385101042-1a0aa0c1268c", "1573246123716-6b1782bfc499", "1610832958506-aa56368176cf"),
     "lodging": ("1631049307264-da0ec9d70304", "1566073771259-6a8506099945", "1522708323590-d24dbb6b0267"),
     "office": ("1497366811353-6870744d04b2", "1497366216548-37526070297c"),
 }
@@ -519,6 +621,16 @@ def is_fnb_vertical(vertical: Optional[str]) -> bool:
     return (vertical or "").lower() in ("food", "bakery")
 
 
+def _keyword_in(keyword: str, haystack: str) -> bool:
+    """A keyword of three letters or fewer counts only as a whole word:
+    "pet" is inside "petang" and "karpet", and a shop open "hingga 2
+    petang" with no other keyword was given pet-shop photos. Longer
+    keywords keep matching inside a word ("aircon" in "aircond")."""
+    if len(keyword) <= 3:
+        return re.search(rf"(?<![a-z]){re.escape(keyword)}(?![a-z])", haystack) is not None
+    return keyword in haystack
+
+
 def subject_for(vertical: Optional[str], *texts: Optional[str]) -> Optional[ImageSubject]:
     """The image subject for a non-F&B business, from the merchant's own
     words first and the vertical's default second. None for F&B (the
@@ -531,7 +643,7 @@ def subject_for(vertical: Optional[str], *texts: Optional[str]) -> Optional[Imag
     for subject in SUBJECTS:
         if not subject.keywords:
             continue
-        score = sum(2 if " " in kw else 1 for kw in subject.keywords if kw in haystack)
+        score = sum(2 if " " in kw else 1 for kw in subject.keywords if _keyword_in(kw, haystack))
         if score:
             # The merchant's words decide; the vertical only breaks ties.
             score += 1 if v in subject.verticals else 0
@@ -633,6 +745,32 @@ def garment_words(text: Optional[str]) -> str:
     return _GARMENT_RE.sub(lambda m: _GARMENT_MAP[m.group(0).lower()], str(text or ""))
 
 
+#: Malay fish names → the fish to draw, for a fishmonger's items. The
+#: image model does not know "kembung", and a name it does not know is
+#: lettered across the picture. Longest first.
+_FISH_WORDS: Tuple[Tuple[str, str], ...] = (
+    ("ikan kembung", "Indian mackerel"), ("ikan siakap", "sea bass"), ("ikan tenggiri", "Spanish mackerel"),
+    ("ikan bawal", "pomfret"), ("ikan kerapu", "grouper"), ("ikan merah", "red snapper"),
+    ("ikan selar", "yellowtail scad"), ("ikan cencaru", "torpedo scad"), ("ikan pari", "stingray"),
+    ("ikan keli", "catfish"), ("ikan patin", "river catfish"), ("ikan tongkol", "small tuna"),
+    ("ikan jenahak", "golden snapper"), ("ikan bilis", "dried anchovies"),
+    ("kembung", "Indian mackerel"), ("siakap", "sea bass"), ("tenggiri", "Spanish mackerel"),
+    ("bawal", "pomfret"), ("kerapu", "grouper"), ("jenahak", "golden snapper"), ("tongkol", "small tuna"),
+    ("udang harimau", "tiger prawns"), ("udang galah", "giant river prawns"), ("udang", "prawns"),
+    ("sotong", "squid"), ("ketam", "crab"), ("kerang", "cockles"), ("ikan", "fish"),
+)
+_FISH_RE = re.compile(
+    r"(?<![\w-])(?:" + "|".join(re.escape(k) for k, _ in sorted(_FISH_WORDS, key=lambda kv: -len(kv[0]))) + r")(?![\w-])",
+    re.IGNORECASE,
+)
+_FISH_MAP = {k: v for k, v in _FISH_WORDS}
+
+
+def fish_words(text: Optional[str]) -> str:
+    """A fishmonger's item in words the image model can draw."""
+    return _FISH_RE.sub(lambda m: _FISH_MAP[m.group(0).lower()], str(text or ""))
+
+
 _COPULA_RE = re.compile(r"^(?:ialah|adalah|merupakan|is|are)\b[\s,:;-]*", re.IGNORECASE)
 
 
@@ -701,7 +839,11 @@ def lock_prompt(
             body = scene
             context = None
         else:
-            drawn = garment_words(named) if subject.key == "clothing" else named
+            drawn = (
+                garment_words(named) if subject.key == "clothing"
+                else fish_words(named) if subject.key == "fishmonger"
+                else named
+            )
             body = subject.item_clause.format(item=drawn)
             if drawn != named:
                 # A garment the glossary knows is fully described already. The
@@ -720,6 +862,28 @@ _MENU_LABEL_SPLIT_RE = re.compile(r"\s+[–—-]\s+")
 _SET_PREFIX_RE = re.compile(r"^\s*(?:set|combo|paket|pakej|menu)\s+(?:[a-z0-9]\b\s*)?", re.IGNORECASE)
 _LABEL_WORDS_RE = re.compile(r"\b(?:signature|special|istimewa|best\s*seller|favourite|favorite|hot|new|baru|promo)\b", re.IGNORECASE)
 _PORTION_RE = re.compile(r"\(\s*\d+\s*(?:pcs?|pieces?|keping|biji|ketul)\s*\)", re.IGNORECASE)
+
+
+#: Words that carry a menu row's label and nothing a camera could show.
+_NOTHING_WORDS = frozenset({
+    "set", "combo", "paket", "pakej", "package", "menu", "item", "pilihan", "option",
+    "biasa", "normal", "basic", "asas", "standard", "regular", "ekonomi", "economy", "premium",
+    "special", "spesial", "istimewa", "signature", "promo", "baru", "new", "hot",
+    "besar", "kecil", "sederhana", "large", "small", "medium", "jumbo", "mini",
+    "lain", "lain-lain", "lainlain", "other", "others", "dan", "and", "servis", "service",
+    "pax", "orang", "pcs", "pc", "keping", "biji", "ketul",
+})
+
+
+def names_nothing(name: Optional[str]) -> bool:
+    """True when an item's name says nothing that can be photographed:
+    "Set A", "Biasa", "Special", "Lain-lain", "Item 1", "Pakej 1".
+
+    An image model asked for a picture of "set a" invents one. A fish
+    shop's "Set A" (twice) and "Biasa" came back as beef rendang with
+    rice. The row keeps its name and price and is shown without a photo."""
+    words = re.findall(r"[a-z]+(?:-[a-z]+)*", str(name or "").lower())
+    return not [w for w in words if len(w) > 1 and w not in _NOTHING_WORDS]
 
 
 def food_dish_subject(name: str) -> str:
