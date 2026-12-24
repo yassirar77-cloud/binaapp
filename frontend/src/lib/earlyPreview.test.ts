@@ -108,3 +108,13 @@ describe('the page after the build, while late pictures arrive', () => {
     expect(forever.mock.calls.length).toBeLessThanOrEqual(4)
   })
 })
+
+describe('the early preview frame', () => {
+  it('shows the page without running its scripts, like the finished preview', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const source = readFileSync(resolve(__dirname, '../app/create/components/EarlyPreview.tsx'), 'utf-8')
+    expect(source).toMatch(/sandbox="allow-same-origin"/)
+    expect(source).not.toMatch(/sandbox="[^"]*allow-scripts/)
+  })
+})
