@@ -9309,8 +9309,11 @@ IMPORTANT RULES:
                     + (f", {_extra}" if _extra else "")
                 )
             elif (direction_cue or "").strip():
+                _cue = image_subjects.scrub_brands(image_subjects.scrub_fnb_wording(direction_cue.strip()))
+                if subject.key == "clothing":
+                    _cue = image_subjects.garment_words(_cue)
                 locked = image_subjects.with_negative(
-                    f"{subject.hero_clause}, {image_subjects.scrub_brands(image_subjects.scrub_fnb_wording(direction_cue.strip()))}"
+                    f"{subject.hero_clause}, {_cue}"
                     + (f", {_extra}" if _extra else "")
                 )
             logger.info(f"🖼️ Hero prompt: CATEGORY-LOCKED [{subject.key}]: {locked!r}")
@@ -9592,7 +9595,8 @@ IMPORTANT RULES:
         if not self._image_check_available():
             return url
         label = subject.vision_label if subject is not None else "food or drink for a restaurant, café or bakery"
-        verdict = await image_vision_check.check_image(url, label, call_model=self._call_image_check_model)
+        note = subject.vision_note if subject is not None else ""
+        verdict = await image_vision_check.check_image(url, label, call_model=self._call_image_check_model, note=note)
         self._remember_image_verdict(url, verdict)
         failures = verdict.failures(food_allowed=is_food)
         if not failures:
@@ -9607,7 +9611,7 @@ IMPORTANT RULES:
             logger.warning(f"👁️ Image check {slot_key}: stricter regeneration failed: {err}")
             retry = None
         if retry:
-            verdict2 = await image_vision_check.check_image(retry, label, call_model=self._call_image_check_model)
+            verdict2 = await image_vision_check.check_image(retry, label, call_model=self._call_image_check_model, note=note)
             self._remember_image_verdict(retry, verdict2)
             failures2 = verdict2.failures(food_allowed=is_food)
             if not failures2:
@@ -9627,7 +9631,7 @@ IMPORTANT RULES:
                 logger.warning(f"👁️ Image check {slot_key}: dish-only regeneration failed: {err}")
                 last = None
             if last:
-                verdict3 = await image_vision_check.check_image(last, label, call_model=self._call_image_check_model)
+                verdict3 = await image_vision_check.check_image(last, label, call_model=self._call_image_check_model, note=note)
                 self._remember_image_verdict(last, verdict3)
                 failures3 = verdict3.failures(food_allowed=is_food)
                 if not failures3:
@@ -9799,6 +9803,10 @@ IMPORTANT RULES:
         _subject = None if is_food else image_subjects.subject_for(_vertical, request.business_name, request.description)
         if _subject is not None:
             logger.info(f"🖼️ Image subject: {_subject.key} — {_subject.vision_label}")
+            # The shop's name stays out of every non-F&B image prompt: the
+            # model letters it across the picture and the text check then
+            # drops the photo (three clothing drafts lost 11 of 15 images).
+            _biz_context = image_subjects.without_business_name(_biz_context, request.business_name)
         hero_prompt = self._autofill_hero_prompt(
             category, _biz_type, _biz_context, food_subtype=_food_subtype,
             merchant_prompt=getattr(request, "hero_image_prompt", None),
@@ -9913,7 +9921,11 @@ IMPORTANT RULES:
                         (_p + ", simple composition, plain light background")
                         if _p in _verbatim_prompts else
                         image_subjects.plain_dish_prompt(item_name, set_meal=_tier_is_set.get(item_name, False))
-                        if (is_food and item_name and item_name in _tier_is_set) else None
+                        if (is_food and item_name and item_name in _tier_is_set) else
+                        # The hero is the picture the page is composed
+                        # around: it gets a third, plain try as well.
+                        image_subjects.plain_hero_prompt(_subject)
+                        if (slot_key == "hero" and _subject is not None and not getattr(request, "hero_image_prompt", None)) else None
                     ),
                     verbatim=_p in _verbatim_prompts,
                 )

@@ -45,6 +45,9 @@ class ImageSubject:
     item_clause: str  # template with {item}
     verticals: Tuple[str, ...]
     keywords: Tuple[str, ...] = ()
+    #: An extra sentence for the vision check, where the category has a
+    #: detail the general rubric gets wrong.
+    vision_note: str = ""
 
 
 SUBJECTS: Tuple[ImageSubject, ...] = (
@@ -175,8 +178,21 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
     ImageSubject(
         key="clothing",
         vision_label="clothing or fashion (garment flat-lay or on a mannequin)",
-        hero_clause="flat-lay of folded garments on a plain surface or a garment on a mannequin, clean studio lighting",
-        item_clause="flat-lay or mannequin shot of {item}, plain background, clean studio lighting, product photography",
+        hero_clause=(
+            "flat-lay of folded garments on a plain surface or a garment on a mannequin, clean studio lighting, "
+            "plain unbranded garments, collars closed"
+        ),
+        item_clause=(
+            "flat-lay or mannequin shot of {item}, plain background, clean studio lighting, product photography, "
+            "one plain unbranded piece"
+        ),
+        # Three clothing drafts lost 11 of 15 photographs to the text check,
+        # most of them for the maker's label the model sews into a collar.
+        vision_note=(
+            "A small sewn-in neck label, care tag or leather patch whose writing cannot be read is part of a "
+            "garment and does NOT count as text. A caption, a printed or overlaid word, a product name or a "
+            "brand name that can be read DOES count as text."
+        ),
         verticals=("clothing",),
         keywords=("baju", "kurung", "kebaya", "hijab", "tudung", "fesyen", "fashion", "pakaian", "apparel", "clothing", "garment", "streetwear", "butik", "boutique", "t-shirt", "jersey"),
     ),
@@ -302,6 +318,71 @@ def with_negative(prompt: str) -> str:
     return f"{text}, {NEGATIVE_PROMPT}"
 
 
+#: Malay garment words → what to draw. GLM-Image does not know "Kebaya
+#: Labuh" as a thing, so it wrote the words on the picture as a caption;
+#: given the garment in plain picture words it draws it. Longest first.
+_GARMENT_WORDS: Tuple[Tuple[str, str], ...] = (
+    ("baju kurung moden", "modern long tunic with a matching long skirt"),
+    ("baju kurung kedah", "loose hip-length tunic with a matching long skirt"),
+    ("baju kurung", "long-sleeved long tunic with a matching long skirt"),
+    ("baju melayu", "men's long-sleeved tunic with matching trousers"),
+    ("kebaya labuh", "long fitted long-sleeved blouse with a front opening and a long skirt"),
+    ("baju kebaya", "fitted long-sleeved blouse with a front opening and a long skirt"),
+    ("kebaya", "fitted long-sleeved blouse with a front opening and a long skirt"),
+    ("kurung", "long-sleeved long tunic with a matching long skirt"),
+    ("jubah", "long loose ankle-length robe dress"),
+    ("telekung", "white prayer garment set"),
+    ("tudung bawal", "square headscarf"), ("tudung sarung", "slip-on headscarf"), ("tudung", "headscarf"),
+    ("selendang", "long shawl"), ("kain batik", "batik-patterned cloth"), ("kain pelikat", "checked sarong"),
+    ("kain sarung", "sarong"), ("kain ela", "bolt of cloth"), ("songket", "gold-thread brocade"), ("sampin", "brocade waist cloth"),
+    ("songkok", "black velvet cap"), ("kemeja-t", "t-shirt"), ("baju t", "t-shirt"), ("kemeja", "button-up shirt"),
+    ("seluar pendek", "shorts"), ("seluar", "trousers"), ("jaket", "jacket"), ("blaus", "blouse"), ("gaun", "dress"),
+    ("baju raya", "festive outfit"), ("baju", "top"), ("kasut", "shoes"), ("tali pinggang", "belt"), ("stokin", "socks"),
+    ("lengan panjang", "long-sleeved"), ("lengan pendek", "short-sleeved"), ("kanak-kanak", "children's"), ("budak", "children's"),
+    ("lelaki", "men's"), ("wanita", "women's"), ("perempuan", "women's"), ("labuh", "long"), ("moden", "modern"),
+    ("harian", "everyday"), ("sutera", "silk"), ("kapas", "cotton"), ("corak", "patterned"), ("bunga", "floral"),
+    ("merah jambu", "pink"), ("hitam", "black"), ("putih", "white"), ("merah", "red"), ("biru", "blue"), ("hijau", "green"),
+    ("kuning", "yellow"), ("kelabu", "grey"), ("coklat", "brown"), ("krim", "cream"), ("ungu", "purple"),
+)
+_GARMENT_RE = re.compile(
+    r"(?<![\w-])(?:" + "|".join(re.escape(k) for k, _ in sorted(_GARMENT_WORDS, key=lambda kv: -len(kv[0]))) + r")(?![\w-])",
+    re.IGNORECASE,
+)
+_GARMENT_MAP = {k: v for k, v in _GARMENT_WORDS}
+
+
+def garment_words(text: Optional[str]) -> str:
+    """A clothing item's name in words the image model can draw."""
+    return _GARMENT_RE.sub(lambda m: _GARMENT_MAP[m.group(0).lower()], str(text or ""))
+
+
+_COPULA_RE = re.compile(r"^(?:ialah|adalah|merupakan|is|are)\b[\s,:;-]*", re.IGNORECASE)
+
+
+def without_business_name(context: Optional[str], business_name: Optional[str]) -> str:
+    """The business context of an image prompt with the shop's own name
+    taken out. GLM-Image letters a proper name it is given across the
+    picture ("BUTTIK BENANG DEMO" over a kebaya), the text check rejects
+    the picture, and the page loses its photograph. What the business
+    sells is what the image needs; its name is HTML, never pixels."""
+    text = re.sub(r"\s+", " ", str(context or "")).strip()
+    name = re.sub(r"\s+", " ", str(business_name or "")).strip()
+    if not text or not name:
+        return text
+    text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" ,;:.-")
+    return _COPULA_RE.sub("", text).strip(" ,;:.-")
+
+
+def plain_hero_prompt(subject: ImageSubject) -> str:
+    """Last attempt at a hero photograph: the category's own scene and
+    nothing else. No item names and no business text, the two things the
+    model turns into captions."""
+    return with_negative(
+        f"{subject.hero_clause}, simple composition, plain surfaces, nothing written or printed anywhere"
+    )
+
+
 def lock_prompt(
     kind: str,
     subject: ImageSubject,
@@ -316,9 +397,11 @@ def lock_prompt(
     if kind == "hero":
         body = subject.hero_clause
     else:
-        body = subject.item_clause.format(item=scrub_brands((item or "the service").strip()) or "the service")
+        named = scrub_brands((item or "the service").strip()) or "the service"
+        body = subject.item_clause.format(item=garment_words(named) if subject.key == "clothing" else named)
     if context:
-        body = f"{body}, for the business: {scrub_brands(scrub_fnb_wording(context))}"
+        context = scrub_brands(scrub_fnb_wording(context))
+        body = f"{body}, for the business: {garment_words(context) if subject.key == 'clothing' else context}"
     if extra:
         body = f"{body}, {extra.strip().rstrip(',')}"
     return with_negative(scrub_fnb_wording(body))

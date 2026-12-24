@@ -55,7 +55,7 @@ class VisionVerdict:
         }
 
 
-def build_messages(image_url: str, category_label: str) -> List[Dict[str, Any]]:
+def build_messages(image_url: str, category_label: str, note: str = "") -> List[Dict[str, Any]]:
     system = (
         "You are a strict image QA reviewer for a small-business website builder. Answer each question "
         "about the image with true or false. Be strict: any readable letters, digits, words or a logo "
@@ -68,6 +68,8 @@ def build_messages(image_url: str, category_label: str) -> List[Dict[str, Any]]:
         "has_food — does it contain food or drink? has_face — does it show a person's face? "
         "matches_category — is the subject clearly the category above?"
     )
+    if note and note.strip():
+        text += f"\nFor this category: {note.strip()}"
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": [
@@ -127,11 +129,12 @@ async def check_image(
     category_label: str,
     *,
     call_model: Callable[[List[Dict[str, Any]]], Awaitable[Optional[str]]],
+    note: str = "",
 ) -> VisionVerdict:
     """Run the rubric. A model failure never blocks an image: the verdict
     comes back ``checked=False`` and passes."""
     try:
-        raw = await call_model(build_messages(image_url, category_label))
+        raw = await call_model(build_messages(image_url, category_label, note))
     except Exception as err:
         logger.warning(f"👁️ Vision check call failed: {err}")
         raw = None

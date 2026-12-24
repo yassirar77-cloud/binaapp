@@ -741,7 +741,13 @@ THREAD_CSS = """
 .bs-hero[data-hero="split"] .bs-hero-figure::before{background:var(--primary-color);transform:translateZ(-70px) rotate(calc(-8deg + var(--mx) * -3deg))}
 .bs-hero[data-hero="split"] .bs-hero-figure::after{background:var(--accent-fill);transform:translateZ(-35px) rotate(calc(5deg + var(--mx) * 3deg))}
 .bs-hero[data-hero="split"] .bs-ai-label{right:1.2rem;top:1.2rem}
-.bs-hero-card{outline:1.5px dashed var(--line-strong);outline-offset:-.45rem}
+/* no photograph: the card of items is the top piece of cloth, the two coloured ones under it */
+.bs-hero-card{position:relative;background:var(--surface-color);border:0;border-radius:var(--radius);padding:.6rem 1.6rem 1.3rem;outline:1.5px dashed var(--line-strong);outline-offset:-.45rem;transform-style:preserve-3d;transform:perspective(1200px) rotateX(calc(var(--my) * -3deg)) rotateY(calc(var(--mx) * 5deg))}
+.bs-hero-card::before,.bs-hero-card::after{content:"";display:block;position:absolute;inset:0;border-radius:var(--radius);pointer-events:none;outline:2px dashed var(--bg-color);outline-offset:-.8rem}
+.bs-hero-card::before{background:var(--primary-color);transform:translateZ(-70px) translate(-1.1rem,1.5rem) rotate(calc(-4deg + var(--mx) * -2deg))}
+.bs-hero-card::after{background:var(--accent-fill);transform:translateZ(-35px) translate(1.2rem,-1.1rem) rotate(calc(3deg + var(--mx) * 2deg))}
+.bs-hero.bs-hero-solid .bs-wrap.bs-has-card{padding-bottom:clamp(4.5rem,8vw,6rem)}
+.bs-hero.bs-hero-solid .bs-hero-card{margin-top:1.6rem}
 /* the thread comes down the margin from one section to the next, a button at every heading */
 .bs-section{position:relative}
 .bs-section::before{content:"";position:absolute;left:calc(var(--gutter) * .42);top:0;bottom:0;border-left:2px dashed var(--line-strong);pointer-events:none}

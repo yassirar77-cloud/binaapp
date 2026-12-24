@@ -366,9 +366,11 @@ class TestBusinessContextInPrompts:
     @pytest.mark.asyncio
     async def test_autofill_prompts_include_business_context_end_to_end(self, service):
         """Every prompt _autofill_missing_images sends to the image
-        provider — hero AND all 4 product cards — must contain the business
-        name and description, even when the card names are the generic
-        retail fallbacks that caused the gogoo bug."""
+        provider — hero AND all 4 product cards — must contain what the
+        business sells (its description), even when the card names are the
+        generic retail fallbacks that caused the gogoo bug. The shop's NAME
+        stays out: the image model lettered it across the pictures of a
+        clothing shop and the text check dropped them."""
         from app.models.schemas import WebsiteGenerationRequest, Language
 
         request = WebsiteGenerationRequest(
@@ -403,7 +405,7 @@ class TestBusinessContextInPrompts:
         assert count == 5  # hero + 4 cards
         assert len(sent_prompts) == 5
         for prompt in sent_prompts:
-            assert PHONE_SHOP_NAME.lower() in prompt.lower(), f"business name missing: {prompt}"
+            assert PHONE_SHOP_NAME.lower() not in prompt.lower(), f"business name in an image prompt: {prompt}"
             assert "jual smartphone" in prompt, f"description missing: {prompt}"
             assert NO_TEXT_SUFFIX in prompt
 
