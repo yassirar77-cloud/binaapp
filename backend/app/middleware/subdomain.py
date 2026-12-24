@@ -138,7 +138,27 @@ def _page_etag(html_content: str) -> str:
     return '"' + hashlib.sha1(html_content.encode("utf-8")).hexdigest()[:20] + '"'
 
 
-def _page_response(html_content: str, request: Optional[Request], website_id: Optional[str]) -> Response:
+NOINDEX_HEADER = "noindex, nofollow"
+_NOINDEX_META = '<meta name="robots" content="noindex,nofollow">'
+_ROBOTS_META_RE = re.compile(r"""<meta\b[^>]*\bname\s*=\s*["']?robots["']?[^>]*>""", re.IGNORECASE)
+_HEAD_OPEN_RE = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+
+
+def _inject_noindex_meta(html_content: str) -> str:
+    """Tell search engines to drop this page (websites.noindex, migration
+    078). Any robots tag the page already has is replaced, so the page never
+    says "index" and "noindex" at once. The site itself is untouched: the
+    stored HTML is not changed and visitors see the same page."""
+    html_content = _ROBOTS_META_RE.sub("", html_content)
+    match = _HEAD_OPEN_RE.search(html_content)
+    if match:
+        return html_content[:match.end()] + _NOINDEX_META + html_content[match.end():]
+    return _NOINDEX_META + html_content
+
+
+def _page_response(
+    html_content: str, request: Optional[Request], website_id: Optional[str], noindex: bool = False
+) -> Response:
     """The site's HTML with freshness headers that let edits show at once.
 
     Merchant sites are served ``Cache-Control: no-cache`` + ``ETag``: the
@@ -154,6 +174,9 @@ def _page_response(html_content: str, request: Optional[Request], website_id: Op
         "Cache-Control": "no-cache" if website_id else "public, max-age=3600",
         "ETag": etag,
     }
+    if noindex:
+        # Sent on the 304 too: a crawler that revalidates must still be told.
+        headers["X-Robots-Tag"] = NOINDEX_HEADER
     if request is not None:
         # The app's Export/Copy buttons fetch the page AS SERVED from here —
         # the one copy that carries every serve-time change — and a
@@ -317,30 +340,34 @@ async def get_subdomain(request: Request) -> Optional[str]:
     return parts[0] if parts else None
 
 
+#: Optional websites columns, newest first, with the migration that adds
+#: each. The lookup asks for all of them and drops one at a time when the
+#: database says it does not exist yet, so the code can ship before (or
+#: without) the migration and a site is never unservable because of it.
+_OPTIONAL_SITE_COLUMNS = (("noindex", "078"), ("site_domain", "061"))
+
+
 async def _lookup_website_row(supabase, subdomain: str) -> list:
-    """websites row for ``subdomain`` incl. site_domain; retries without the
-    column when migration 061 has not been applied yet."""
-    try:
-        res = await run_in_threadpool(
-            supabase.table("websites")
-            .select("id, user_id, name, site_domain")
-            .eq("subdomain", subdomain)
-            .limit(1)
-            .execute
-        )
-        return res.data or []
-    except Exception as e:
-        if "site_domain" not in str(e):
-            raise
-        logger.warning(f"[Subdomain] site_domain column missing (apply migration 061): {e}")
-        res = await run_in_threadpool(
-            supabase.table("websites")
-            .select("id, user_id, name")
-            .eq("subdomain", subdomain)
-            .limit(1)
-            .execute
-        )
-        return res.data or []
+    """websites row for ``subdomain`` incl. site_domain and noindex; retries
+    without a column when its migration (061, 078) has not been applied."""
+    optional = [name for name, _ in _OPTIONAL_SITE_COLUMNS]
+    while True:
+        try:
+            res = await run_in_threadpool(
+                supabase.table("websites")
+                .select(", ".join(["id", "user_id", "name"] + [c for c in ("site_domain", "noindex") if c in optional]))
+                .eq("subdomain", subdomain)
+                .limit(1)
+                .execute
+            )
+            return res.data or []
+        except Exception as e:
+            missing = next((name for name in optional if name in str(e)), None)
+            if missing is None:
+                raise
+            migration = dict(_OPTIONAL_SITE_COLUMNS)[missing]
+            logger.warning(f"[Subdomain] {missing} column missing (apply migration {migration}): {e}")
+            optional.remove(missing)
 
 
 def _get_supabase_client():
@@ -674,24 +701,31 @@ def _inject_social_meta(html_content: str, subdomain: str) -> str:
     return html_content.replace("</head>", block + "</head>", 1)
 
 
-def _seo_file_response(path: str, subdomain: str, html: str = "", indexable: bool = True):
+def _seo_file_response(path: str, subdomain: str, html: str = "", indexable: bool = True, noindex: bool = False):
     """robots.txt / sitemap.xml for a subdomain. See services/site_seo_files.py.
 
     `indexable=False` (locked site, plan downgrade) emits a full disallow and
     an empty sitemap so a temporary error page can never get indexed.
+
+    `noindex=True` (websites.noindex) is different: the page is still served
+    and carries its own "noindex", which a crawler only obeys if it is
+    allowed to fetch the page. So robots.txt keeps crawling open, advertises
+    no sitemap, and the sitemap lists nothing.
     """
     from app.services.site_seo_files import build_robots_txt, build_sitemap_xml
 
     site_url = _build_published_url(subdomain)
     headers = {"Cache-Control": "public, max-age=3600"}
+    if noindex:
+        headers["X-Robots-Tag"] = NOINDEX_HEADER
 
     if path == "/robots.txt":
         return PlainTextResponse(
-            content=build_robots_txt(site_url, allow_indexing=indexable),
+            content=build_robots_txt("" if noindex else site_url, allow_indexing=indexable),
             headers=headers,
         )
 
-    if indexable:
+    if indexable and not noindex:
         body = build_sitemap_xml(site_url, html)
     else:
         # A locked/downgraded site advertises nothing at all.
@@ -1204,6 +1238,7 @@ async def subdomain_middleware(request: Request, call_next):
         owner_id = None
         website_name = None
         site_domain = None
+        noindex = False
         business_type = "food"
         language = "ms"
         should_try_recovery = False
@@ -1215,6 +1250,7 @@ async def subdomain_middleware(request: Request, call_next):
             owner_id = cached_site.get("user_id")
             website_name = cached_site.get("name")
             site_domain = cached_site.get("site_domain")
+            noindex = bool(cached_site.get("noindex"))
         else:
             supabase = _get_supabase_client()
 
@@ -1233,6 +1269,7 @@ async def subdomain_middleware(request: Request, call_next):
                         owner_id = website_data.get("user_id")
                         website_name = website_data.get("name")
                         site_domain = website_data.get("site_domain")
+                        noindex = bool(website_data.get("noindex"))
                         logger.info(f"[Subdomain] Found website_id {website_id} for {subdomain}")
                         # Positive results only — a missing site must stay
                         # uncached so a fresh publish is visible immediately.
@@ -1244,6 +1281,7 @@ async def subdomain_middleware(request: Request, call_next):
                                 "user_id": owner_id,
                                 "name": website_name,
                                 "site_domain": site_domain,
+                                "noindex": noindex,
                             },
                         )
                     else:
@@ -1381,7 +1419,7 @@ async def subdomain_middleware(request: Request, call_next):
         # fetched — the in-page anchors ARE the structure of a one-pager, so a
         # sitemap can never advertise a section the site does not have.
         if is_seo_file:
-            return _seo_file_response(path, subdomain, html=html_content, indexable=True)
+            return _seo_file_response(path, subdomain, html=html_content, indexable=True, noindex=noindex)
 
         # STEP 2.8: the site's Open Graph image, rendered from the page we
         # just fetched (name, palette, meta description) — nothing extra.
@@ -1408,7 +1446,12 @@ async def subdomain_middleware(request: Request, call_next):
         from app.services.attribution_links import tag_binaapp_links
         html_content = tag_binaapp_links(html_content, subdomain)
 
-        return _page_response(html_content, request, website_id)
+        # STEP 3.8: a site its owner (or the operator) has hidden from search
+        # engines says so in the page and in the response header.
+        if noindex:
+            html_content = _inject_noindex_meta(html_content)
+
+        return _page_response(html_content, request, website_id, noindex=noindex)
 
     except Exception as e:
         # CRITICAL: This outermost catch prevents the middleware from crashing
