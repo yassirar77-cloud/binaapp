@@ -205,8 +205,13 @@ def is_set_category(category: str) -> bool:
     return bool(_SET_CATEGORY_RE.search(str(category or "")))
 
 
-def image_priority(items: Sequence[MenuItemSpec]) -> List[MenuItemSpec]:
+def image_priority(items: Sequence[MenuItemSpec], *, food: bool = True) -> List[MenuItemSpec]:
     """Items that may carry a photo, most deserving first.
+
+    ``food=False`` (a shop, a salon): every item may carry one, in the
+    merchant's own order. The text-only headings and the ranking are a
+    menu's (a boutique's "Kanak-kanak" is a rack of children's clothes,
+    not a kids' menu; a laundry's dearest service is not its signature).
 
     Drinks, kids' items and add-ons are excluded (unless the whole menu is
     such items — a drinks-only kiosk still gets photos). EVERY item in the
@@ -215,6 +220,8 @@ def image_priority(items: Sequence[MenuItemSpec]) -> List[MenuItemSpec]:
     it, signature items lead, then "Set" names, then prices above the
     median; menu order breaks ties."""
     items = list(items)
+    if not food:
+        return items
     eligible = [it for it in items if not text_only_category(it.category)] or items
     if not eligible:
         return []
@@ -259,7 +266,7 @@ def _is_set_item(it: MenuItemSpec) -> bool:
     )
 
 
-def photo_plan(items: Sequence[MenuItemSpec], n: int) -> List[MenuItemSpec]:
+def photo_plan(items: Sequence[MenuItemSpec], n: int, *, food: bool = True) -> List[MenuItemSpec]:
     """Which items get the ``n`` AI photos, in the order to make them.
 
     1. Every "Set …" item first: at a set-meal shop the sets ARE the product
@@ -276,10 +283,10 @@ def photo_plan(items: Sequence[MenuItemSpec], n: int) -> List[MenuItemSpec]:
     add-ons stay text-only."""
     if n <= 0:
         return []
-    ranked = image_priority(items)
+    ranked = image_priority(items, food=food)
     if not ranked:
         return []
-    plan: List[MenuItemSpec] = [it for it in ranked if _is_set_item(it)][:n]
+    plan: List[MenuItemSpec] = [it for it in ranked if _is_set_item(it)][:n] if food else []
     taken = {id(it) for it in plan}
     groups: Dict[str, List[MenuItemSpec]] = {}
     for it in items:  # categories in the merchant's menu order
@@ -304,6 +311,7 @@ def attach_item_images(
     *,
     budget: Optional[int] = None,
     ai_urls: Iterable[str] = (),
+    food: bool = True,
 ) -> Tuple[List[MenuItemSpec], int]:
     """Give items the photos generated or uploaded for them.
 
@@ -315,7 +323,7 @@ def attach_item_images(
     from dataclasses import replace as _replace
     _ai_keys = {_url_key(u) for u in ai_urls if u}
     out = list(items)
-    eligible = {it.key for it in image_priority(out)}
+    eligible = {it.key for it in image_priority(out, food=food)}
     index = {it.key: i for i, it in enumerate(out)}
     attached = 0
     for name, url in images:
