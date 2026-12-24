@@ -109,9 +109,9 @@ function LoginPageContent() {
       </div>
 
       {/* Trust line */}
-      <div className="flex justify-center gap-6 mt-7 font-geist-mono text-[11px] text-ink-400 tracking-[.06em]">
+      <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 mt-7 font-geist-mono text-[11px] text-ink-400 tracking-[.06em]">
         <span>✓ PERCUMA UNTUK BERMULA</span>
-        <span>✓ AI BINA DALAM 60 SAAT</span>
+        <span>✓ AI BINA DALAM BEBERAPA MINIT</span>
       </div>
     </AuthLayout>
   )

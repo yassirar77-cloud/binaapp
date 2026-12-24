@@ -63,7 +63,7 @@ export default function ReferralsPage() {
 
   // The link carries the code, so the friend does not have to type it.
   const shareText = (link: string) =>
-    `Saya guna BinaApp untuk website kedai saya. Bina website kedai anda dalam 60 saat, cuba percuma. Daftar guna link ini dan dapat RM5 BinaCredit: ${link}`
+    `Saya guna BinaApp untuk website kedai saya. Bina website kedai anda dalam beberapa minit, cuba percuma. Daftar guna link ini dan dapat RM5 BinaCredit: ${link}`
 
   const copyLink = () => {
     if (stats?.code) {

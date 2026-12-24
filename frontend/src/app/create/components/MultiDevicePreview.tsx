@@ -6,30 +6,39 @@
 'use client'
 
 import { Monitor, Tablet, Smartphone } from 'lucide-react'
+import type { DevicePreviewLabels } from './DevicePreview'
 
 interface MultiDevicePreviewProps {
   htmlContent: string
   title?: string
+  labels?: Pick<DevicePreviewLabels, 'mobile' | 'tablet' | 'desktop' | 'allDevices'>
 }
 
-export default function MultiDevicePreview({ htmlContent, title = "Multi-Device Preview" }: MultiDevicePreviewProps) {
+export default function MultiDevicePreview({
+  htmlContent,
+  title = 'Pratonton semua peranti',
+  labels = { mobile: 'Telefon', tablet: 'Tablet', desktop: 'Komputer', allDevices: 'Paparan pada semua peranti' },
+}: MultiDevicePreviewProps) {
   const devices = [
     {
-      name: 'Mobile',
+      id: 'mobile',
+      name: labels.mobile,
       icon: Smartphone,
       width: 375,
       height: 667,
       scale: 0.35
     },
     {
-      name: 'Tablet',
+      id: 'tablet',
+      name: labels.tablet,
       icon: Tablet,
       width: 768,
       height: 1024,
       scale: 0.28
     },
     {
-      name: 'Desktop',
+      id: 'desktop',
+      name: labels.desktop,
       icon: Monitor,
       width: 1920,
       height: 1080,
@@ -51,7 +60,7 @@ export default function MultiDevicePreview({ htmlContent, title = "Multi-Device 
             const DeviceIcon = device.icon
 
             return (
-              <div key={device.name} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+              <div key={device.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                 {/* Device Label */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
                   <DeviceIcon size={16} style={{ color: '#86869A' }} />
@@ -71,18 +80,18 @@ export default function MultiDevicePreview({ htmlContent, title = "Multi-Device 
                     transition: 'transform 200ms',
                   }}
                 >
-                  {device.name === 'Mobile' && (
+                  {device.id === 'mobile' && (
                     <div style={{ position: 'absolute', top: 0, left: '50%', transform: 'translateX(-50%)', width: '33%', height: 24, background: '#000', borderRadius: '0 0 16px 16px', zIndex: 10 }} />
                   )}
                   <div style={{ position: 'absolute', inset: 8, background: '#fff', borderRadius: 16, overflow: 'hidden' }}>
                     <iframe
                       srcDoc={htmlContent}
                       style={{ width: device.width, height: device.height, border: 0, pointerEvents: 'none' }}
-                      title={`${device.name} Preview`}
+                      title={device.name}
                       sandbox="allow-same-origin"
                     />
                   </div>
-                  {device.name === 'Mobile' && (
+                  {device.id === 'mobile' && (
                     <div style={{ position: 'absolute', bottom: 4, left: '50%', transform: 'translateX(-50%)', width: 48, height: 48, borderRadius: '50%', border: '2px solid #333' }} />
                   )}
                 </div>
@@ -94,7 +103,7 @@ export default function MultiDevicePreview({ htmlContent, title = "Multi-Device 
 
       {/* Footer */}
       <div style={{ background: '#0A0A14', padding: '12px 20px', borderTop: '1px solid rgba(255,255,255,.04)', textAlign: 'center' }}>
-        <span style={{ fontSize: 13, color: '#5A5A6E' }}>Viewing across all devices - Perfect for testing responsive design</span>
+        <span style={{ fontSize: 13, color: '#5A5A6E' }}>{labels.allDevices}</span>
       </div>
     </div>
   )

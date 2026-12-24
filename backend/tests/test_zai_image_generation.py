@@ -27,6 +27,7 @@ import pytest
 
 from app.models.schemas import WebsiteGenerationRequest
 from app.services import ai_service as ai_service_module
+from app.services import image_subjects
 from app.services.ai_service import AIService
 
 
@@ -1012,21 +1013,19 @@ class TestAutofillMissingImages:
         prompts = [c.args[0] for c in autofill_service._generate_image.await_args_list]
         hero_prompt, item_prompts = prompts[0], prompts[1:]
 
-        # The work itself is the subject, framed artistically (silhouettes/
-        # details/venue) rather than close-up faces...
-        assert "Wedding Photography" in item_prompts[0]
-        assert "Portrait Session" in item_prompts[1]
-        for p in item_prompts:
-            assert "silhouette" in p.lower()
-            assert "silhouette" in p.lower()
-        assert "silhouette" in hero_prompt.lower()
-        # ...and never the studio, equipment, or empty premises.
+        # What a photographer's page shows without faces: camera and lens,
+        # a printed album, wedding details, a decorated venue. The package
+        # names stay out of the prompt ("Wedding Photography" drew a couple's
+        # faces every time, and the check refused all of them).
+        assert len(item_prompts) == 2 and len(set(item_prompts)) == 2
         for p in prompts:
-            low = p.lower()
-            assert "studio" not in low
-            assert "equipment" not in low
-            assert "storefront" not in low
-            assert "interior" not in low
+            body = p[: -len(image_subjects.NEGATIVE_PROMPT)].lower()
+            assert "no people" in body
+            assert "wedding photography" not in body and "portrait session" not in body
+            assert "couple" not in body and "bride" not in body and "silhouette" not in body
+            assert "storefront" not in body
+        assert "camera" in item_prompts[0].lower() and "album" in item_prompts[1].lower()
+        assert "venue" in hero_prompt.lower()
 
     async def test_service_prompts_use_item_name_as_subject(self, autofill_service, monkeypatch):
         monkeypatch.setattr(autofill_service, "_is_food_business", lambda description: False)
@@ -1039,11 +1038,10 @@ class TestAutofillMissingImages:
         await autofill_service._autofill_missing_images(request, image_urls, None)
 
         calls = autofill_service._generate_image.await_args_list
-        # The named service is the subject, shown being performed.
+        # An air-cond service is drawn as an air-conditioner being serviced
+        # (it used to be drawn as a car workshop), with nobody in frame.
         item_prompt = calls[1].args[0]
-        assert item_prompt.startswith("Servis Penghawa Dingin")
-        # Round 2: the named service leads, the trade's tools are the subject,
-        # nobody is in frame.
+        assert "air-conditioner" in item_prompt and "car" not in item_prompt.split("no text")[0].lower().split()
         assert "no people's faces" in item_prompt
         # Services hero shows the specialist at work — not empty premises.
         hero_prompt = calls[0].args[0]

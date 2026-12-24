@@ -8,6 +8,7 @@ import { promptDialog } from '@/components/ui/popups'
 import AdminStatCard from '@/components/admin/AdminStatCard'
 import EscalatedDisputeCard from '@/components/admin/EscalatedDisputeCard'
 import ChatViewer from '@/components/admin/ChatViewer'
+import FunnelPanel from '@/components/admin/FunnelPanel'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
 
@@ -126,7 +127,7 @@ const OWNER_CATEGORY_LABELS: Record<string, string> = {
   other: 'Lain-lain',
 }
 
-type ActiveTab = 'overview' | 'disputes' | 'owner_complaints' | 'chats' | 'restaurants' | 'monitor'
+type ActiveTab = 'overview' | 'disputes' | 'owner_complaints' | 'chats' | 'restaurants' | 'monitor' | 'funnel'
 
 export default function AdminPage() {
   const router = useRouter()
@@ -436,6 +437,7 @@ export default function AdminPage() {
     { key: 'chats', label: `Chat (${stats?.escalated_chats || 0})` },
     { key: 'restaurants', label: 'Restoran' },
     { key: 'monitor', label: `Monitor (${stats?.monitor_events_unacknowledged || 0})` },
+    { key: 'funnel', label: 'Corong' },
   ]
 
   return (
@@ -863,6 +865,9 @@ export default function AdminPage() {
         )}
 
         {/* Monitor Events */}
+        {/* Signup → publish funnel (anonymous daily counts) */}
+        {activeTab === 'funnel' && <FunnelPanel apiFetch={apiFetch} />}
+
         {activeTab === 'monitor' && (
           <div className="space-y-3">
             <h2 className="text-base font-semibold text-gray-700">Suapan Monitor Platform</h2>

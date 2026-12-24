@@ -285,6 +285,60 @@ def check_concurrency(identity: Identity, processing_jobs: int, *, is_admin: boo
     return Decision(False, "too_many_running", 60, CONCURRENT_MESSAGE.format(n=processing_jobs), 429)
 
 
+def _brief_key(payload: Any) -> Tuple[str, str]:
+    """What makes two requests the same brief: the business name and the
+    story, ignoring case and spacing."""
+    import json as _json
+    import re as _re
+    if isinstance(payload, str):
+        try:
+            payload = _json.loads(payload)
+        except Exception:
+            payload = {}
+    payload = payload if isinstance(payload, dict) else {}
+    squash = lambda v: _re.sub(r"\s+", " ", str(v or "")).strip().lower()  # noqa: E731
+    return (
+        squash(payload.get("business_name")),
+        squash(payload.get("description") or payload.get("business_description")),
+    )
+
+
+def same_brief(stored_payload: Any, body: Any) -> bool:
+    """True when ``body`` asks for the site ``stored_payload`` asked for
+    (a double click, a retry of the same request). A job stored without
+    its brief cannot be told apart and counts as the same."""
+    stored = _brief_key(stored_payload)
+    if not any(stored):
+        return True
+    return stored == _brief_key(body)
+
+
+def brief_name(stored_payload: Any) -> str:
+    import json as _json
+    if isinstance(stored_payload, str):
+        try:
+            stored_payload = _json.loads(stored_payload)
+        except Exception:
+            stored_payload = {}
+    name = (stored_payload or {}).get("business_name") if isinstance(stored_payload, dict) else ""
+    return str(name or "").strip()[:80]
+
+
+def still_building_message(language: str, first_name: str = "") -> str:
+    """Said to a merchant who starts a different site while one is still
+    being built."""
+    name = f' "{first_name}"' if first_name else ""
+    if str(language or "ms").lower().startswith("en"):
+        return (
+            f"One site{name} is still being built. Please wait for it to finish, "
+            "then start the next one. Your new details have not been used yet."
+        )
+    return (
+        f"Satu laman{name} masih sedang dibina. Sila tunggu sehingga ia siap, "
+        "kemudian mulakan laman seterusnya. Butiran baharu anda belum digunakan."
+    )
+
+
 def count_processing_jobs(supabase: Any, user_id: str, *, stale_seconds: int = 1800) -> int:
     """Jobs of this user still 'processing' and touched within
     ``stale_seconds`` (a row abandoned by a dead worker does not lock the

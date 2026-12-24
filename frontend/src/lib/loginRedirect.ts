@@ -21,3 +21,17 @@ export function loginPath(page: string): string {
   const target = safeRedirectTarget(page)
   return target ? `/login?redirect=${encodeURIComponent(target)}` : '/login'
 }
+
+/**
+ * Where a new merchant lands once their email is verified (or right after
+ * signing up, when no verification is asked for): the page where a site is
+ * built. It used to be the dashboard — an empty screen with a menu, one
+ * more step between a new account and its first site. In December 18
+ * people verified and 1 built.
+ */
+export const NEW_ACCOUNT_LANDING = '/create'
+
+/** After verification: back to the page that asked for it, else /create. */
+export function afterVerifyPath(redirect: string | null | undefined): string {
+  return safeRedirectTarget(redirect) || NEW_ACCOUNT_LANDING
+}

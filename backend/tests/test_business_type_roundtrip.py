@@ -59,6 +59,8 @@ def _empty_select_mock():
 class TestEndpointHandsTheVerticalToTheTask:
 
     def _post(self, client, body):
+        # A brief needs a way to reach the business (contact_method_required).
+        body = {"whatsapp_number": "0126973105", **body}
         captured = {}
 
         def _fake_task(*args, **kwargs):

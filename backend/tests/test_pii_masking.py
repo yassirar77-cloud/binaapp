@@ -193,6 +193,7 @@ CLEANED_FILES = [
     "app/api/v1/endpoints/menu_delivery.py",
     "app/api/v1/endpoints/wishes.py",
     "app/utils/whatsapp.py",
+    "app/main.py",
 ]
 
 _LOG_CALL = re.compile(r"\b(?:logger\.(?:trace|debug|info|success|warning|error|critical|exception)|print)\(")

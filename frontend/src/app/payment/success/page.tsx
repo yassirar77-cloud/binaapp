@@ -3,6 +3,7 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { getStoredToken, getApiAuthToken, supabase, refreshToken, isTokenExpired } from '@/lib/supabase';
+import { trackFunnel } from '@/lib/funnel';
 import './PaymentSuccess.css';
 
 // Constants
@@ -13,6 +14,11 @@ function PaymentSuccessContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const [status, setStatus] = useState('checking');
+  // Funnel count only (no amount, no bill, no account). The payment itself
+  // is confirmed by the server callback, which this does not touch.
+  useEffect(() => {
+    if (status === 'success') trackFunnel('payment_success')
+  }, [status]);
   const [message, setMessage] = useState('Memeriksa pembayaran...');
 
   useEffect(() => {

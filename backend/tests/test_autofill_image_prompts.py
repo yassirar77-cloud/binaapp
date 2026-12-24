@@ -185,12 +185,17 @@ class TestServiceSubjectsAndCardNames:
         assert "product shot" not in prompt
 
     def test_services_item_prompt_subject_is_the_service(self, service):
+        # A service the salon has a scene for is drawn as the things that
+        # tell it apart: haircut, keratin and colour used to come back as
+        # the same chair in the same room.
         prompt = service._autofill_item_prompt("services", "Pewarnaan Rambut", "salon")
-        assert prompt.startswith("Pewarnaan Rambut")
-        # Round 2: the subject clause leads (salon chair / mirror / tools) and
-        # nobody is in frame — the universal negative forbids faces.
-        assert "salon" in prompt.lower() and "no people's faces" in prompt
-        assert "salon" in prompt
+        assert "hair colour mixing bowl" in prompt and "no people's faces" in prompt
+        cut = service._autofill_item_prompt("services", "Potong Rambut", "salon")
+        keratin = service._autofill_item_prompt("services", "Rawatan Keratin", "salon")
+        assert len({prompt, cut, keratin}) == 3 and "scissors" in cut and "keratin" not in cut.lower()
+        # A service it has no scene for keeps its name and the salon clause.
+        other = service._autofill_item_prompt("services", "Pakej Pengantin", "salon")
+        assert other.startswith("Pakej Pengantin") and "salon" in other.lower()
         # Not the retail product-shot template.
         assert "product photography" not in prompt
         assert "commercial product shot" not in prompt
@@ -419,17 +424,26 @@ class TestBusinessContextInPrompts:
 # ---------------------------------------------------------------------------
 
 class TestCoupleCompositionPolicy:
-    def test_creative_hero_prompt_pins_opposite_gender_couple(self, service):
+    def test_creative_hero_prompt_draws_no_people_unless_the_merchant_asks(self, service):
+        # A photographer's own prompts draw no people at all: the couple
+        # they used to draw came back with faces, and the check refused
+        # every one (job ea5fff8d, five of five).
         prompt = service._autofill_hero_prompt("creative", "wedding photographer")
-        assert "silhouette" in prompt
-        assert "opposite-gender couple" in prompt
+        assert "no people" in prompt and "couple" not in prompt.split("no people")[0]
+        # The merchant's own hero picture may have a couple in it: the
+        # composition policy still rides with it.
+        own = service._autofill_hero_prompt(
+            "creative", "wedding photographer", merchant_prompt="pengantin di tepi pantai waktu senja",
+        )
+        assert "silhouette" in own and "opposite-gender couple" in own
 
-    def test_creative_item_prompt_pins_opposite_gender_couple(self, service):
+    def test_creative_item_prompt_draws_no_people(self, service):
         prompt = service._autofill_item_prompt(
             "creative", "Wedding Photography", "wedding photographer"
         )
-        assert "silhouette" in prompt
-        assert "opposite-gender couple" in prompt
+        from app.services import image_subjects
+        body = prompt[: -len(image_subjects.NEGATIVE_PROMPT)]
+        assert "no people" in body and "couple" not in body.lower() and "Wedding Photography" not in body
 
     def test_negative_prompt_excludes_same_gender_couples(self, service):
         neg = service._IMAGE_NEGATIVE_PROMPT

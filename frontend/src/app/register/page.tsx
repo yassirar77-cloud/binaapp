@@ -13,7 +13,7 @@ import toast from 'react-hot-toast'
 import AuthLayout from '@/components/auth/AuthLayout'
 import AuthLogo from '@/components/auth/AuthLogo'
 import AuthInput from '@/components/auth/AuthInput'
-import { safeRedirectTarget } from '@/lib/loginRedirect'
+import { afterVerifyPath, safeRedirectTarget } from '@/lib/loginRedirect'
 
 function RegisterPageContent() {
   const router = useRouter()
@@ -76,10 +76,9 @@ function RegisterPageContent() {
         params.set('email', formData.email)
         if (redirectUrl) params.set('redirect', redirectUrl)
         router.push(`/verify-email?${params.toString()}`)
-      } else if (redirectUrl) {
-        router.push(redirectUrl)
       } else {
-        router.push('/dashboard')
+        // No verification asked for: straight to building the first site.
+        router.push(afterVerifyPath(redirectUrl))
       }
     } catch (error: any) {
       toast.error(error.message || 'Gagal mendaftar akaun')
@@ -220,7 +219,7 @@ function RegisterPageContent() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
+    <Suspense fallback={<div>Memuatkan…</div>}>
       <RegisterPageContent />
     </Suspense>
   )

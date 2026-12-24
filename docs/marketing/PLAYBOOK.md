@@ -108,15 +108,15 @@ Shooting notes:
 - Post between 12–1 pm or 8–10 pm. Reply to every comment the same day.
 - Reuse each video on Instagram Reels and Facebook Reels unchanged.
 
-### Week 1 — the 60-second build
+### Week 1 — the build in a few minutes
 
 | Day | Hook (first line on screen) | What you show |
 |---|---|---|
-| 1 | "Saya bina website untuk warung ni dalam 60 saat" | Type the description in BM, timer on screen, reveal the site |
+| 1 | "Saya bina website untuk warung ni dalam beberapa minit" | Type the description in BM, speed up the wait (say on screen that you did), reveal the site |
 | 2 | "Kedai nasi lemak ni tak ada website. Sekarang ada." | Before: only a Facebook page. After: site with menu |
 | 3 | "RM 5 sebulan. Ini apa yang anda dapat." | Scroll one finished site top to bottom, label each part |
 | 4 | "Saya taip dalam Manglish je, tengok AI faham ke tak" | Type a messy casual brief, show the result |
-| 5 | "Pelanggan order dari website, masuk terus WhatsApp" | Add to cart → WhatsApp message arrives on a second phone |
+| 5 | "Pelanggan order dari website, masuk terus WhatsApp" | Tap Pesan on a dish → WhatsApp opens with the order message → it arrives on a second phone |
 | 6 | "Gambar makanan pun AI yang buat" | Menu item with no photo → generated photo |
 | 7 | "Minggu ni saya bina 7 website. Ini semua." | Fast montage of the week's sites |
 

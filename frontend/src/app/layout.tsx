@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   // a redirect and Search Console could not fetch the sitemap.
   metadataBase: new URL(SITE_URL),
   title: 'BinaApp - AI Website Builder Malaysia',
-  description: 'Bina website perniagaan dengan AI dalam 60 saat',
+  description: 'Bina website perniagaan dengan AI dalam beberapa minit',
   manifest: '/manifest.json',
   icons: {
     apple: '/icons/icon-192x192.png',

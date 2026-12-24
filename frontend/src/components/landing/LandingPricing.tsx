@@ -19,7 +19,7 @@ const tiers = [
       '1 website',
       'Subdomain percuma',
       'Imej AI percuma',
-      'WhatsApp + troli',
+      'Butang pesanan WhatsApp',
       'Sokongan melalui email',
     ],
     cta: 'Mula sekarang',

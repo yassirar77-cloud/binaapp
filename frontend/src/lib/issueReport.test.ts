@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { CREATE_TEXT } from './createText'
 import {
   ISSUE_CATEGORIES,
   ISSUE_DESCRIPTION_MAX,
@@ -124,13 +125,18 @@ describe('create flow: AI images are the free default', () => {
   })
 
   it('labels the AI option as free with the auto-match subtext', () => {
-    expect(createSource).toContain('AI Gambar — Percuma')
-    expect(createSource).toContain('Auto-match ikut menu anda')
+    // The words now live in the /create dictionary (lib/createText.ts).
+    expect(createSource).toMatch(/id: 'ai' as const,\s+l: tx\.imgAi, s: tx\.imgAiSub/)
+    expect(CREATE_TEXT.ms.imgAi).toBe('Gambar AI — percuma')
+    expect(CREATE_TEXT.en.imgAi).toMatch(/free/i)
+    expect(CREATE_TEXT.ms.imgAiSub).toBe('Dipadankan dengan menu anda')
   })
 
   it('keeps Tiada gambar and Upload sendiri available', () => {
-    expect(createSource).toContain('Tiada gambar')
-    expect(createSource).toContain('Upload sendiri')
+    expect(createSource).toMatch(/id: 'upload' as const, l: tx\.imgUpload/)
+    expect(createSource).toMatch(/id: 'none' as const,\s+l: tx\.imgNone/)
+    expect(CREATE_TEXT.ms.imgNone).toBe('Tiada gambar')
+    expect(CREATE_TEXT.ms.imgUpload).toBe('Muat naik sendiri')
   })
 
   it('sends the user selection as image_choice (ai path, not none/quota-0)', () => {

@@ -69,7 +69,7 @@ export default function TemplateGalleryPage() {
       <div className="min-h-screen flex items-center justify-center" style={{ background: '#0a0a0f' }}>
         <div className="text-center">
           <div className="w-10 h-10 border-4 border-orange-900 border-t-orange-500 rounded-full animate-spin mx-auto" />
-          <p className="mt-3 text-sm" style={{ color: 'rgba(255,255,255,0.4)' }}>Loading...</p>
+          <p className="mt-3 text-sm" style={{ color: 'rgba(255,255,255,0.4)' }}>Memuatkan…</p>
         </div>
       </div>
     )

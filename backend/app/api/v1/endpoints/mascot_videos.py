@@ -125,14 +125,15 @@ async def generate_mascot(body: GenerateMascotRequest, current_user: dict = Depe
     description = " ".join(body.description.split())
     prompt = f"{description}, {_MASCOT_STYLE}"
     _mascot_images[day] = _mascot_images.get(day, 0) + 1
-    # Z.ai rejects concurrent image requests: take the same lock and pacing
-    # the site builder uses.
-    async with ai_service._get_zai_image_lock():
-        await ai_service._pace_zai_image_request()
+    # Z.ai rejects concurrent image requests: take a turn in the same
+    # queue, with the same pacing, as the site builder.
+    async def _draw():
         try:
-            url = await ai_service._generate_image_zai(prompt)
+            return await ai_service._generate_image_zai(prompt)
         finally:
             ai_service._zai_last_request_at = time.monotonic()
+
+    url = await ai_service._get_image_queue().run("mascot", _draw, before_start=ai_service._pace_zai_image_request)
     if not url:
         _mascot_images[day] = max(0, _mascot_images.get(day, 1) - 1)
         raise _error(502, "mascot_failed", "Maskot tidak dapat dijana. Sila cuba lagi.")

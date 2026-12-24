@@ -15,6 +15,7 @@ import PromoCodeCard from './components/PromoCodeCard';
 import SupportFooter from './components/SupportFooter';
 import UsageHeroCards from './components/UsageHeroCards';
 import type { Addon, Plan, SubscriptionStatus, Transaction, UsageResponse } from './types';
+import { trackFunnel } from '@/lib/funnel';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -103,6 +104,7 @@ export default function BillingPage() {
           localStorage.setItem('pending_tier', tier);
           localStorage.setItem('pending_bill_code', data.bill_code);
           backupAuthState();
+          trackFunnel('payment_started')
           window.location.href = data.payment_url;
         } else {
           toast.error('Ralat: ' + (data.detail?.message || data.detail || 'Gagal memproses'));
@@ -138,6 +140,7 @@ export default function BillingPage() {
         localStorage.setItem('pending_renewal', 'true');
         localStorage.setItem('pending_bill_code', data.bill_code);
         backupAuthState();
+        trackFunnel('payment_started')
         window.location.href = data.payment_url;
       } else {
         toast.error('Ralat: ' + (data.detail || 'Gagal memproses'));
@@ -169,6 +172,7 @@ export default function BillingPage() {
           localStorage.setItem('pending_addon_type', addonType);
           localStorage.setItem('pending_bill_code', data.bill_code);
           backupAuthState();
+          trackFunnel('payment_started')
           window.location.href = data.payment_url;
         } else {
           toast.error('Ralat: ' + (data.detail || 'Gagal memproses'));

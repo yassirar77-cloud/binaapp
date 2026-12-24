@@ -22,10 +22,11 @@ from app.data.malaysian_prompts import (
     get_smart_stability_prompt,
     get_fallback_image
 )
-from app.services.ai_service import AIService
+from app.services.ai_service import AIService, late_image_wait_seconds
+from app.services import build_preview
+from app.services import late_images as _late_images
 from app.models.schemas import WebsiteGenerationRequest, Language
 from app.services.business_types import normalize_business_type
-from app.services.menu_validator import is_valid_menu_item_name
 from app.api.upload import router as upload_router, early_refusal as upload_early_refusal
 from app.api.v1.endpoints.menu_delivery import router as menu_delivery_router
 from app.api.v1.endpoints.health import router as health_router
@@ -56,10 +57,12 @@ from app.services.analytics_tracking import (
     is_bot_user_agent,
     process_pageview,
 )
+from app.services.site_ready_email import note_status_poll, schedule_site_ready_email
 
 # Email polling system
 from app.api.v1.endpoints.email_polling import router as email_polling_router
 from app.utils.html_inject import insert_before_body
+from app.core.pii import mask_email
 
 # Initialize AI service
 ai_service = AIService()
@@ -555,7 +558,7 @@ def check_rate_limit(user_id: str = "anonymous", user_email: Optional[str] = Non
 
     # Founders have unlimited access - bypass limit check
     if user_email and user_email.lower() in [e.lower() for e in UNLIMITED_ACCESS_EMAILS]:
-        logger.info(f"🔓 Founder access granted: {user_email} - bypassing limit")
+        logger.info(f"🔓 Founder access granted: {mask_email(user_email)} - bypassing limit")
         return {
             "allowed": True,
             "remaining": 999,  # Unlimited
@@ -586,7 +589,7 @@ def increment_usage(user_id: str = "anonymous", user_email: Optional[str] = None
     """Increment usage count for non-founder users"""
     # Don't increment for founders (they have unlimited access)
     if user_email and user_email.lower() in [e.lower() for e in UNLIMITED_ACCESS_EMAILS]:
-        logger.info(f"🔓 Founder {user_email} - not incrementing usage count")
+        logger.info(f"🔓 Founder {mask_email(user_email)} - not incrementing usage count")
         return
 
     user_usage[user_id]["count"] += 1
@@ -1022,6 +1025,7 @@ async def get_generation_status(job_id: str):
 
     poll_timestamp = datetime.now().isoformat()
     logger.info(f"📊 Status poll for job: {job_id[:8]}... at {poll_timestamp}")
+    note_status_poll(job_id)  # an open create page; see site_ready_email
 
     job = await get_job_from_supabase(job_id)
 
@@ -1096,6 +1100,7 @@ async def get_generation_status(job_id: str):
     # The visual gate's verdict and the mobile screenshot it took, for the
     # create page's preview-before-publish step.
     _vg = None
+    _items_check = None
     try:
         _validation = job.get("validation")
         if isinstance(_validation, str):
@@ -1107,6 +1112,16 @@ async def get_generation_status(job_id: str):
                 "fixes": _vg_full.get("fixes") or [], "preview_mobile_url": _vg_full.get("preview_mobile_url"),
                 "failed_checks": [c.get("name") for c in (_vg_full.get("checks") or []) if isinstance(c, dict) and not c.get("ok")],
             }
+        # A page that lacks one of the merchant's items is not a pass,
+        # whatever the rendering checks said.
+        _items_check = (_validation or {}).get("merchant_items") if isinstance(_validation, dict) else None
+        if isinstance(_items_check, dict) and _items_check.get("ok") is False:
+            _vg = _vg or {"summary": "", "attempt": None, "fixes": [], "preview_mobile_url": None, "failed_checks": []}
+            _vg["passed"] = False
+            _vg["failed_checks"] = list(_vg.get("failed_checks") or []) + ["merchant_items"]
+            _vg["summary"] = "FAIL merchant_items({})".format(
+                len(_items_check.get("missing") or []) + len(_items_check.get("missing_price") or [])
+            )
     except Exception as _vg_err:
         logger.warning(f"👁️ Could not read the visual gate for {job_id[:8]}: {_vg_err}")
 
@@ -1116,6 +1131,7 @@ async def get_generation_status(job_id: str):
         "progress": job_progress,
         "html": job_html if job_status == "completed" else None,
         "visual_gate": _vg,
+        "merchant_items": _items_check if isinstance(_items_check, dict) else None,
         "preview_mobile_url": (_vg or {}).get("preview_mobile_url"),
         "styles": styles if job_status == "completed" else None,
         "variants": variants if job_status == "completed" else None,  # Frontend expects this!
@@ -1124,6 +1140,10 @@ async def get_generation_status(job_id: str):
         "polled_at": poll_timestamp,  # DEBUG: Track when this was polled
         "updated_at": job.get("updated_at") if job else None  # DEBUG: Track DB update time
     }
+    # While the pictures are still being drawn: the page with tidy
+    # placeholders (preview_html), to look at, not to publish. Once
+    # completed: how many pictures will still be added (images_late).
+    response.update(build_preview.status_fields(job_id, job_status))
 
     if job_status == "completed":
         logger.info(f"✅ Returning COMPLETED status for job {job_id[:8]} with {len(variants) if variants else 0} variants")
@@ -2016,6 +2036,103 @@ Output ONLY improved HTML."""
 
 # ==================== SIMPLE ASYNC GENERATION (NO BACKGROUND TASKS) ====================
 
+async def _site_file_get(path: str) -> Optional[str]:
+    """The published site file at ``path`` in storage, or None."""
+    base = (settings.SUPABASE_URL or "").rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(
+            f"{base}/storage/v1/object/websites/{path}",
+            headers={"apikey": settings.SUPABASE_SERVICE_ROLE_KEY, "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}"},
+        )
+    return resp.text if resp.status_code == 200 else None
+
+
+async def _site_file_put(path: str, html: str) -> None:
+    """Write the published site file at ``path`` (same call the publish
+    paths make: upsert, text/html)."""
+    base = (settings.SUPABASE_URL or "").rstrip("/")
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.post(
+            f"{base}/storage/v1/object/websites/{path}",
+            headers={
+                "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+                "Content-Type": "text/html; charset=utf-8",
+                "x-upsert": "true",
+            },
+            content=html.encode("utf-8"),
+        )
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(f"storage upload {path}: {resp.status_code}")
+
+
+def _check_merchant_items(
+    job_id: str,
+    html: str,
+    menu_items: Optional[list],
+    *,
+    language: str = "ms",
+    wa_digits: str = "",
+    show_prices: bool = True,
+    description: str = "",
+    stage: str = "",
+) -> str:
+    """THE HARD ITEM CHECK. Every row the merchant typed must be in the
+    menu/services section of the page, by name and price. A missing row is
+    put back and the page is checked again; a page that still lacks one is
+    flagged (``needs_manual_review``, ``validation.ok`` false) and is never
+    reported as passing. Returns the page to ship; never raises."""
+    if not menu_items or not html:
+        return html
+    try:
+        from app.services import menu_fidelity as _mf
+        from app.services.whatsapp_prefill import order_prefill_for
+        try:
+            _prefill = order_prefill_for(description or "", language, business_type="food")
+        except Exception:
+            _prefill = ""
+        html, _report = _mf.ensure_items_in_menu(
+            html, menu_items, language=language, wa_digits=wa_digits or "",
+            show_prices=show_prices, order_prefill=_prefill,
+        )
+        _dict = {**_report.as_dict(), "stage": stage}
+        if _report.reinserted:
+            logger.error(
+                f"🔴 ITEM CHECK job={job_id[:8]} [{stage}] {len(_report.reinserted)} merchant item(s) were missing "
+                f"from the menu section and were put back: {_report.reinserted}"
+            )
+        if not _report.ok:
+            logger.error(
+                f"🔴 ITEM CHECK FAILED job={job_id[:8]} [{stage}] missing={_report.missing} "
+                f"missing_price={_report.missing_price} — flagged for manual review"
+            )
+        elif not _report.reinserted:
+            logger.info(f"🧾 ITEM CHECK job={job_id[:8]} [{stage}] {_report.total}/{_report.total} merchant items in the menu section")
+        if supabase and (_report.reinserted or not _report.ok or stage == "final"):
+            try:
+                _row = supabase.table("generation_jobs").select("validation").eq("job_id", job_id).execute()
+                _existing = (_row.data or [{}])[0].get("validation") or {}
+                if isinstance(_existing, str):
+                    _existing = json.loads(_existing)
+                _prev = _existing.get("merchant_items") or {}
+                # Keep what an earlier stage put back, so the row says so.
+                _dict["reinserted"] = list(dict.fromkeys(list(_prev.get("reinserted") or []) + _dict["reinserted"]))
+                _existing["merchant_items"] = _dict
+                _patch = {"validation": _existing, "updated_at": datetime.now().isoformat()}
+                if not _report.ok:
+                    _existing["ok"] = False
+                    _existing["errors"] = list(_existing.get("errors") or []) + [
+                        f"merchant_item_missing: {n}" for n in (_report.missing + _report.missing_price)
+                    ]
+                    _patch["needs_manual_review"] = True
+                supabase.table("generation_jobs").update(_patch).eq("job_id", job_id).execute()
+            except Exception as _db_err:
+                logger.warning(f"⚠️ Could not record the item check: {_db_err}")
+    except Exception as _err:
+        logger.error(f"🚨 ITEM_CHECK_ERROR job={job_id[:8]} [{stage}]: {_err}")
+    return html
+
+
 async def run_generation_task(
     job_id: str,
     description: str,
@@ -2101,6 +2218,7 @@ async def run_generation_task(
         # The fields were left empty but the story gives the details
         # ("Contact via WhatsApp 011-… or email …"): the page closed on
         # "Email me to book" over no email, no number and no button.
+        from app.services.payment_display import shown_payment_methods
         from app.services.story_contacts import email_from_story, whatsapp_from_story
         if whatsapp_enabled and not wa_digits:
             wa_digits = whatsapp_from_story(description)
@@ -2185,10 +2303,12 @@ async def run_generation_task(
             include_contact_form=bool((selected_features or {}).get("contactForm")),
             include_social=bool((selected_features or {}).get("socialMedia")) and bool(social_media),
             social_media=(social_media if isinstance(social_media, dict) else None),
-            payment_methods=[
-                key for key, on in (("cod", (payment or {}).get("cod")), ("qr", (payment or {}).get("qr")))
-                if isinstance(payment, dict) and on
-            ] or None,
+            # COD is the form's default for every business; a service
+            # business shows it only when the merchant chose it.
+            payment_methods=shown_payment_methods(
+                payment, business_type=business_type, business_name=business_name, description=description,
+                delivery_on=bool((selected_features or {}).get("deliverySystem")) or bool(delivery),
+            ) or None,
             hero_video=bool(hero_video),
             opening_hours=opening_hours,
             multi_style=bool(multi_style),
@@ -2201,6 +2321,7 @@ async def run_generation_task(
             # is set, so the model was reading the address out of the prose.
             location_address=(address or "").strip(),
             include_ecommerce=False,
+            delivery_enabled=bool((selected_features or {}).get("deliverySystem")) or bool(delivery),
             contact_email=story_email or None,
             # If user chose "none", do not pass any uploaded images through.
             uploaded_images=(images if (images and normalized_image_choice != "none") else []),
@@ -2224,10 +2345,15 @@ async def run_generation_task(
             logger.info(f"📊 AI Progress: {progress}% - {message}")
             if supabase:
                 try:
-                    result = supabase.table("generation_jobs").update({
-                        "progress": progress,
-                        "updated_at": datetime.now().isoformat()
-                    }).eq("job_id", job_id).execute()
+                    # Off the event loop: the client is synchronous, and
+                    # with many builds running every progress write would
+                    # otherwise stop every other request for its duration.
+                    result = await asyncio.to_thread(
+                        lambda: supabase.table("generation_jobs").update({
+                            "progress": progress,
+                            "updated_at": datetime.now().isoformat()
+                        }).eq("job_id", job_id).execute()
+                    )
                     logger.info(f"📊 Progress {progress}% update: {len(result.data) if result.data else 0} rows affected")
                 except Exception as e:
                     logger.warning(f"⚠️ Progress update failed: {e}")
@@ -2263,10 +2389,43 @@ async def run_generation_task(
         logger.info("🎨 Starting 4-step generation (Stability AI + Cloudinary + DeepSeek + Qwen)...")
         logger.info(f"   ✅ WhatsApp enabled: {whatsapp_enabled}")
         logger.info(f"   🖼️ Image choice: {normalized_image_choice}")
+        # A preview goes out as soon as the layout and the words are ready
+        # (the pictures are the slow part); pictures that are still being
+        # drawn when the build finishes are added to the page afterwards.
+        async def _preview_callback(preview_html: str, info: dict):
+            build_preview.put(job_id, preview_html, info)
+
+        async def _deliver_late(payload: dict):
+            _left = int(payload.get("remaining") or 0)
+            await build_preview.deliver_late_images(
+                payload, job_id=job_id, website_id=_late_site.get("id"), supabase=supabase,
+                storage_get=_site_file_get, storage_put=_site_file_put,
+                # The look again (a payment publishing at this very moment)
+                # is for the last round; an earlier one is followed by the next.
+                recheck_after=0 if _left else 120.0,
+            )
+            build_preview.note_late(job_id, _left)
+
+        def _late_done():
+            build_preview.drop(job_id)
+            # A page built with no picture at all, whose late pictures never
+            # came either, is a build for a human to look at.
+            if _late_site.get("none_at_build") and not _late.outcome.get("arrived") and supabase:
+                logger.warning(f"🖼️ Job {job_id[:8]}: no late picture arrived for a page built without any — flagged for review")
+                asyncio.ensure_future(asyncio.to_thread(
+                    lambda: supabase.table("generation_jobs").update({"needs_manual_review": True}).eq("job_id", job_id).execute()
+                ))
+
+        _late_site: dict = {}
+        _late = _late_images.LateImages(
+            deliver=_deliver_late, wait_seconds=late_image_wait_seconds(), on_done=_late_done,
+        )
         ai_response = await ai_service.generate_website(
             ai_request,
             image_choice=normalized_image_choice,
-            progress_callback=progress_callback  # NEW: Pass progress callback
+            progress_callback=progress_callback,  # NEW: Pass progress callback
+            preview_callback=_preview_callback,
+            late_images=_late,
         )
         html = ai_response.html_content
 
@@ -2309,7 +2468,10 @@ async def run_generation_task(
                     "needs_manual_review": bool(
                         ai_response.needs_manual_review or _validation_failed or _menu_severe
                     ),
-                    "step_timings": ai_response.step_timings or {},
+                    # The steps' seconds, plus what the image phase cost
+                    # (img_*: requests, seconds per image, queue wait,
+                    # rate-limit refusals, vision-check time, redraws, late).
+                    "step_timings": {**(ai_response.step_timings or {}), **(getattr(ai_response, "image_metrics", None) or {})},
                     "validation": {
                         "ok": ai_response.validation_ok,
                         "errors": list(ai_response.validation_errors or []),
@@ -2331,7 +2493,7 @@ async def run_generation_task(
                     )
                 if ai_response.needs_manual_review:
                     logger.error(
-                        f"🔴 Job {job_id[:8]} flagged for manual review (double truncation)"
+                        f"🔴 Job {job_id[:8]} flagged for manual review (double truncation or no image on the page)"
                     )
                 if _menu_severe:
                     logger.error(
@@ -2452,7 +2614,6 @@ async def run_generation_task(
 
             # Detect business type from description for proper category assignment
             from app.services.business_types import detect_business_type, detect_item_category
-            from app.services.menu_validator import is_valid_menu_item_name
             business_type = detect_business_type(description)
             logger.info(f"🏢 Detected business type: {business_type}")
 
@@ -2471,7 +2632,9 @@ async def run_generation_task(
                 for idx, img in enumerate(images):
                     if isinstance(img, dict):
                         img_url = img.get("url", "")
-                        img_name = img.get("name", f"Item {idx+1}")
+                        # A photo the merchant did not name is not an item;
+                        # it is never given a made-up name.
+                        img_name = str(img.get("name") or "").strip()
                         # CRITICAL: Use user's price if provided
                         user_price = img.get("price")
                         if user_price:
@@ -2483,16 +2646,15 @@ async def run_generation_task(
                             img_price = default_prices[idx % len(default_prices)]
                     else:
                         img_url = str(img)
-                        img_name = f"Item {idx+1}"
+                        img_name = ""
                         img_price = default_prices[idx % len(default_prices)]
 
-                    # Skip empty names or hero images
-                    if not img_name or img_name == "Hero Image" or img_name.strip() == "":
-                        continue
-
-                    # CRITICAL: Validate menu item name to prevent hallucinated items
-                    if not is_valid_menu_item_name(img_name):
-                        logger.warning(f"   ⚠️ Skipping invalid menu item: '{img_name}'")
+                    # Skip unnamed photos and the hero photo. A name the
+                    # merchant typed is kept whatever it says ("Normal
+                    # Service", "Item 1", "Lain-lain"): the word blocklist
+                    # is for text scraped from generated HTML, never for
+                    # the merchant's own rows.
+                    if not img_name or img_name == HERO_IMAGE_SLOT_NAME:
                         continue
 
                     # Auto-detect category based on item name and business type
@@ -2658,6 +2820,14 @@ async def run_generation_task(
         except Exception as _fc_err:
             logger.warning(f"⚠️ Feature contract check skipped: {_fc_err}")
 
+        # Every row the merchant typed is in the menu section, or it is put
+        # back now, so the visual gate below looks at the page that ships.
+        html = _check_merchant_items(
+            job_id, html, menu_items, language=language,
+            wa_digits=(wa_digits if whatsapp_enabled else ""), show_prices=show_prices,
+            description=description, stage="before_gate",
+        )
+
         # VISUAL QA GATE (quality system, stage 2). The page the customer
         # will see — widgets injected — is rendered at 390px and 1280px,
         # measured (overflow, CTA/floating-button overlap, clipped text,
@@ -2691,6 +2861,7 @@ async def run_generation_task(
                     _resp = await ai_service.generate_website(
                         ai_request, image_choice=normalized_image_choice, progress_callback=_regen_progress,
                         reuse_images=(getattr(ai_response, "image_bundle", None) or None),
+                        late_images=_late,
                     )
                     _html = _resp.html_content
                     if location_fixups:
@@ -2831,6 +3002,14 @@ async def run_generation_task(
         html = replace_template_placeholders(html, generation_data)
         logger.info(f"📤 HTML after placeholder replacement: {len(html)} chars")
 
+        # The same check on the page exactly as it is saved: the gate above
+        # may have repaired or rebuilt it since.
+        html = _check_merchant_items(
+            job_id, html, menu_items, language=language,
+            wa_digits=(wa_digits if whatsapp_enabled else ""), show_prices=show_prices,
+            description=description, stage="final",
+        )
+
         # Step 5: MARK COMPLETED - THIS IS CRITICAL!
         logger.info(f"💾 Saving completed job to Supabase... (job_id={job_id})")
         logger.info(f"   HTML length: {len(html)} chars")
@@ -2884,6 +3063,10 @@ async def run_generation_task(
         # a re-run for the same id idempotent. user_id must be a real auth UUID
         # (FK to auth.users) — anonymous/demo builds are not persisted.
         _persist_uid = user_id if user_id not in (None, "", "anonymous", "demo-user", "guest") else None
+        if _late_images.has_pending_images(html):
+            # Cannot happen (the finished page is composed from real
+            # pictures only); if it ever does, no draft is saved from it.
+            raise RuntimeError("finished page still carries a picture placeholder")
         if supabase and _persist_uid and generated_website_id and html:
             try:
                 uuid.UUID(str(_persist_uid))  # FK requires a real auth.users UUID
@@ -2948,7 +3131,27 @@ async def run_generation_task(
                 f"(user_id={user_id}, job_id={job_id})"
             )
 
+        # The page is stored: pictures that were still being drawn can now
+        # be added to it when they arrive.
+        if _late.count:
+            _late_site["id"] = generated_website_id if _persist_uid else None
+            _late_site["none_at_build"] = bool(
+                ((getattr(ai_response, "image_bundle", None) or {}).get("image_outcome") or {}).get("none_on_page")
+            )
+            build_preview.note_late(job_id, _late.count)
+            _late.page_saved()
+        else:
+            build_preview.drop(job_id)
+
+        # The page promises "you can leave, we will email you" (never raises).
+        schedule_site_ready_email(job_id, user_id, user_email, actual_business_name, language)
+
     except Exception as e:
+        try:
+            _late.cancel()
+        except Exception:
+            pass
+        build_preview.drop(job_id)
         logger.error(f"❌ TASK FAILED: {job_id} - {str(e)}")
         import traceback
         logger.error(traceback.format_exc())
@@ -3017,6 +3220,11 @@ async def start_generation(request: Request):
         return _auth_required_response()
     ip = client_ip(request.headers, request.client.host if request.client else None)
     return await _start_generation_from_body(apply_identity(body, identity), identity=identity, client_addr=ip)
+
+
+#: The name the create page gives the hero photo in ``images``. It labels a
+#: slot, it is not something the merchant sells.
+HERO_IMAGE_SLOT_NAME = "Hero Image"
 
 
 def _input_payload_for_job(body: dict) -> dict:
@@ -3308,7 +3516,7 @@ async def _start_generation_from_body(
         from app.services.data_consistency import prefer_full_address
         _full = prefer_full_address(address, description)
         if _full and _full != address:
-            logger.info(f"📍 Address field {address!r} is a place name — using the brief's full address {_full!r}")
+            logger.info(f"📍 Address field is a place name ({len(address)} chars) — using the brief's full address ({len(_full)} chars)")
             address = _full
     if not address:
         # The address field was empty but the story carries one ("Alamat:
@@ -3318,7 +3526,7 @@ async def _start_generation_from_body(
         from app.services.data_consistency import address_from_brief
         address = address_from_brief(description) or None
         if address:
-            logger.info(f"📍 Address read from the brief (field was empty): {address!r}")
+            logger.info(f"📍 Address read from the brief (field was empty): {len(address)} chars")
     social_media = body.get("social_media") or None
     payment = body.get("payment") or None  # Payment methods (cod, qr, qr_image)
     business_name = body.get("business_name") or body.get("businessName") or None  # Actual business name
@@ -3405,13 +3613,21 @@ async def _start_generation_from_body(
     # {name, price} the create page collects, so those are accepted as a
     # fallback: frontend and backend deploy independently and prices must
     # not vanish again in the window between them.
-    def _coerce_menu_items(raw) -> list:
+    # What the merchant typed is never judged by its name. This used to run
+    # every row through is_valid_menu_item_name(), a word blocklist written
+    # for text scraped out of generated HTML ("service", "servis", "package",
+    # "item", "lain", "session"...), so "Normal Service" RM80 was dropped
+    # here, before the job started, and every later check agreed with the
+    # two rows that were left (job ea1eddee). The only rows skipped are the
+    # ones with no name and, among uploaded-photo rows, the hero photo's own
+    # slot label.
+    def _coerce_menu_items(raw, photo_rows: bool = False) -> list:
         items = []
         for entry in (raw or []):
             if not isinstance(entry, dict):
                 continue
             name = str(entry.get("name") or "").strip()
-            if not name or not is_valid_menu_item_name(name):
+            if not name or (photo_rows and name == HERO_IMAGE_SLOT_NAME):
                 continue
             price = entry.get("price")
             price = "" if price is None else str(price).strip()
@@ -3458,7 +3674,7 @@ async def _start_generation_from_body(
     _items_source = "menu_items"
     if not supplied_menu_items:
         supplied_menu_items = _coerce_menu_items(
-            body.get("gallery_metadata") or body.get("images")
+            body.get("gallery_metadata") or body.get("images"), photo_rows=True
         )
         _items_source = "gallery rows (legacy client)"
 
@@ -3570,6 +3786,24 @@ MANDATORY REQUIREMENTS:
             "field": "business_name",
         })
 
+    # No way to reach the business, no site: the page would close on "book
+    # by email" over no email, no number and no button (Weezee). The
+    # merchant is asked for a contact method BEFORE anything is generated
+    # or any quota is spent.
+    from app.services.story_contacts import contact_methods, missing_contact_message
+    if not contact_methods(
+        whatsapp_number, str(body.get("description") or body.get("business_description") or ""),
+        email=body.get("contact_email") or body.get("email"),
+        social_media=social_media if isinstance(social_media, dict) else None,
+    ):
+        logger.warning("📵 Generation blocked — no WhatsApp number, phone, email or social link supplied")
+        return JSONResponse(status_code=400, content={
+            "success": False,
+            "error": "contact_method_required",
+            "message": missing_contact_message(language),
+            "field": "whatsapp_number",
+        })
+
     # Legacy in-memory 3/day guard — anonymous/guest traffic only. Logged-in
     # users fall through to the subscription website-limit check below
     # (source of truth, with admin bypass); a paying user must never be
@@ -3600,15 +3834,38 @@ MANDATORY REQUIREMENTS:
             _cutoff = (datetime.now() - timedelta(seconds=DEBOUNCE_WINDOW_SECONDS)).isoformat()
             _recent = (
                 supabase.table("generation_jobs")
-                .select("job_id, created_at, status")
+                .select("job_id, created_at, status, input_payload")
                 .eq("user_id", user_id)
                 .gte("created_at", _cutoff)
                 .order("created_at", desc=True)
                 .limit(1)
                 .execute()
             )
-            if _recent.data:
-                _existing = _recent.data[0]
+            _existing = _recent.data[0] if _recent.data else None
+            # Double-click protection is for the SAME brief. A different
+            # business sent while the first is still building used to get
+            # the first job's id back, as if it were its own: the merchant
+            # watched the wrong site being built. It is told so instead.
+            if _existing and not _access.same_brief(_existing.get("input_payload"), body):
+                if (_existing.get("status") or "processing") == "processing":
+                    _first = _access.brief_name(_existing.get("input_payload"))
+                    logger.warning(
+                        f"🚦 GENERATE_ANOTHER_STILL_BUILDING user={user_id} first_job={_existing['job_id']}"
+                    )
+                    return JSONResponse(
+                        status_code=409,
+                        content={
+                            "success": False,
+                            "error": "build_in_progress",
+                            "message": _access.still_building_message(language, _first),
+                            "job_id": _existing["job_id"],
+                            "business_name": _first,
+                            "retry_after": DEBOUNCE_WINDOW_SECONDS,
+                        },
+                        headers={"Retry-After": str(DEBOUNCE_WINDOW_SECONDS)},
+                    )
+                _existing = None
+            if _existing:
                 logger.warning(
                     f"♻️ Debounce: returning in-flight job {_existing['job_id']} for "
                     f"user {user_id} (created {_existing.get('created_at')}) instead of "
@@ -3759,7 +4016,7 @@ MANDATORY REQUIREMENTS:
     job_id = str(uuid.uuid4())
 
     logger.info(f"📝 Creating job: {job_id}")
-    logger.info(f"   User: {user_email or user_id}")
+    logger.info(f"   User: {mask_email(user_email) if user_email else user_id}")
     logger.info(f"   Description: {description[:60]}...")
     logger.info(f"   Images: {len(images) if images else 0} uploaded")
     logger.info(f"   Dish names: {dish_names if dish_names else 'None'}")
@@ -4357,6 +4614,14 @@ async def publish_website(
     logger.info(f"📤 Subdomain: {subdomain}, Name: {project_name}")
     logger.info(f"📤 HTML length: {len(html_content)} chars")
 
+    # A preview (pictures still being drawn) is to look at, never to
+    # publish: its placeholders must not reach a live site.
+    if _late_images.has_pending_images(html_content):
+        return JSONResponse(status_code=409, content=_late_images.preview_not_publishable(body.get("language")))
+    # Pictures that were finished after this browser fetched the page
+    # (the build ended without waiting for them) go in before it is live.
+    html_content = build_preview.with_late_images(html_content, _extract_embedded_website_id(html_content))
+
     if not user_id:
         return JSONResponse(status_code=401, content={"success": False, "error": "Unauthorized"})
 
@@ -4736,7 +5001,7 @@ async def publish_website(
                     if getattr(_geo, "found", False):
                         map_geo["lat"], map_geo["lng"] = float(_geo.lat), float(_geo.lng)
                 except Exception as _geo_err:
-                    logger.warning(f"🗺️ Geocode failed for {_addr[:60]!r}: {_geo_err} — using address search embed")
+                    logger.warning(f"🗺️ Geocode failed for an address of {len(_addr)} chars: {_geo_err} — using address search embed")
                 _src = build_map_embed_src(lat=map_geo["lat"], lng=map_geo["lng"], address=_addr)
                 if _src:
                     html_content = rewrite_map_embeds(html_content, _src)

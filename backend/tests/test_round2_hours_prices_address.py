@@ -26,7 +26,7 @@ DOBI_BODY = {
     "description": "Dobi Layan Diri Seksyen 18 — dobi layan diri 24 jam di Seksyen 18, Shah Alam. Mesin basuh 10kg dan 20kg.",
     "business_name": "Dobi Layan Diri Seksyen 18", "business_type": "services",
     "address": "l7/l, jalan 18/2, seksyen 18, shah alam", "language": "ms", "user_id": "anonymous",
-    "features": {"whatsapp": True, "googleMap": True}, "whatsapp_number": "0198765432",
+    "features": {"whatsapp": True, "googleMap": True}, "whatsapp_number": "0126973105",
     "menu_items": [{"name": "Basuh 10kg", "price": "6"}, {"name": "Basuh 20kg", "price": "12.5"}],
 }
 

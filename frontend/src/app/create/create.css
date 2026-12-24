@@ -778,175 +778,6 @@
   }
 }
 
-/* ══════════ Live Build Studio (generation overlay) ══════════
-   lbs- prefix. Cinematic "4K live recording" of the AI writing
-   the site: code editor + synced browser preview + HUD. */
-
-.lbs-hud {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 16px;
-  background: rgba(15,15,26,.85);
-  border: 1px solid rgba(255,255,255,.07);
-  border-radius: 14px;
-  backdrop-filter: blur(12px);
-}
-.lbs-hud-pill {
-  font-family: 'Geist Mono', monospace;
-  font-size: 10px; letter-spacing: .14em; font-weight: 600;
-  color: #DDFF7A;
-  border: 1px solid rgba(199,255,61,.3);
-  background: rgba(199,255,61,.07);
-  padding: 3px 9px; border-radius: 999px;
-  white-space: nowrap;
-}
-.lbs-rec-dot {
-  width: 9px; height: 9px; border-radius: 50%;
-  background: #FF5C5C;
-  box-shadow: 0 0 10px #FF5C5C;
-  animation: lbs-rec 1.1s ease-in-out infinite;
-}
-@keyframes lbs-rec {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: .35; transform: scale(.82); }
-}
-
-.lbs-studio { display: flex; gap: 14px; align-items: stretch; }
-.lbs-editor { flex: 1.2; min-width: 0; padding: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
-.lbs-preview { flex: 1; min-width: 0; padding: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; transition: box-shadow 600ms; }
-
-.lbs-editor-chrome {
-  display: flex; align-items: center; gap: 6px;
-  padding: 10px 14px;
-  border-bottom: 1px solid rgba(255,255,255,.06);
-  background: rgba(255,255,255,.02);
-}
-.lbs-code {
-  flex: 1;
-  padding: 12px 14px;
-  font-size: 11.5px; line-height: 19px;
-  height: 285px; overflow: hidden;
-  background:
-    linear-gradient(180deg, transparent 60%, rgba(5,5,12,.5)),
-    repeating-linear-gradient(0deg, transparent 0 18px, rgba(255,255,255,.012) 18px 19px);
-}
-.lbs-caret {
-  display: inline-block; width: 7px; height: 13px;
-  margin-left: 1px; vertical-align: -2px;
-  background: #C7FF3D;
-  box-shadow: 0 0 8px #C7FF3D;
-  animation: lbs-blink 1s steps(2) infinite;
-}
-@keyframes lbs-blink { 50% { opacity: 0; } }
-
-.lbs-typing-badge {
-  font-size: 10px; color: #C7FF3D; letter-spacing: .08em;
-  animation: aipulse 1.6s ease-in-out infinite;
-  white-space: nowrap;
-}
-
-.lbs-minimap {
-  position: absolute; top: 46px; right: 8px; width: 34px;
-  opacity: .8; pointer-events: none;
-}
-
-.lbs-stats {
-  display: flex; gap: 16px; flex-wrap: wrap;
-  padding: 9px 14px;
-  border-top: 1px solid rgba(255,255,255,.06);
-  background: rgba(255,255,255,.02);
-  font-size: 10.5px; color: #5A5A6E;
-}
-
-.lbs-canvas {
-  position: relative; flex: 1; min-height: 265px;
-  background: #0B0B14;
-  overflow: hidden;
-}
-.lbs-flash { animation: lbs-flash 350ms ease; }
-@keyframes lbs-flash {
-  0% { filter: brightness(1); }
-  30% { filter: brightness(2.2) saturate(0); }
-  100% { filter: brightness(1); }
-}
-.lbs-scanline {
-  position: absolute; inset: 0; pointer-events: none; z-index: 2;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 3px, rgba(255,255,255,.012) 3px 4px);
-}
-.lbs-scanline::after {
-  content: "";
-  position: absolute; left: 0; right: 0; height: 60px;
-  background: linear-gradient(180deg, transparent, rgba(199,255,61,.045), transparent);
-  animation: lbs-scan 3.2s linear infinite;
-}
-@keyframes lbs-scan {
-  0% { top: -60px; }
-  100% { top: 100%; }
-}
-
-.lbs-rise { animation: lbs-rise 500ms cubic-bezier(.2,.9,.3,1.2) both; }
-@keyframes lbs-rise {
-  from { opacity: 0; transform: translateY(10px) scale(.96); filter: blur(3px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-
-.lbs-shimmer { position: relative; overflow: hidden; }
-.lbs-shimmer::after {
-  content: "";
-  position: absolute; inset: 0;
-  background: linear-gradient(105deg, transparent 30%, rgba(255,255,255,.14) 50%, transparent 70%);
-  animation: lbs-shimmer 1.8s ease infinite;
-}
-@keyframes lbs-shimmer {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
-}
-
-.lbs-ticker {
-  display: flex; align-items: center; gap: 8px;
-  padding: 9px 14px;
-  border-top: 1px solid rgba(255,255,255,.06);
-  background: rgba(255,255,255,.02);
-  overflow: hidden;
-}
-.lbs-ticker-text {
-  font-size: 10.5px; color: #86869A;
-  animation: lbs-ticker-in 400ms ease both;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-@keyframes lbs-ticker-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
-
-.lbs-steps {
-  display: flex; gap: 2px; flex-wrap: wrap;
-  margin-top: 14px; padding: 8px 10px;
-  border-radius: 14px;
-}
-.lbs-step {
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 10px; border-radius: 8px;
-  min-width: 0; flex: 1 1 auto;
-  transition: background 300ms;
-}
-
-/* Mobile: stack panes, preview first (the visual payoff) */
-@media (max-width: 880px) {
-  .lbs-studio { flex-direction: column; }
-  .lbs-preview { order: -1; }
-  .lbs-canvas { min-height: 215px; }
-  .lbs-code { height: 215px; font-size: 10.5px; }
-  .lbs-hud-title { display: none; }
-  .lbs-minimap { display: none; }
-  .lbs-steps { flex-direction: column; gap: 0; }
-  .lbs-step { flex: none; }
-}
-@media (max-width: 560px) {
-  .lbs-eq { display: none !important; }
-  .lbs-hud { padding: 10px 12px; }
-}
-
 /* ------- Step bar (jump between form sections) ------- */
 .cr-sec { scroll-margin-top: 132px; }
 .cr-steps {
@@ -1144,3 +975,96 @@
   .cr-ready-nudge { animation: crNudge 4s ease-in-out infinite; }
 }
 @keyframes float-in-greet { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* ══════════ First view: three fields and one button ══════════
+   Business name, the shop's story, WhatsApp number — then Generate.
+   Everything else lives in the collapsed "Tetapan lanjutan" below. */
+.cr-first { padding: 28px; margin-bottom: 20px; position: relative; }
+.cr-first-title { font-size: 34px; font-weight: 700; letter-spacing: -0.035em; line-height: 1.08; margin: 14px 0 8px; color: #F5F5FA; }
+.cr-first-lede { color: #B8B8C8; font-size: 16px; line-height: 1.5; margin: 0 0 16px; max-width: 560px; }
+.cr-examples { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+.cr-field { margin-bottom: 18px; }
+.cr-field-label { display: flex; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 600; color: #F5F5FA; margin-bottom: 8px; }
+.cr-field-label .n {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 700;
+  background: rgba(199,255,61,.12); border: 1px solid rgba(199,255,61,.35); color: #C7FF3D;
+}
+.cr-field-help { font-size: 12.5px; color: #86869A; margin-top: 6px; line-height: 1.45; }
+/* 16px: a smaller font makes iOS Safari zoom the page when the field is tapped. */
+.cr-field .cr-input { font-size: 16px; padding: 13px 14px; border-radius: 12px; }
+.cr-field textarea.cr-input { min-height: 132px; line-height: 1.5; resize: vertical; }
+.cr-field.invalid .cr-input { border-color: rgba(255,90,95,.6); box-shadow: 0 0 0 3px rgba(255,90,95,.1); }
+.cr-field-error { font-size: 13px; color: #FCA5A5; margin-top: 7px; line-height: 1.45; }
+.cr-field-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.cr-inline-card { padding: 14px 16px; border-radius: 14px; margin-bottom: 14px; background: rgba(63,184,255,.06); border: 1px solid rgba(63,184,255,.25); }
+.cr-inline-card.warn { background: rgba(255,176,32,.06); border-color: rgba(255,176,32,.3); }
+.cr-inline-card h4 { font-size: 15px; font-weight: 600; color: #F5F5FA; margin: 0 0 4px; }
+.cr-inline-card p { font-size: 13px; color: #B8B8C8; margin: 0 0 12px; line-height: 1.5; }
+.cr-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* The one button. It follows the bottom of the screen while the three
+   fields are in view, so it never has to be hunted for on a phone. */
+/* Sticks to the bottom of the screen while the three fields scroll under
+   it. Solid from the button down, so text passing behind never shows
+   through the note. */
+.cr-go { position: sticky; bottom: 0; z-index: 5; margin: 0 -28px -28px; padding: 22px 28px calc(18px + env(safe-area-inset-bottom)); border-radius: 0 0 20px 20px; background: linear-gradient(180deg, rgba(15,15,26,0) 0, #0F0F1A 18px); }
+.cr-go .cr-gen-btn { margin-top: 0; min-height: 56px; font-size: 17px; }
+.cr-go-note { font-size: 12.5px; color: #86869A; text-align: center; margin: 10px 0 0; line-height: 1.45; }
+.cr-draft-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: #86869A; margin: 0 0 14px; }
+.cr-linkish { background: none; border: 0; padding: 0; color: #B8B8C8; text-decoration: underline; cursor: pointer; font: inherit; }
+
+.cr-adv-toggle {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+  padding: 16px 18px; border-radius: 16px; color: #F5F5FA; font-family: inherit;
+  background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.08);
+  transition: background 180ms, border-color 180ms;
+}
+.cr-adv-toggle:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.14); }
+.cr-adv-toggle .t { font-size: 15px; font-weight: 600; }
+.cr-adv-toggle .o { font-size: 11px; font-weight: 500; color: #86869A; border: 1px solid rgba(255,255,255,.12); border-radius: 999px; padding: 1px 8px; margin-left: 8px; }
+.cr-adv-toggle .s { display: block; font-size: 12.5px; color: #86869A; margin-top: 3px; line-height: 1.4; }
+.cr-adv-toggle .chev { margin-left: auto; flex-shrink: 0; color: #86869A; transition: transform 220ms; }
+.cr-adv-toggle[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.cr-adv { margin-top: 20px; }
+.cr-adv-intro { font-size: 13px; color: #86869A; margin: 0 0 16px; line-height: 1.5; }
+.cr-single { max-width: 860px; margin: 0 auto; }
+
+@media (max-width: 540px) {
+  .cr-first { padding: 18px; }
+  .cr-first-title { font-size: 27px; margin: 12px 0 6px; }
+  .cr-first-lede { font-size: 15px; margin-bottom: 12px; }
+  .cr-examples { margin-bottom: 16px; }
+  .cr-go { margin: 0 -18px -18px; padding: 22px 18px calc(16px + env(safe-area-inset-bottom)); }
+  /* The support-chat button floats in the bottom-right corner: keep the
+     note's words out from under it. */
+  .cr-go-note { font-size: 12px; text-align: left; padding-right: 56px; }
+}
+
+/* ══════════ Build progress (generation overlay) ══════════
+   Real steps only — see lib/buildProgress.ts. */
+.bp { width: 100%; max-width: 520px; padding: 28px; position: relative; z-index: 1; }
+.bp-title { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: #F5F5FA; margin: 0 0 18px; line-height: 1.25; overflow-wrap: anywhere; }
+.bp-bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
+.bp-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6B5CFF, #C7FF3D); transition: width 600ms cubic-bezier(.25,1,.5,1); }
+.bp-meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #B8B8C8; margin: 8px 0 18px; }
+.bp-steps { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.bp-step { display: flex; align-items: center; gap: 10px; font-size: 14.5px; color: #5A5A6E; }
+.bp-dot { width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid rgba(255,255,255,.14); color: #05050C; }
+.bp-step-label { flex: 1; min-width: 0; }
+.bp-step-state { font-size: 11.5px; color: #5A5A6E; white-space: nowrap; }
+.bp-step.done { color: #B8B8C8; }
+.bp-step.done .bp-dot { background: #C7FF3D; border-color: #C7FF3D; }
+.bp-step.done .bp-step-state { color: #86869A; }
+.bp-step.active { color: #F5F5FA; font-weight: 600; }
+.bp-step.active .bp-dot { border-color: #6B5CFF; box-shadow: 0 0 0 4px rgba(107,92,255,.18); }
+.bp-step.active .bp-dot::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #6B5CFF; }
+.bp-step.active .bp-step-state { color: #A99CFF; font-weight: 500; }
+.bp-stale { font-size: 13px; color: #FFD38A; background: rgba(255,176,32,.07); border: 1px solid rgba(255,176,32,.25); border-radius: 12px; padding: 10px 12px; margin: 0 0 14px; line-height: 1.45; }
+.bp-note { font-size: 13.5px; color: #B8B8C8; margin: 0 0 6px; line-height: 1.5; }
+.bp-leave { color: #86869A; }
+.bp-job { font-size: 11px; color: #5A5A6E; margin: 12px 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .bp-step.active .bp-dot::after { animation: bp-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes bp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (max-width: 540px) { .bp { padding: 20px; } .bp-title { font-size: 19px; } }

@@ -54,6 +54,20 @@ class ImageSubject:
     #: model letters item names across the picture). Empty:
     #: ``stricter_prompt`` empties the first prompt.
     retry_clauses: Tuple[str, ...] = ()
+    #: First-attempt scenes for item slots, one per slot, for a category
+    #: whose "items" are not objects (a photographer's packages). They name
+    #: no item: "Wedding Photography" in a prompt is a couple's faces, every
+    #: time, and the check then refuses the picture. Empty: the item clause.
+    scene_clauses: Tuple[str, ...] = ()
+    #: Service words → the objects that tell that service apart from the
+    #: others on the page. A salon's haircut, keratin and colour cards all
+    #: came back as the same chair in the same room: the item clause drew
+    #: the room. First match wins; no match: the item clause.
+    service_scenes: Tuple[Tuple[Tuple[str, ...], str], ...] = ()
+    #: Second attempt for a category whose item IS an object (a garment, a
+    #: product): the same item in another presentation. A retry that only
+    #: adds "no text" to the first prompt draws the first picture again.
+    item_retry_clause: str = ""
 
 
 SUBJECTS: Tuple[ImageSubject, ...] = (
@@ -69,7 +83,42 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         key="salon",
         vision_label="a hair or beauty salon (salon chair, mirror, styling tools)",
         hero_clause="salon chair, large mirror, styling tools on the counter, clean modern salon interior, soft daylight",
-        item_clause="{item}, salon workstation with the tools for it, chair and mirror, clean modern salon interior",
+        item_clause="{item}, close-up of the tools and products for it laid out on a salon counter, soft daylight, no people",
+        service_scenes=(
+            (("keratin", "rebonding", "smoothing", "straighten", "relaxing", "lurus"),
+             "a flat iron, a wide-tooth comb and a bowl of smooth white hair cream with an applicator brush on a "
+             "marble salon counter, a long glossy straight hair swatch laid beside them, close-up, soft daylight, no people"),
+            (("colour", "color", "warna", "balayage", "highlight", "ombre", "bleach", "dye", "tint", "babylight"),
+             "a hair colour mixing bowl with a tint brush, folded foil sheets and a fan of dyed hair swatches in "
+             "several shades on a salon counter, close-up, soft daylight, no people"),
+            (("perm", "curl", "kerinting", "wave", "ikal"),
+             "perm rods and hair rollers in a tray with a curled hair swatch beside them on a salon counter, "
+             "close-up, soft daylight, no people"),
+            (("wash", "blow", "cuci", "shampoo", "syampu", "dry", "set rambut"),
+             "a salon backwash basin with a folded white towel and a hair dryer with a round brush beside it, "
+             "soft daylight, no people"),
+            (("cut", "potong", "gunting", "trim", "fringe", "layer", "bob"),
+             "hairdressing scissors, a cutting comb and sectioning clips laid on a folded black cutting cape, "
+             "close-up, soft daylight, no people"),
+            (("scalp", "kulit kepala", "hair spa", "treatment", "rawatan rambut", "mask", "protein", "botox"),
+             "a hair treatment mask in a plain bowl with a brush, a steamer hood and a folded warm towel in a "
+             "salon, close-up, soft daylight, no people"),
+            (("facial", "muka", "skin", "kulit wajah"),
+             "a facial treatment bed with rolled white towels, a jade roller and small plain unlabelled jars on a "
+             "tray, soft daylight, no people"),
+            (("manicure", "pedicure", "nail", "kuku", "gel"),
+             "a manicure table with nail files, a row of plain unlabelled nail polish bottles and a small hand "
+             "towel, close-up, soft daylight, no people"),
+            (("makeup", "make-up", "solek", "mekap", "andaman", "bridal"),
+             "makeup brushes fanned out beside an open eyeshadow palette and a plain compact on a vanity table, "
+             "close-up, soft warm light, no people"),
+            (("lash", "bulu mata", "brow", "kening"),
+             "eyelash extension tweezers and a tray of lash strips on a white towel, close-up, soft daylight, no people"),
+            (("massage", "urut", "spa", "aromaterapi", "refleksologi"),
+             "a spa treatment bed with rolled towels, a plain bottle of massage oil and smooth stones, warm light, no people"),
+            (("wax", "threading", "bulu"),
+             "a wax warmer with wooden spatulas and folded cloth strips on a clean treatment trolley, soft daylight, no people"),
+        ),
         verticals=("salon",),
         keywords=("salon", "rambut", "hair", "spa", "kecantikan", "beauty", "facial", "makeup", "bridal", "kuku", "nail", "manicure"),
     ),
@@ -77,7 +126,21 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         key="barber",
         vision_label="a barbershop (barber chair, clippers, mirror)",
         hero_clause="barbershop interior, leather barber chair, clippers and combs on the counter, mirror, clean and bright",
-        item_clause="{item}, barber tools laid out on the counter, barber chair and mirror, clean barbershop interior",
+        item_clause="{item}, close-up of the barber tools for it laid out on the counter, clean barbershop, no people",
+        service_scenes=(
+            (("shave", "cukur", "razor", "beard", "janggut", "jambang", "misai"),
+             "a straight razor, a shaving brush and a bowl of shaving foam on a folded towel on a barbershop "
+             "counter, close-up, warm light, no people"),
+            (("colour", "color", "warna", "dye", "bleach", "highlight"),
+             "a hair colour mixing bowl with a tint brush and folded foil sheets on a barbershop counter, close-up, no people"),
+            (("wash", "cuci", "shampoo", "syampu", "scalp", "treatment", "rawatan"),
+             "a barbershop wash basin with a folded towel and plain unlabelled bottles, soft light, no people"),
+            (("kid", "kanak", "budak", "child"),
+             "a small booster seat on a leather barber chair with a comb and child-size cape, bright barbershop, no people"),
+            (("cut", "potong", "gunting", "fade", "trim", "crop", "style", "pomade"),
+             "electric hair clippers with guard combs, barber scissors and a comb laid on a black cape, close-up, "
+             "barbershop counter, no people"),
+        ),
         verticals=("salon", "services"),
         keywords=("barber", "barbershop", "gunting rambut lelaki", "grooming", "fade"),
     ),
@@ -102,12 +165,65 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
                   "battery replacement", "tukar bateri", "tempered glass", "phone case", "casing", "gadget", "tablet"),
     ),
     ImageSubject(
+        # Its own subject, before workshop: an air-conditioning business's
+        # three services ("Normal Service", "Chemical Wash", "Gas Top-up")
+        # were all drawn as "tools on a workbench" (job ea1eddee's trade).
+        key="aircond",
+        vision_label=(
+            "an air-conditioning service (a split air-conditioner indoor or outdoor unit, its filters or "
+            "coils, or the tools used to service it)"
+        ),
+        hero_clause=(
+            "a clean plain white split air-conditioner on the wall of a bright living room, a step ladder and "
+            "an open tool bag below it, no markings, wide view, no people"
+        ),
+        item_clause=(
+            "{item}, a plain white split air-conditioner with its front cover open and service tools on a step "
+            "ladder beside it, no markings, bright room, no people"
+        ),
+        service_scenes=(
+            (("chemical", "kimia", "overhaul", "wash", "cuci"),
+             "a wall-mounted split air-conditioner with its front cover open, a blue wash bag fitted under it and "
+             "a water spray cleaning the cooling fins, plain white unit with no markings, bright room, no people"),
+            (("gas", "top-up", "top up", "refill", "isi"),
+             "a refrigerant cylinder and a hose set connected to the service valves of a plain outdoor "
+             "air-conditioner compressor unit, no markings, no readable dials, daylight, no people"),
+            (("install", "pasang", "pemasangan", "relocat", "pindah"),
+             "a new plain white split air-conditioner unit mounted on a clean wall, a step ladder and a cordless "
+             "drill below it, no markings, bright room, no people"),
+            (("normal", "biasa", "basic", "general", "servis", "service", "selenggara", "maintenance"),
+             "the washable filters of a split air-conditioner being rinsed clean under a tap, the plain white "
+             "indoor unit open on the wall behind, no markings, bright room, no people"),
+            (("repair", "baiki", "rosak", "bocor", "leak", "troubleshoot"),
+             "the open casing of a plain outdoor air-conditioner compressor unit with a screwdriver set and a "
+             "multimeter with a blank screen on the ground beside it, no markings, daylight, no people"),
+        ),
+        verticals=("services", "general"),
+        keywords=("aircond", "air cond", "air-cond", "aircon", "penghawa dingin", "penyaman udara", "air conditioner",
+                  "air-conditioner", "air conditioning"),
+    ),
+    ImageSubject(
         key="workshop",
-        vision_label="a repair or service workshop (tools, equipment, workbench, air-conditioner or plumbing parts)",
+        vision_label="a repair or service workshop (tools, equipment, workbench, vehicle, plumbing or electrical parts)",
         hero_clause="service workshop bench with tools and equipment laid out, clean and organised, bright daylight, product photography",
         item_clause="{item}, the tools and parts for it laid out on a clean workbench, product photography",
+        service_scenes=(
+            (("tayar", "tyre", "tire", "rim", "alignment", "balancing"),
+             "a car wheel with a plain tyre on a workshop floor beside a wheel wrench and a jack, no markings, no people"),
+            (("minyak", "oil", "enjin", "engine", "tune"),
+             "an open car bonnet with a clean engine bay, an oil funnel and a plain unlabelled oil can on the "
+             "fender cover, workshop, no markings, no people"),
+            (("brek", "brake"),
+             "a car brake disc and caliper with the wheel removed, tools on a tray beside it, workshop, no markings, no people"),
+            (("bateri", "battery"),
+             "a plain unlabelled car battery on a workbench with jump leads and a spanner beside it, no markings, no people"),
+            (("paip", "plumb", "pipe", "sinki", "tandas", "leak", "bocor"),
+             "a pipe wrench, plumber's tape and new pipe fittings laid beside an open sink cabinet, clean and bright, no people"),
+            (("wiring", "elektrik", "electric", "lampu", "suis", "db box"),
+             "an electrician's pliers, a tester screwdriver and coils of wire laid on a clean workbench, no markings, no people"),
+        ),
         verticals=("services", "general"),
-        keywords=("bengkel", "workshop", "aircond", "air cond", "air-cond", "paip", "plumbing", "elektrik", "electrical", "repair", "baiki", "servis kereta", "tayar", "mekanik", "renovation", "kontraktor", "pembinaan", "wiring", "cctv"),
+        keywords=("bengkel", "workshop", "paip", "plumbing", "elektrik", "electrical", "repair", "baiki", "servis kereta", "tayar", "mekanik", "renovation", "kontraktor", "pembinaan", "wiring", "cctv"),
     ),
     ImageSubject(
         key="cleaning",
@@ -135,37 +251,46 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         # person whose face cannot be made out is not a face.
         key="photography",
         vision_label=(
-            "a photographer's or videographer's work or equipment: a wedding, event or portrait scene "
-            "(people in silhouette, from behind or at a distance), a decorated venue, details such as "
-            "rings, a bouquet or a table setting, or a camera, lights and a backdrop"
+            "a photographer's or videographer's work or equipment: a camera and lens, a printed photo album, "
+            "wedding or event details such as rings, a bouquet or a table setting, a decorated venue, or "
+            "studio lights and a backdrop (people, if any, only in silhouette, from behind or at a distance)"
         ),
+        # The first prompts used to ask for a couple "from behind". The image
+        # model drew their faces anyway, the check refused the picture, and
+        # every slot was generated twice (job ea5fff8d: five pictures, 320
+        # seconds, none on the page). The first attempt now draws what a
+        # photographer's page can show without anybody in it.
         hero_clause=(
-            "the photographer's work: cinematic back-view silhouette composition at golden hour, the people "
-            "photographed from behind with their backs to the camera, looking out over an elegant venue, faces "
-            "not visible, professional photography"
+            "an elegant decorated wedding venue at golden hour, a flower arch, warm string lights and a laid "
+            "table, wide view, artistic professional photography, no people"
         ),
         item_clause=(
-            "{item}, artistic professional photography, cinematic back-view silhouette and candid detail shots, "
-            "any people photographed from behind with their backs to the camera, faces not visible, golden hour lighting"
+            "{item}, a plain unbranded professional camera with a lens resting beside a closed linen photo "
+            "album on a wooden table, soft window light, no logos, no markings, no people"
+        ),
+        scene_clauses=(
+            "a plain unbranded professional camera and two lenses laid on a wooden table, soft window light, "
+            "shallow depth of field, no logos, no markings, no people",
+            "a closed linen-covered wedding photo album tied with a ribbon beside a small bouquet on a wooden "
+            "table, soft window light, nothing printed on the cover, no people",
+            "close-up of two wedding rings resting on a flower bouquet, shallow depth of field, warm light, "
+            "artistic professional photography, no people",
+            "a decorated wedding dais with flowers and draped fabric in an event hall, warm evening light, "
+            "artistic professional photography, no people",
         ),
         vision_note=(
             "People are what a photographer photographs. A person seen from behind, far away, or as a dark "
             "silhouette whose eyes, nose and mouth cannot be made out does NOT count as a face. A face whose "
             "features can be made out, even in profile or in dim light, DOES count as a face."
         ),
-        # A second attempt that asks for "an empty scene" of a silhouette
-        # composition came back as a bare sunset sky and a mirror on a wall.
-        # The image model also keeps drawing a couple's faces whatever the
-        # prompt says, so most first attempts are rejected for a face: each
-        # slot falls back to its own scene with nobody in it, and the page
-        # keeps its photographs.
+        # The second attempt is another subject, not the first one reworded.
         retry_clauses=(
-            "an elegant decorated event venue at golden hour, flowers, warm string lights and a laid table, "
-            "artistic professional photography, no people",
-            "close-up detail photograph of a flower arrangement and table decorations at an event, shallow "
-            "depth of field, warm light, artistic professional photography, no people",
             "a decorated event hall with rows of empty chairs, flower arrangements and hanging lights, warm "
             "evening light, artistic professional photography, no people",
+            "a photography studio with softbox lights on stands and a plain paper backdrop, an empty stool in "
+            "the middle, no logos, no people",
+            "close-up detail photograph of a flower arrangement and table decorations at an event, shallow "
+            "depth of field, warm light, artistic professional photography, no people",
             "a plain unbranded professional camera on a tripod in a softly lit event hall, warm lights blurred "
             "behind it, no logos, no markings, no people",
         ),
@@ -248,13 +373,21 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
             "clothing or fashion (a garment, or a fashion accessory such as a bag, shoes or a scarf, as a "
             "flat-lay, on a hanger or on a mannequin)"
         ),
+        # The hero is cropped to a wide banner. A flat-lay of folded cloth
+        # cropped that way was a strip of black fabric (boutique, live): the
+        # hero is the whole rail, seen from far enough to survive the crop.
         hero_clause=(
-            "flat-lay of folded garments on a plain surface or a garment on a mannequin, clean studio lighting, "
-            "plain unbranded garments, collars closed"
+            "a clothing rail of colourful garments on wooden hangers in a bright boutique, every garment "
+            "visible from shoulder to hem, wide view with space around the rail, soft daylight, plain "
+            "unbranded garments"
         ),
         item_clause=(
-            "flat-lay or mannequin shot of {item}, plain background, clean studio lighting, product photography, "
-            "one plain unbranded piece"
+            "flat-lay or mannequin shot of {item}, the whole piece in frame, plain background, clean studio "
+            "lighting, product photography, one plain unbranded piece"
+        ),
+        item_retry_clause=(
+            "{item} hanging on a plain wooden hanger against a plain light wall, front view, the whole piece in "
+            "frame from shoulder to hem, nothing printed on it, no label, no tag, no people"
         ),
         # Three clothing drafts lost 11 of 15 photographs to the text check,
         # most of them for the maker's label the model sews into a collar.
@@ -271,6 +404,10 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         vision_label="retail products on display (product photography)",
         hero_clause="the shop's products arranged on a plain surface, clean studio lighting, product photography",
         item_clause="product photography of {item} on a plain surface, clean studio lighting",
+        item_retry_clause=(
+            "{item}, one single plain unbranded piece centred on a seamless light backdrop, seen from above, "
+            "nothing printed on it, no packaging, no label, no people"
+        ),
         verticals=("general", "clothing"),
         keywords=("kedai", "runcit", "produk", "product", "gadget", "telefon", "hardware", "aksesori", "accessories", "borong", "online shop"),
     ),
@@ -332,6 +469,50 @@ _VERTICAL_DEFAULT = {
     "clothing": "clothing",
     "general": "retail",
 }
+
+
+#: The safe fallback: stock photos for a category, used ONLY when every
+#: generated picture for the page failed (the provider was down, or the
+#: check refused them all) so a site that asked for pictures never ships
+#: with none. Each id below was opened and looked at: it shows the
+#: category, with no face and nothing written on it. (The older stock
+#: pool in ai_service is not used for this: its "baju kurung" is a plate
+#: of sushi and its "tyre" is a game controller.) A category with no
+#: entry has no fallback, and the build is flagged for a human instead.
+FALLBACK_PHOTOS: Dict[str, Tuple[str, ...]] = {
+    "laundry": ("1545173168-9f1947eebb7f", "1582735689369-4fe89db7114c"),
+    "salon": ("1521590832167-7bcbfaa6381f", "1560066984-138dadb4c035"),
+    "barber": ("1585747860715-2ba37e788b70",),
+    "phone_shop": ("1556656793-08538906a9f8",),
+    "aircond": ("1601993198415-19d86ae28424",),
+    "workshop": ("1530046339160-ce3e530c7d2f", "1486262715619-67b85e0b08d3"),
+    "cleaning": ("1563453392212-326f5e854473", "1527515637462-cff94eecc1ac"),
+    "tuition": ("1497633762265-9d179a990aa6",),
+    "photography": (
+        "1452587925148-ce544e77e70d", "1516035069371-29a1b244cc32", "1464366400600-7168b8af9bc3",
+        "1519167758481-83f550bb49b3", "1487530811176-3780de880c2d",
+    ),
+    "fitness": ("1534438327276-14e5300c3a48", "1517836357463-d25dfeac3438"),
+    "clinic": ("1629909613654-28e377c37b09",),
+    "pets": ("1548199973-03cce0bbc87b", "1450778869180-41d0601e046e", "1514888286974-6c03e2ca1dba"),
+    "carwash": ("1520340356584-f9917d1eea6f",),
+    "printing": ("1503694978374-8a2fa686963a",),
+    "florist": ("1487530811176-3780de880c2d",),
+    "clothing": ("1489987707025-afc232f7ea0f", "1567401893414-76b7b1e5a7a5", "1441986300917-64674bd600d8"),
+    "retail": ("1607082348824-0a96f2a4b9da",),
+    "lodging": ("1631049307264-da0ec9d70304", "1566073771259-6a8506099945", "1522708323590-d24dbb6b0267"),
+    "office": ("1497366811353-6870744d04b2", "1497366216548-37526070297c"),
+}
+
+
+def fallback_photo_urls(subject: Optional[ImageSubject]) -> List[str]:
+    """The category's safe stock photos, in order (hero first)."""
+    if subject is None:
+        return []
+    return [
+        f"https://images.unsplash.com/photo-{photo_id}?w=1200&q=80"
+        for photo_id in FALLBACK_PHOTOS.get(subject.key, ())
+    ]
 
 
 def is_fnb_vertical(vertical: Optional[str]) -> bool:
@@ -412,14 +593,16 @@ def with_negative(prompt: str) -> str:
 #: Labuh" as a thing, so it wrote the words on the picture as a caption;
 #: given the garment in plain picture words it draws it. Longest first.
 _GARMENT_WORDS: Tuple[Tuple[str, str], ...] = (
-    ("baju kurung moden", "modern long tunic with a matching long skirt"),
-    ("baju kurung kedah", "loose hip-length tunic with a matching long skirt"),
-    ("baju kurung", "long-sleeved long tunic with a matching long skirt"),
+    # "Baju Kurung Moden" came back as an open-front cardigan: "tunic" alone
+    # lets the model choose the front. A kurung is pulled on over the head.
+    ("baju kurung moden", "closed-front pullover long-sleeved knee-length tunic with a round neckline and no buttons or front opening, worn with a matching long skirt"),
+    ("baju kurung kedah", "loose closed-front pullover hip-length tunic with a round neckline and no front opening, worn with a matching long skirt"),
+    ("baju kurung", "closed-front pullover long-sleeved knee-length tunic with a round neckline and no front opening, worn with a matching long skirt"),
     ("baju melayu", "men's long-sleeved tunic with matching trousers"),
     ("kebaya labuh", "long fitted long-sleeved blouse with a front opening and a long skirt"),
     ("baju kebaya", "fitted long-sleeved blouse with a front opening and a long skirt"),
     ("kebaya", "fitted long-sleeved blouse with a front opening and a long skirt"),
-    ("kurung", "long-sleeved long tunic with a matching long skirt"),
+    ("kurung", "closed-front pullover long-sleeved knee-length tunic with a round neckline and no front opening, worn with a matching long skirt"),
     ("jubah", "long loose ankle-length robe dress"),
     ("telekung", "white prayer garment set"),
     ("tudung bawal", "plain square hijab headscarf of thin silky fabric"),
@@ -477,6 +660,17 @@ def plain_hero_prompt(subject: ImageSubject) -> str:
     )
 
 
+def service_scene(subject: ImageSubject, item: Optional[str]) -> str:
+    """The scene that tells this service apart ("Keratin" → flat iron and
+    treatment cream; "Potong Rambut" → scissors and comb), or "" when the
+    category has none for it."""
+    low = f" {str(item or '').lower()} "
+    for words, scene in subject.service_scenes:
+        if any(w in low for w in words):
+            return scene
+    return ""
+
+
 def lock_prompt(
     kind: str,
     subject: ImageSubject,
@@ -484,21 +678,36 @@ def lock_prompt(
     item: Optional[str] = None,
     context: Optional[str] = None,
     extra: Optional[str] = None,
+    variant: int = 0,
 ) -> str:
     """Build a category-locked prompt: subject clause first, then the item
     and the business context (and any extra composition clause), F&B
-    wording scrubbed, negative appended."""
+    wording scrubbed, negative appended.
+
+    ``variant`` is the slot number. A category with ``scene_clauses`` draws
+    one of those per slot instead of the item's name; a service the
+    category has a scene for (``service_scenes``) draws that scene. Both
+    describe the whole picture, so the business line is left out of them:
+    it lists everything else the shop does, and the model draws that."""
     if kind == "hero":
         body = subject.hero_clause
     else:
         named = scrub_brands((item or "the service").strip()) or "the service"
-        drawn = garment_words(named) if subject.key == "clothing" else named
-        body = subject.item_clause.format(item=drawn)
-        if drawn != named:
-            # A garment the glossary knows is fully described already. The
-            # business line lists everything else the shop sells, and the
-            # model drew that instead: "Tudung Bawal" came back as a tunic.
+        scene = service_scene(subject, named)
+        if subject.scene_clauses:
+            body = subject.scene_clauses[max(variant - 1, 0) % len(subject.scene_clauses)]
             context = None
+        elif scene:
+            body = scene
+            context = None
+        else:
+            drawn = garment_words(named) if subject.key == "clothing" else named
+            body = subject.item_clause.format(item=drawn)
+            if drawn != named:
+                # A garment the glossary knows is fully described already. The
+                # business line lists everything else the shop sells, and the
+                # model drew that instead: "Tudung Bawal" came back as a tunic.
+                context = None
     if context:
         context = scrub_brands(scrub_fnb_wording(context))
         body = f"{body}, for the business: {garment_words(context) if subject.key == 'clothing' else context}"
@@ -694,18 +903,39 @@ def plain_scene_prompt(subject: ImageSubject, variant: int = 0) -> str:
     return with_negative(f"{scene}, nothing written or printed anywhere")
 
 
-def stricter_prompt(prompt: str, subject: Optional[ImageSubject] = None, variant: int = 0, *, named: bool = True) -> str:
-    """Second attempt after a failed vision check: an empty scene, nothing
-    written anywhere, nobody in frame. A category with ``retry_clauses``
-    gets one of those scenes (``variant`` picks it) instead of its first
-    prompt emptied of people.
+def stricter_prompt(
+    prompt: str, subject: Optional[ImageSubject] = None, variant: int = 0, *, named: bool = True,
+    item: Optional[str] = None,
+) -> str:
+    """Second attempt after a failed vision check. It changes what is
+    drawn, not only the wording: the picture that was refused came from
+    the first prompt, and the same prompt with "no text" added draws it
+    again.
 
-    ``named=False`` is a slot with no item card to match: a page with no
-    item list names its pictures after services read out of the story
-    ("Pakej Premium"), and the model wrote those names into the picture a
-    second time. Such a slot gets the category's plain scene instead."""
-    if subject is not None and (subject.retry_clauses or not named):
-        return plain_scene_prompt(subject, variant)
+    * A category with ``retry_clauses`` gets one of those scenes
+      (``variant`` picks it).
+    * A slot with no item card to match (``named=False``: a page with no
+      item list names its pictures after services read out of the story,
+      and the model wrote those names into the picture) gets the
+      category's plain scene.
+    * An item that is an object (``item_retry_clause``: a garment, a
+      product) is drawn again in another presentation, so the card still
+      shows the item.
+    * Any other item (a service) gets the category's plain scene, in the
+      framing of its slot.
+    * The hero, and F&B (no subject), keep the first prompt with every
+      exclusion; the hero's third attempt is the plain category scene."""
+    if subject is not None:
+        if subject.retry_clauses or not named:
+            return plain_scene_prompt(subject, variant)
+        if subject.item_retry_clause and item:
+            named_item = scrub_brands(str(item).strip()) or "the item"
+            drawn = garment_words(named_item) if subject.key == "clothing" else named_item
+            return with_negative(
+                f"{subject.item_retry_clause.format(item=drawn)}, nothing written or printed anywhere"
+            )
+        if item:
+            return plain_scene_prompt(subject, variant)
     base = (prompt or "").rstrip()
     if base.lower().endswith(NEGATIVE_PROMPT.lower()):
         base = base[: -len(NEGATIVE_PROMPT)].rstrip().rstrip(",")
@@ -713,3 +943,44 @@ def stricter_prompt(prompt: str, subject: Optional[ImageSubject] = None, variant
         f"{base}, empty scene with no people at all, no hands, no faces, absolutely no text or lettering "
         f"or numbers or signs anywhere in the image, plain surfaces, {NEGATIVE_PROMPT}"
     )
+
+
+#: What a prompt carries besides the scene: the exclusions and the line
+#: about the business. Neither is something the check should look for.
+_SCENE_TAIL_RE = re.compile(
+    r",\s*(?:for the business:.*|empty scene with no people at all.*|nothing written or printed anywhere.*|"
+    r"simple composition, plain surfaces.*|no text, no (?:letters|words).*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def requested_scene(prompt: Optional[str]) -> str:
+    """The scene a prompt asks for, without its exclusions or the business
+    line: what the picture was supposed to be."""
+    text = re.sub(r"\s+", " ", str(prompt or "")).strip()
+    for _ in range(4):
+        shorter = _SCENE_TAIL_RE.sub("", text).strip().rstrip(",")
+        if shorter == text:
+            break
+        text = shorter
+    return text[:400]
+
+
+FOOD_VISION_LABEL = "food or drink for a restaurant, café or bakery"
+
+
+def expected_subject(subject: Optional[ImageSubject], prompt: Optional[str] = None) -> str:
+    """What the image check is told to expect for one picture: the
+    category's label AND the scene that picture's own prompt asked for.
+
+    Both come from the same spec as the prompt, so the check cannot ask
+    for something the prompt did not draw. A wedding photographer's five
+    pictures were drawn as venue scenes and refused for not being "a
+    photography studio with equipment or backdrop" (job ea5fff8d): the
+    label was written by hand, apart from the clauses. Text, faces and
+    food are still judged on their own questions."""
+    label = subject.vision_label if subject is not None else FOOD_VISION_LABEL
+    scene = requested_scene(prompt)
+    if not scene:
+        return label
+    return f'{label}. This picture was requested as: "{scene}". A picture of that scene matches the category'
