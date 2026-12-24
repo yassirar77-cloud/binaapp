@@ -17,7 +17,7 @@
 -- HOW TO APPLY: run in the Supabase SQL editor. Not auto-applied. Safe to
 -- run more than once. Until it is applied the app keeps working: events are
 -- dropped with a log line and the admin funnel shows "no data yet".
--- Rollback: migrations/rollbacks/077_funnel_daily_counts_rollback.sql
+-- Rollback: migrations/rollbacks/079_funnel_daily_counts_rollback.sql
 
 BEGIN;
 

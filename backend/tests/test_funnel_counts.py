@@ -7,7 +7,7 @@ Signup-to-publish funnel (app.services.funnel_counts, /api/v1/funnel/event,
   personal data can be sent, stored or logged;
 - Do-Not-Track, Global Privacy Control and bots are not counted;
 - one address cannot inflate the numbers; the address itself is never kept;
-- a missing table (migration 077 not applied) never breaks the page;
+- a missing table (migration 079 not applied) never breaks the page;
 - the admin view is admin-only and shows counts and conversion per step.
 """
 from pathlib import Path
@@ -67,7 +67,7 @@ class TestEventList:
         assert list(allowed) == EVENTS
 
     def test_migration_allows_exactly_the_same_events(self):
-        sql = (Path(__file__).resolve().parents[1] / "migrations" / "077_funnel_daily_counts.sql").read_text()
+        sql = (Path(__file__).resolve().parents[1] / "migrations" / "079_funnel_daily_counts.sql").read_text()
         for event in EVENTS:
             assert f"'{event}'" in sql
         assert "ENABLE ROW LEVEL SECURITY" in sql

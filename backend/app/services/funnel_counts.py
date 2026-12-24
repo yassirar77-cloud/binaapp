@@ -7,7 +7,7 @@ module counts how many times each step of the create flow is reached per
 day, so the drop-off can be seen in the admin screen.
 
 What is stored: one row per (day, event) with a number
-(``funnel_daily_counts``, migration 077). That is all.
+(``funnel_daily_counts``, migration 079). That is all.
 
 What is NOT stored, by construction:
   * no user id, email, phone, business name or any text the visitor typed —
@@ -109,7 +109,7 @@ async def record_funnel_event(event: str, day: Optional[str] = None) -> bool:
     """Add one to today's counter for ``event``. Never raises.
 
     Returns False (and logs the error class only) when the event is not on
-    the list or the database refuses — for instance before migration 077
+    the list or the database refuses — for instance before migration 079
     has been applied.
     """
     if not is_funnel_event(event):
@@ -123,7 +123,7 @@ async def record_funnel_event(event: str, day: Optional[str] = None) -> bool:
                 headers=service.service_headers,
             )
         if resp.status_code >= 400:
-            logger.warning(f"[funnel] count not saved for {event}: HTTP {resp.status_code} (migration 077 applied?)")
+            logger.warning(f"[funnel] count not saved for {event}: HTTP {resp.status_code} (migration 079 applied?)")
             return False
         return True
     except Exception as e:
@@ -133,7 +133,7 @@ async def record_funnel_event(event: str, day: Optional[str] = None) -> bool:
 
 async def fetch_funnel_rows(days: int, today: Optional[str] = None) -> Optional[List[Dict[str, Any]]]:
     """Rows for the last ``days`` days (today included), or None when the
-    table cannot be read (migration 077 not applied, database down)."""
+    table cannot be read (migration 079 not applied, database down)."""
     end = date.fromisoformat(today or myt_today())
     start = end - timedelta(days=max(1, days) - 1)
     try:
@@ -150,7 +150,7 @@ async def fetch_funnel_rows(days: int, today: Optional[str] = None) -> Optional[
                 headers=service.service_headers,
             )
         if resp.status_code >= 400:
-            logger.warning(f"[funnel] read failed: HTTP {resp.status_code} (migration 077 applied?)")
+            logger.warning(f"[funnel] read failed: HTTP {resp.status_code} (migration 079 applied?)")
             return None
         rows = resp.json()
         return rows if isinstance(rows, list) else None

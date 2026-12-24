@@ -31,7 +31,7 @@ describe('admin funnel view', () => {
 
   it('says so when the counts table does not exist yet, instead of showing zeros as fact', () => {
     expect(panel).toMatch(/!data\.available/)
-    expect(panel).toContain('077_funnel_daily_counts.sql')
+    expect(panel).toContain('079_funnel_daily_counts.sql')
   })
 
   it('shows the step-to-step conversion and the biggest drop', () => {

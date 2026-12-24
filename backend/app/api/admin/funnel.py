@@ -21,7 +21,7 @@ async def get_funnel(days: int = Query(30, ge=1, le=90), _admin: dict = Depends(
     # The 30-day total needs 30 days of rows even when fewer are listed.
     rows = await fetch_funnel_rows(max(days, 30))
     summary = summarize_funnel(rows or [], days=days)
-    # False means the table could not be read (migration 077 not applied
+    # False means the table could not be read (migration 079 not applied
     # yet, or the database is down) — the zeros are then "unknown", not "none".
     summary["available"] = rows is not None
     return summary

@@ -86,7 +86,7 @@ export default function FunnelPanel({ apiFetch }: { apiFetch: (path: string) => 
 
       {!data.available && (
         <div className="border border-yellow-200 bg-yellow-50 rounded-lg p-3 text-sm text-yellow-800">
-          Jadual kiraan belum boleh dibaca. Jalankan migrasi <code>077_funnel_daily_counts.sql</code> di Supabase;
+          Jadual kiraan belum boleh dibaca. Jalankan migrasi <code>079_funnel_daily_counts.sql</code> di Supabase;
           sehingga itu angka di bawah bermaksud &quot;tidak diketahui&quot;, bukan sifar.
         </div>
       )}
