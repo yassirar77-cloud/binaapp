@@ -2179,6 +2179,7 @@ async def run_generation_task(
         # The fields were left empty but the story gives the details
         # ("Contact via WhatsApp 011-… or email …"): the page closed on
         # "Email me to book" over no email, no number and no button.
+        from app.services.payment_display import shown_payment_methods
         from app.services.story_contacts import email_from_story, whatsapp_from_story
         if whatsapp_enabled and not wa_digits:
             wa_digits = whatsapp_from_story(description)
@@ -2263,10 +2264,12 @@ async def run_generation_task(
             include_contact_form=bool((selected_features or {}).get("contactForm")),
             include_social=bool((selected_features or {}).get("socialMedia")) and bool(social_media),
             social_media=(social_media if isinstance(social_media, dict) else None),
-            payment_methods=[
-                key for key, on in (("cod", (payment or {}).get("cod")), ("qr", (payment or {}).get("qr")))
-                if isinstance(payment, dict) and on
-            ] or None,
+            # COD is the form's default for every business; a service
+            # business shows it only when the merchant chose it.
+            payment_methods=shown_payment_methods(
+                payment, business_type=business_type, business_name=business_name, description=description,
+                delivery_on=bool((selected_features or {}).get("deliverySystem")) or bool(delivery),
+            ) or None,
             hero_video=bool(hero_video),
             opening_hours=opening_hours,
             multi_style=bool(multi_style),
@@ -2279,6 +2282,7 @@ async def run_generation_task(
             # is set, so the model was reading the address out of the prose.
             location_address=(address or "").strip(),
             include_ecommerce=False,
+            delivery_enabled=bool((selected_features or {}).get("deliverySystem")) or bool(delivery),
             contact_email=story_email or None,
             # If user chose "none", do not pass any uploaded images through.
             uploaded_images=(images if (images and normalized_image_choice != "none") else []),
@@ -2409,7 +2413,7 @@ async def run_generation_task(
                     )
                 if ai_response.needs_manual_review:
                     logger.error(
-                        f"🔴 Job {job_id[:8]} flagged for manual review (double truncation)"
+                        f"🔴 Job {job_id[:8]} flagged for manual review (double truncation or no image on the page)"
                     )
                 if _menu_severe:
                     logger.error(
@@ -3675,6 +3679,24 @@ MANDATORY REQUIREMENTS:
             "error": "business_name_required",
             "message": missing_name_message(language),
             "field": "business_name",
+        })
+
+    # No way to reach the business, no site: the page would close on "book
+    # by email" over no email, no number and no button (Weezee). The
+    # merchant is asked for a contact method BEFORE anything is generated
+    # or any quota is spent.
+    from app.services.story_contacts import contact_methods, missing_contact_message
+    if not contact_methods(
+        whatsapp_number, str(body.get("description") or body.get("business_description") or ""),
+        email=body.get("contact_email") or body.get("email"),
+        social_media=social_media if isinstance(social_media, dict) else None,
+    ):
+        logger.warning("📵 Generation blocked — no WhatsApp number, phone, email or social link supplied")
+        return JSONResponse(status_code=400, content={
+            "success": False,
+            "error": "contact_method_required",
+            "message": missing_contact_message(language),
+            "field": "whatsapp_number",
         })
 
     # Legacy in-memory 3/day guard — anonymous/guest traffic only. Logged-in

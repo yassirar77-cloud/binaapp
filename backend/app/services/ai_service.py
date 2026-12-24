@@ -8731,10 +8731,12 @@ IMPORTANT RULES:
         except Exception as _floor_err:
             logger.warning(f"⚠️ Quality floor skipped: {_floor_err}")
         await update_progress(85, "Checking the page against your brief")
+        html, _unbacked = self._enforce_copy_claims(html, request)
         with _timed_step("validation", step_timings, step_outcomes):
             # prompt="" → validate only; a composed page is never "repaired"
             # by a model rewrite.
             html, validation = await self._validate_and_repair(html, request, prompt="", model="composer")
+        self._add_copy_claim_errors(validation, _unbacked)
         total_time = time.time() - start_time
         logger.info(f"✅ COMPOSED PAGE COMPLETE — {len(html)} chars in {total_time:.1f}s")
         self._log_timing_breakdown(step_timings, total_time)
@@ -9340,14 +9342,27 @@ IMPORTANT RULES:
         if subject is None and category != "food":
             subject = image_subjects.subject_for(self._CATEGORY_TO_VERTICAL.get(category, "general"), business_context, biz_type)
         if subject is not None and category != "food":
-            _extra = self._COUPLE_COMPOSITION_CLAUSE if category == "creative" else None
+            # The couple clause only belongs on a scene that has people in
+            # it; on a people-free scene it is what puts a couple there.
+            _extra = self._COUPLE_COMPOSITION_CLAUSE if (
+                category == "creative" and "no people" not in subject.hero_clause
+            ) else None
             locked = image_subjects.lock_prompt("hero", subject, context=business_context, extra=_extra)
             if merchant_prompt:
                 # The merchant's own words lead; the category clause still
                 # locks the subject behind them.
+                # The merchant's own picture may have people in it, so the
+                # couple clause stays with it.
+                # couple clause stays with it, people are kept faceless, and
+                # the clause's own "no people" does not contradict them.
+                _couple = (
+                    f"{self._COUPLE_COMPOSITION_CLAUSE}, any people only in silhouette or seen from behind, no visible faces"
+                    if category == "creative" else None
+                )
+                _clause = subject.hero_clause.replace(", no people", "") if _couple else subject.hero_clause
                 locked = image_subjects.with_negative(
-                    f"{image_subjects.scrub_fnb_wording(merchant_prompt)}, {subject.hero_clause}"
-                    + (f", {_extra}" if _extra else "")
+                    f"{image_subjects.scrub_fnb_wording(merchant_prompt)}, {_clause}"
+                    + (f", {_couple}" if _couple else "")
                 )
             elif (direction_cue or "").strip():
                 _cue = image_subjects.scrub_brands(image_subjects.scrub_fnb_wording(direction_cue.strip()))
@@ -9425,6 +9440,7 @@ IMPORTANT RULES:
     def _autofill_item_prompt(
         self, category: str, name: str, biz_type: str, business_context: str = "",
         subject: Optional["image_subjects.ImageSubject"] = None,
+        variant: int = 0,
     ) -> str:
         """Per-item prompt: the item itself is ALWAYS the subject.
 
@@ -9460,9 +9476,11 @@ IMPORTANT RULES:
             subject = image_subjects.subject_for(self._CATEGORY_TO_VERTICAL.get(category, "general"), business_context, biz_type)
         if subject is not None:
             # Round 2 (§A1): category-locked, F&B-scrubbed, negative appended.
+            _people_free = bool(subject.scene_clauses) or "no people" in subject.item_clause
             return image_subjects.lock_prompt(
                 "item", subject, item=name, context=business_context,
-                extra=(self._COUPLE_COMPOSITION_CLAUSE if category == "creative" else None),
+                extra=(self._COUPLE_COMPOSITION_CLAUSE if (category == "creative" and not _people_free) else None),
+                variant=variant,
             )
         if category == "creative":
             # The type of work named by the item is the subject; favour
@@ -9624,6 +9642,7 @@ IMPORTANT RULES:
         final_prompt: Optional[str] = None,
         verbatim: bool = False,
         named: bool = True,
+        item_name: Optional[str] = None,
     ) -> Optional[str]:
         """Round 2 (§A2): check a generated image; regenerate once with a
         stricter prompt on failure; drop it on a second failure. The
@@ -9636,7 +9655,10 @@ IMPORTANT RULES:
         lettered images."""
         if not self._image_check_available():
             return url
-        label = subject.vision_label if subject is not None else "food or drink for a restaurant, café or bakery"
+        # What the check expects is built from the same spec as the prompt
+        # (the category's label + the scene this prompt asked for), so it
+        # cannot ask for a picture the prompt did not draw.
+        label = image_subjects.expected_subject(subject, prompt)
         note = subject.vision_note if subject is not None else ""
         verdict = await image_vision_check.check_image(url, label, call_model=self._call_image_check_model, note=note)
         self._remember_image_verdict(url, verdict)
@@ -9646,13 +9668,18 @@ IMPORTANT RULES:
             return url
         logger.warning(f"👁️ Image check {slot_key}: REJECTED — {'; '.join(failures)} [{verdict.reason}] — regenerating stricter")
         self._last_image_rejections.append({"slot": slot_key, "reasons": failures, "reason": verdict.reason, "outcome": "retried"})
-        strict = image_subjects.stricter_prompt(prompt, subject, image_subjects.slot_variant(slot_key), named=named)
+        _variant = image_subjects.slot_variant(slot_key)
+        strict = image_subjects.stricter_prompt(prompt, subject, _variant, named=named, item=item_name)
+        if subject is not None and final_prompt == strict:
+            # A last attempt is never the picture that was just refused.
+            final_prompt = image_subjects.plain_scene_prompt(subject, _variant + 2)
         try:
             retry = await self._generate_image(strict, food=(is_food and not verbatim), zai_phase=zai_phase, doodle=doodle)
         except Exception as err:
             logger.warning(f"👁️ Image check {slot_key}: stricter regeneration failed: {err}")
             retry = None
         if retry:
+            label = image_subjects.expected_subject(subject, strict)
             verdict2 = await image_vision_check.check_image(retry, label, call_model=self._call_image_check_model, note=note)
             self._remember_image_verdict(retry, verdict2)
             failures2 = verdict2.failures(food_allowed=is_food)
@@ -9673,6 +9700,7 @@ IMPORTANT RULES:
                 logger.warning(f"👁️ Image check {slot_key}: dish-only regeneration failed: {err}")
                 last = None
             if last:
+                label = image_subjects.expected_subject(subject, final_prompt)
                 verdict3 = await image_vision_check.check_image(last, label, call_model=self._call_image_check_model, note=note)
                 self._remember_image_verdict(last, verdict3)
                 failures3 = verdict3.failures(food_allowed=is_food)
@@ -9863,7 +9891,7 @@ IMPORTANT RULES:
                 (
                     f"gallery{slot_no}",
                     name,
-                    self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject),
+                    self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject, variant=slot_no),
                 )
             )
         # Planned items past the four gallery slots go to menu-only slots
@@ -9881,7 +9909,9 @@ IMPORTANT RULES:
                     (
                         f"menuphoto{_n_extra}",
                         name,
-                        self._autofill_item_prompt(category, name, _biz_type, _biz_context, subject=_subject),
+                        self._autofill_item_prompt(
+                            category, name, _biz_type, _biz_context, subject=_subject, variant=4 + _n_extra,
+                        ),
                     )
                 )
             if _menu_only_names:
@@ -9962,12 +9992,13 @@ IMPORTANT RULES:
                         # The hero is the picture the page is composed
                         # around: it gets a third, plain try as well.
                         image_subjects.plain_hero_prompt(_subject)
-                        if (slot_key == "hero" and _subject is not None and not getattr(request, "hero_image_prompt", None)) else None
+                        if (slot_key == "hero" and _subject is not None) else None
                     ),
                     verbatim=_p in _verbatim_prompts,
                     # With no item list a gallery picture has no card to
                     # match: its second attempt is the category's own scene.
                     named=bool(_supplied) or slot_key == "hero",
+                    item_name=item_name,
                 )
                 return url, bool(url)
             if is_food:
@@ -10010,11 +10041,103 @@ IMPORTANT RULES:
                     # slot's image with its real item name for the HTML prompt.
                     image_urls[f"{slot_key}_name"] = item_name
 
+        # A site that asked for pictures never ships with none: when the
+        # hero (or the whole gallery of a page with no item list) came back
+        # empty, the category's own stock photos stand in.
+        _stock = 0
+        if _subject is not None:
+            _stock = await self._safe_category_fallback(
+                image_urls, work, _subject, fill_gallery=not _supplied,
+            )
+        _slots_wanted = [sk for sk, _, _ in work if sk == "hero" or sk.startswith("gallery")]
+        _slots_filled = [sk for sk in _slots_wanted if image_urls.get(sk)]
+        self._last_image_outcome = {
+            "wanted": len(work),
+            "generated": generated,
+            "stock_fallback": _stock,
+            "hero_missing": "hero" in _slots_wanted and not image_urls.get("hero"),
+            "none_on_page": bool(_slots_wanted) and not _slots_filled,
+        }
+        if self._last_image_outcome["none_on_page"]:
+            logger.error(
+                f"🔴 Auto-fill: NO image reached the page ({len(work)} wanted, "
+                f"{len(self._last_image_rejections)} check verdict(s) logged) — flagged for review"
+            )
+
         logger.info(
             f"🖼️ Auto-fill complete in {_gen_elapsed:.1f}s: {generated}/{len(work)} "
-            f"AI-generated (cap={cap}); {len(image_urls)} image URL(s) ready for HTML generation"
+            f"AI-generated (cap={cap}), {_stock} safe stock fallback(s); "
+            f"{len(image_urls)} image URL(s) ready for HTML generation"
         )
         return generated
+
+    async def _safe_category_fallback(
+        self,
+        image_urls: Dict,
+        work: List[Tuple[str, Optional[str], str]],
+        subject: "image_subjects.ImageSubject",
+        *,
+        fill_gallery: bool,
+    ) -> int:
+        """Fill what generation left empty from the category's hand-checked
+        stock photos (image_subjects.FALLBACK_PHOTOS). Returns how many
+        slots it filled.
+
+        * The hero, whenever it is empty: it is the picture the page is
+          built around.
+        * The gallery, only when ALL of it is empty and the page has no
+          item list (``fill_gallery``): a card that names the merchant's
+          own item keeps its text tile rather than a stock photo of
+          something else.
+
+        Each photo goes through the same vision check as a generated one
+        (right category, no food on a non-food page, nothing written on
+        it); one that fails is skipped. They are recorded as illustrative
+        ("Gambar hiasan"), never counted as AI images."""
+        slots = [sk for sk, _, _ in work if sk == "hero" or sk.startswith("gallery")]
+        targets = ["hero"] if ("hero" in slots and not image_urls.get("hero")) else []
+        if fill_gallery and not any(image_urls.get(f"gallery{i}") for i in range(1, 5)):
+            targets += [sk for sk in slots if sk.startswith("gallery")]
+        if not targets:
+            return 0
+        _used = {str(v) for v in image_urls.values() if v}
+        candidates = [u for u in image_subjects.fallback_photo_urls(subject) if u not in _used]
+        if not candidates:
+            logger.warning(f"🖼️ Safe fallback: no stock photo on file for '{subject.key}' — {len(targets)} slot(s) stay empty")
+            return 0
+        names = {sk: nm for sk, nm, _ in work}
+        filled = 0
+        for slot_key in targets:
+            while candidates:
+                url = candidates.pop(0)
+                if not await self._fallback_photo_passes(url, subject):
+                    continue
+                image_urls[slot_key] = url
+                if names.get(slot_key):
+                    image_urls[f"{slot_key}_name"] = names[slot_key]
+                self.__dict__.setdefault("_ai_image_urls", set()).add(url)
+                filled += 1
+                logger.warning(f"🖼️ Safe fallback: {slot_key} ← stock photo for '{subject.key}' ({url[:70]})")
+                break
+        return filled
+
+    async def _fallback_photo_passes(self, url: str, subject: "image_subjects.ImageSubject") -> bool:
+        """The same check a generated picture gets. With no vision model
+        the hand-checked photo is used as it is."""
+        if not self._image_check_available():
+            return True
+        try:
+            verdict = await image_vision_check.check_image(
+                url, subject.vision_label, call_model=self._call_image_check_model, note=subject.vision_note,
+            )
+        except Exception as err:
+            logger.warning(f"🖼️ Safe fallback: check failed for {url[:60]}: {err} — using the photo")
+            return True
+        self._remember_image_verdict(url, verdict)
+        failures = verdict.failures(food_allowed=False)
+        if failures:
+            logger.warning(f"🖼️ Safe fallback: stock photo refused — {'; '.join(failures)} [{verdict.reason}]")
+        return not failures
 
     async def generate_website(
         self,
@@ -10099,6 +10222,7 @@ IMPORTANT RULES:
             logger.warning(f"📍 Address resolution skipped: {_addr_err}")
 
         self._ai_image_urls = set()
+        self._last_image_outcome = {}
         self._menu_photo_urls = []
         # Check image_choice - skip ALL image generation if "none"
         image_urls = {}
@@ -10139,6 +10263,7 @@ IMPORTANT RULES:
             self._ai_image_urls = set(reuse_images.get("ai_image_urls") or ())
             self._last_poster_uploads = list(reuse_images.get("poster_uploads") or [])
             ai_images_generated = int(reuse_images.get("ai_images_generated") or 0)
+            self._last_image_outcome = dict(reuse_images.get("image_outcome") or {})
             logger.info(f"♻️ Reusing {len([k for k in image_urls if not k.endswith('_name')])} image(s) from the first build — no image generated")
             await update_progress(45, "Reusing the images")
         elif image_choice == "none":
@@ -10213,6 +10338,13 @@ IMPORTANT RULES:
 
             await update_progress(45, "AI images generated")
 
+        _img = getattr(self, "_last_image_outcome", None) or {}
+        if _img:
+            step_outcomes["images"] = (
+                "failed (no image reached the page)" if _img.get("none_on_page")
+                else f"success ({_img.get('generated', 0)} generated, {_img.get('stock_fallback', 0)} stock fallback)"
+            )
+
         # Which uploads are posters (tall or text-heavy): kept out of the
         # hero/about roles, fitted rather than filled, shown whole.
         _poster_uploads: List[str] = list(getattr(self, "_last_poster_uploads", None) or [])
@@ -10223,6 +10355,7 @@ IMPORTANT RULES:
             "ai_image_urls": sorted(getattr(self, "_ai_image_urls", None) or ()),
             "poster_uploads": list(_poster_uploads),
             "ai_images_generated": ai_images_generated,
+            "image_outcome": dict(_img),
         }
 
         # Consistent crop ratios per section (§6): hero 16:9, item tiles
@@ -10459,7 +10592,7 @@ IMPORTANT RULES:
             _composed.image_bundle = _image_bundle
             if _reused:
                 _composed.ai_images_count = 0  # nothing new was generated
-            return _composed
+            return self._flag_missing_images(_composed)
 
         prompt = self._build_strict_prompt(
             request.business_name,
@@ -11281,6 +11414,9 @@ IMPORTANT INSTRUCTIONS:
             )
             # Deterministic floor for the constraints the model keeps dropping.
             html = self._enforce_design_constraints(html, request)
+            # Copy may only point at what is on the page.
+            html, _unbacked = self._enforce_copy_claims(html, request)
+            self._add_copy_claim_errors(validation, _unbacked)
             # P3 telemetry: which Layout Safety Guard rules still have work to
             # do on freshly generated HTML. Each firing guard is a generator
             # defect being patched at serve time; a guard that stops firing
@@ -11309,7 +11445,7 @@ IMPORTANT INSTRUCTIONS:
         else:
             integrations = ["WhatsApp", "Contact Form", "Mobile Responsive", "Cloudinary Images"]
 
-        return AIGenerationResponse(
+        return self._flag_missing_images(AIGenerationResponse(
             html_content=html,
             css_content=None,
             js_content=None,
@@ -11327,7 +11463,61 @@ IMPORTANT INSTRUCTIONS:
             truncation_retries=truncation_flags.get("truncation_retries", 0),
             needs_manual_review=truncation_flags.get("needs_manual_review", False),
             step_timings=step_timings,
-        )
+        ))
+
+    @staticmethod
+    def _add_copy_claim_errors(validation, messages: List[str]) -> None:
+        from app.services.generation_validator import ValidationIssue
+        for message in messages or []:
+            validation.errors.append(ValidationIssue(code="copy_claim_unbacked", message=message))
+
+    def _enforce_copy_claims(self, html: str, request: WebsiteGenerationRequest) -> Tuple[str, List[str]]:
+        """Copy may only point at what is on the page (a portfolio, an
+        email link, WhatsApp, a map, delivery, a way to book). Sentences
+        that point at something missing are removed; what could not be
+        removed is returned as validation errors. Never raises."""
+        self._last_copy_claims = None
+        try:
+            from app.services import copy_claims
+            items = self._normalize_supplied_menu_items(getattr(request, "menu_items", None)) or []
+            brief = " ".join(
+                [str(getattr(request, "description", "") or ""), str(getattr(request, "promo_text", "") or "")]
+                + [f"{it.get('name', '')} {it.get('description', '')}" for it in items]
+                + [str(t) for t in (getattr(request, "testimonials", None) or [])]
+            )
+            html, report = copy_claims.enforce_page(
+                html,
+                business_name=str(getattr(request, "business_name", "") or ""),
+                item_names=[str(it.get("name") or "") for it in items],
+                address=str(getattr(request, "location_address", "") or ""),
+                delivery_on=bool(getattr(request, "delivery_enabled", False) or getattr(request, "include_ecommerce", False)),
+                payment_methods=getattr(request, "payment_methods", None) or (),
+                brief=brief,
+            )
+            self._last_copy_claims = report.as_dict()
+            if report.removed:
+                logger.warning(f"✂️ Copy claims removed (not on the page): {report.removed}")
+            if report.remaining:
+                logger.error(f"🔴 Copy still points at what the page lacks: {report.remaining}")
+            return html, list(report.remaining)
+        except Exception as err:
+            logger.warning(f"✂️ Copy-claim check skipped: {err}")
+            return html, []
+
+    def _flag_missing_images(self, response: AIGenerationResponse) -> AIGenerationResponse:
+        """A build that asked for AI pictures and has none on the page is
+        not a pass: it is flagged for a human and says why."""
+        outcome = getattr(self, "_last_image_outcome", None) or {}
+        if outcome.get("none_on_page"):
+            response.needs_manual_review = True
+            response.validation_warnings = list(response.validation_warnings or []) + [
+                f"images_missing: {outcome.get('wanted', 0)} AI image(s) were requested and none reached the page"
+            ]
+        elif outcome.get("stock_fallback"):
+            response.validation_warnings = list(response.validation_warnings or []) + [
+                f"images_stock_fallback: {outcome['stock_fallback']} slot(s) use a stock photo because the AI image failed"
+            ]
+        return response
 
     async def generate_plan_variants(
         self,

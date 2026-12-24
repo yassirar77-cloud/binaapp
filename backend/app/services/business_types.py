@@ -393,6 +393,14 @@ def normalize_business_type(value) -> Optional[str]:
     return None
 
 
+#: Words a merchant uses for a place guests sleep in. Hotel and resort are
+#: left out on purpose: restaurants inside them say those words too.
+LODGING_WORDS = (
+    "homestay", "home stay", "chalet", "inap desa", "penginapan", "guesthouse", "guest house",
+    "rumah tumpangan", "glamping", "airbnb", "staycation", "bilik sewa",
+)
+
+
 def detect_business_type(description: str) -> str:
     """
     Detect business type from description text.
@@ -426,6 +434,17 @@ def detect_business_type(description: str) -> str:
                 # Multi-word keywords get higher weight
                 weight = len(keyword.split())
                 scores[btype] += weight
+
+    # A place to stay is a service, and its description nearly always
+    # mentions the kitchen ("ada dapur"), which is a food word. When the
+    # merchant names the place as lodging and food does not clearly
+    # outweigh it, it is lodging: a homestay must not get dish photos.
+    lodging = sum(
+        len(word.split()) for word in LODGING_WORDS if re.search(rf"\b{re.escape(word)}\b", desc_lower)
+    )
+    if lodging and lodging >= max(scores["food"], scores["bakery"]):
+        logger.info(f"🔍 Detected business type: services (lodging words: {lodging})")
+        return "services"
 
     # Find the type with highest score
     max_score = max(scores.values())

@@ -212,16 +212,39 @@ _CALL_RE = re.compile(
     r"\b(?:telefon|call us|give us a call|phone us|ring us|hubungi kami di talian|buat panggilan)\b", re.IGNORECASE)
 
 
+_EMAIL_WORD_RE = re.compile(r"\be[\s-]?mail(?:s|ed|ing)?\b|\be[\s-]?mel\b|\bemel\b", re.IGNORECASE)
+_GALLERY_WORD_RE = re.compile(r"\bportfolio\b|\bgaleri\b|\bgallery\b", re.IGNORECASE)
+_MAP_WORD_RE = re.compile(r"\bpeta\b|\bgoogle\s+maps?\b|\bmaps?\b|\bwaze\b", re.IGNORECASE)
+
+
+def _without_names(text: str, spec: SiteSpec) -> str:
+    """``text`` with the business's own name and item names taken out:
+    "Galeri Seni Aina" is a name, not a promise of a gallery."""
+    names = sorted({n.strip() for n in [spec.business_name, *(it.name for it in spec.items)] if n and len(n.strip()) >= 3}, key=len, reverse=True)
+    for name in names:
+        text = re.sub(re.escape(name), " ", text, flags=re.IGNORECASE)
+    return text
+
+
 def missing_channel(text: str, spec: SiteSpec) -> Optional[str]:
-    """Why ``text`` may not be shown on a page with no WhatsApp number: it
-    sends the reader to WhatsApp or to a phone call, and the page has no
-    button, link or number for either."""
-    if not text or spec.wa_digits:
+    """Why ``text`` may not be shown: it sends the reader to something
+    this page does not have. WhatsApp or a phone call with no number, an
+    email with no address, a portfolio or gallery with no gallery section,
+    a map with no map (Weezee: "Browse my portfolio", "book by email")."""
+    if not text:
         return None
-    if _WHATSAPP_RE.search(text):
-        return "whatsapp without a number"
-    if _CALL_RE.search(text):
-        return "phone call without a number"
+    scan = _without_names(text, spec)
+    if not spec.wa_digits:
+        if _WHATSAPP_RE.search(scan):
+            return "whatsapp without a number"
+        if _CALL_RE.search(scan):
+            return "phone call without a number"
+    if not spec.email and _EMAIL_WORD_RE.search(scan):
+        return "email without an address"
+    if not spec.gallery and _GALLERY_WORD_RE.search(scan):
+        return "portfolio or gallery without a gallery section"
+    if not (spec.include_maps and spec.address) and _MAP_WORD_RE.search(scan):
+        return "map without a map"
     return None
 
 
@@ -285,15 +308,20 @@ _FACT_SENTENCE_RE = re.compile(
 
 def fallback_copy(spec: SiteSpec) -> Copy:
     lang = spec.lang
-    sents = _sentences(spec.description)
+    # The merchant's own sentences, less the ones that send a reader to
+    # something this page does not have (their story said "browse my
+    # portfolio and book by email"; the page had neither).
+    sents = [s for s in _sentences(spec.description) if not missing_channel(s, spec)]
     # Facts the sections already render (levels, refill, charges, coming
     # soon, prices) are not repeated in the about text.
     about_sents = [s for s in sents if not _FACT_SENTENCE_RE.search(s)] or sents
     sub = clean_text(sents[0], LIMITS["subheadline"]) if sents else ""
-    if not sub:
+    if not sub and spec.wa_digits:
         sub = ("Order on WhatsApp, we reply fast." if spec.is_food else "Message us on WhatsApp.") if lang == "en" else (
             "Pesan terus di WhatsApp, kami balas segera." if spec.is_food else "Hubungi kami di WhatsApp."
         )
+    if not sub:
+        sub = contact_lead_for(spec)
     paragraphs: List[str] = []
     buf = ""
     for s in about_sents[1:] if len(about_sents) > 1 else about_sents:
@@ -382,6 +410,10 @@ def build_copy_prompt(spec: SiteSpec) -> str:
         f"Business: {spec.business_name} ({spec.vertical}).\n"
         f"Town/address: {spec.address or '(not given)'}.\n"
         f"WhatsApp/phone number: {'given' if spec.wa_digits else 'NOT given: never mention WhatsApp, phoning or calling in any field'}.\n"
+        f"Email address: {'given' if spec.email else 'NOT given: never mention email in any field'}.\n"
+        f"Photo gallery / portfolio section: {'on the page' if spec.gallery else 'NOT on the page: never mention a portfolio or a gallery in any field'}.\n"
+        f"Map: {'on the page' if (spec.include_maps and spec.address) else 'NOT on the page: never mention a map in any field'}.\n"
+        "The brief may itself mention a portfolio, an email or a map that this page does not have: leave those sentences out.\n"
         f"Menu/products (names only): {items}.\n"
         f"Merchant's brief (the only source of facts):\n\"\"\"\n{spec.description.strip()[:3000]}\n\"\"\"\n\n"
         + COPY_CRAFT_RULES + "\n\n"

@@ -79,3 +79,47 @@ def _valid_email(email: str) -> bool:
         return True
     except Exception:
         return False
+
+
+#: Any phone number, landline included: a contact method even where it
+#: is not a WhatsApp number.
+_ANY_PHONE_RE = re.compile(r"(?<![\w/.=:-])(\+?6?0\d{1,2}[\s-]?\d{3,4}[\s-]?\d{4})(?![\w/-])")
+
+MISSING_CONTACT_MESSAGE = {
+    "ms": (
+        "Sila masukkan nombor WhatsApp kedai anda supaya pelanggan boleh hubungi anda. "
+        "Tiada WhatsApp? Tulis emel atau nombor telefon dalam cerita kedai anda."
+    ),
+    "en": (
+        "Please add your shop's WhatsApp number so customers can reach you. "
+        "No WhatsApp? Write an email address or phone number in your story."
+    ),
+}
+
+
+def missing_contact_message(language: str = "ms") -> str:
+    lang = "en" if str(language or "ms").lower().startswith("en") else "ms"
+    return MISSING_CONTACT_MESSAGE[lang]
+
+
+def contact_methods(
+    whatsapp_number: Optional[str] = None,
+    *story: Optional[str],
+    email: Optional[str] = None,
+    social_media: Optional[dict] = None,
+) -> List[str]:
+    """The ways a customer could reach this business, from what the
+    merchant gave: ``whatsapp``, ``email``, ``phone``, ``social``. Empty
+    means the page would have no working contact button at all (Weezee:
+    "book by email" over no email, no number and no button), and the
+    merchant is asked for one before anything is generated."""
+    found: List[str] = []
+    if normalize_my_phone_digits(whatsapp_number or "") or whatsapp_from_story(*story):
+        found.append("whatsapp")
+    if (email and _valid_email(str(email).strip())) or email_from_story(*story):
+        found.append("email")
+    if any(_ANY_PHONE_RE.search(str(text or "")) for text in story):
+        found.append("phone")
+    if isinstance(social_media, dict) and any(isinstance(v, str) and v.strip() for v in social_media.values()):
+        found.append("social")
+    return found

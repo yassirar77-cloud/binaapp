@@ -99,8 +99,12 @@ async def test_vision_check_rejects_then_retries_then_drops(service):
     assert "gallery1" not in image_urls  # dropped → typographic tile
     assert image_urls["gallery2"].endswith("img8.jpg")
     assert n == 4
-    stricter = [p for p in calls if "no people at all" in p]
-    assert len(stricter) == 3
+    # Second attempts: the hero keeps its prompt with every exclusion; a
+    # gallery slot is retried as a DIFFERENT picture (the category's plain
+    # scene in that slot's framing), not the first prompt reworded.
+    assert len(calls) == 8 and sum("no people at all" in p for p in calls) == 1
+    subject = image_subjects.subject_for("services", "", DOBI_DESC)
+    assert {image_subjects.plain_scene_prompt(subject, 1), image_subjects.plain_scene_prompt(subject, 2)} <= set(calls[5:])
     rejections = service._last_image_rejections
     assert [(r["slot"], r["outcome"]) for r in rejections] == [
         ("hero", "retried"), ("gallery1", "retried"), ("gallery1", "dropped"), ("gallery2", "retried"),
@@ -111,12 +115,31 @@ async def test_vision_check_rejects_then_retries_then_drops(service):
 
 
 @pytest.mark.asyncio
-async def test_provider_failure_on_non_fnb_never_falls_back_to_stock(service):
+async def test_provider_failure_on_non_fnb_uses_only_the_categorys_checked_photo(service):
+    """With the image provider down, a laundry page used to ship with no
+    picture at all. It now gets the laundry's own hand-checked stock photo
+    for the hero (never the old keyword pool: its pictures were not what
+    their keys said), it is not counted as an AI image, and the item cards
+    keep their text tiles."""
     service._generate_image = AsyncMock(return_value=None)
     service._call_image_check_model = AsyncMock(return_value=_verdict())
     image_urls = {}
     n = await service._autofill_missing_images(_dobi(), image_urls, max_ai_images=6)
-    assert n == 0 and image_urls == {}  # no Unsplash pool image on a laundry site
+    laundry = image_subjects.subject_for("services", "", DOBI_DESC)
+    assert n == 0
+    assert image_urls["hero"] == image_subjects.fallback_photo_urls(laundry)[0]
+    assert image_urls["hero"] in service._ai_image_urls  # labelled "Gambar hiasan"
+    assert service._last_image_outcome["stock_fallback"] >= 1 and not service._last_image_outcome["none_on_page"]
+
+
+@pytest.mark.asyncio
+async def test_a_stock_photo_the_check_refuses_is_not_used(service):
+    service._generate_image = AsyncMock(return_value=None)
+    service._call_image_check_model = AsyncMock(return_value=_verdict(matches_category=False, reason="not a laundry"))
+    image_urls = {}
+    n = await service._autofill_missing_images(_dobi(), image_urls, max_ai_images=6)
+    assert n == 0 and not image_urls.get("hero")
+    assert service._last_image_outcome["none_on_page"] is True
 
 
 @pytest.mark.asyncio

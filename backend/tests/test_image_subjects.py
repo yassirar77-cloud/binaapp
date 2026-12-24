@@ -29,7 +29,9 @@ def test_subject_for_dobi_is_laundry_and_prompts_are_locked():
 def test_subjects_by_vertical_and_words():
     assert isub.subject_for("salon", "Salon rambut wanita").key == "salon"
     assert isub.subject_for("salon", "Barbershop lelaki, fade").key == "barber"
-    assert isub.subject_for("services", "Bengkel aircond dan paip").key == "workshop"
+    # An air-cond service is a category of its own (it was drawn as a car workshop).
+    assert isub.subject_for("services", "Bengkel aircond dan paip").key == "aircond"
+    assert isub.subject_for("services", "Bengkel kereta dan tayar").key == "workshop"
     assert isub.subject_for("clothing", "Butik baju kurung").key == "clothing"
     assert isub.subject_for("general", "Kedai gadget dan telefon").key == "retail"
     assert isub.subject_for("services", "Perkhidmatan am").key == "services_generic"
@@ -142,10 +144,12 @@ def test_a_garment_is_described_in_words_the_image_model_can_draw():
     # A title the glossary does not know keeps it (and it is still in picture words).
     generic = isub.lock_prompt("item", clothing, item="Koleksi Terbaru", context="butik yang menjual kebaya")
     assert "for the business: butik yang menjual fitted long-sleeved blouse" in generic
-    assert item.startswith("flat-lay or mannequin shot of modern long tunic with a matching long skirt")
+    # A baju kurung is a pullover: "tunic" alone came back as an open-front cardigan.
+    assert item.startswith("flat-lay or mannequin shot of closed-front pullover long-sleeved knee-length tunic")
+    assert "no buttons or front opening" in item and "matching long skirt" in item
     # Other categories keep the item's own name.
     salon = isub.subject_for("salon", "Salon Seri", "gunting rambut")
-    assert "Kebaya" in isub.lock_prompt("item", salon, item="Solekan Kebaya")
+    assert "Kebaya" in isub.lock_prompt("item", salon, item="Pakej Kebaya")
 
 
 def test_the_last_hero_attempt_names_no_item_and_no_business():
@@ -191,13 +195,16 @@ def test_the_photography_check_asks_for_the_picture_its_prompts_draw():
     subject = isub.subject_for("general", "Weezee", WEEZEE)
     assert subject.key == "photography"
     hero = isub.lock_prompt("hero", subject, context=WEEZEE)
-    assert "the photographer's work" in hero and "from behind" in hero
-    # The prompts draw the work (people at a venue); the label must accept it.
-    # It used to ask for "a photography or creative studio (camera, lights,
-    # backdrop)" and nothing else.
+    # The first attempt draws no people at all: "wedding photography" drew a
+    # couple's faces every time, the check refused all five, and each was
+    # generated twice (job ea5fff8d: 320 s of images, none on the page).
+    assert "decorated wedding venue" in hero and "no people" in hero
+    assert "couple" not in hero.lower() and "bride" not in hero.lower()
+    # The label accepts what the prompts draw. It used to ask for "a
+    # photography or creative studio (camera, lights, backdrop)" only.
     label = subject.vision_label.lower()
     assert "work" in label and "wedding" in label and "venue" in label
-    assert "from behind" in label and "camera" in label
+    assert "from behind" in label and "camera" in label and "album" in label
     # A person whose face cannot be made out is not a face; one whose
     # features can be made out still is.
     assert "does NOT count as a face" in subject.vision_note and "DOES count as a face" in subject.vision_note
@@ -258,7 +265,10 @@ async def test_a_rejected_photography_image_is_retried_with_its_people_free_scen
     url = await service._vision_gate_image("https://img/couple.png", first, "gallery2", subject=subject, is_food=False)
     assert url == "https://img/venue.png"
     assert generated == [isub.stricter_prompt(first, subject, 2)]
-    assert seen_labels == [subject.vision_label] * 2 and seen_notes == [subject.vision_note] * 2
+    # Each attempt is checked against the scene ITS OWN prompt asked for.
+    assert seen_labels == [isub.expected_subject(subject, first), isub.expected_subject(subject, generated[0])]
+    assert all(label.startswith(subject.vision_label) for label in seen_labels)
+    assert seen_notes == [subject.vision_note] * 2
     assert [r["outcome"] for r in service._last_image_rejections] == ["retried"]
 
 
@@ -334,7 +344,7 @@ def test_a_professional_office_is_drawn_as_the_room_not_its_paperwork():
         assert not re.search(r"calculator|screen|laptop|document|form\b|keypad|paperwork", body), body
         assert "no people" in body
     # Words that only look alike stay where they were.
-    assert isub.subject_for("services", "Servis aircond rumah dan pejabat").key == "workshop"
+    assert isub.subject_for("services", "Servis aircond rumah dan pejabat").key == "aircond"
     assert isub.subject_for("services", "Kereta sewa dan teksi").key != "office"
 
 
@@ -360,3 +370,38 @@ def test_a_boutiques_accessories_are_fashion_too():
     assert isub.garment_words("Begonia") == "Begonia"
     prompt = isub.lock_prompt("item", clothing, item="Beg Tote Kanvas", context="Butik pakaian wanita")
     assert "tote bag" in prompt and "Beg Tote" not in prompt and "for the business" not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Found by the ten-business final test
+# ---------------------------------------------------------------------------
+
+HOMESTAY = (
+    "Homestay 3 bilik di Pantai Cenang, Langkawi. Sesuai untuk keluarga, ada dapur, "
+    "WiFi dan tempat letak kereta. Tempah melalui WhatsApp."
+)
+BENGKEL = (
+    "Bengkel kereta di Ipoh. Servis minyak hitam, brek, tayar dan aircond kereta. "
+    "Datang terus atau WhatsApp untuk temujanji."
+)
+
+
+def test_a_homestay_with_a_kitchen_is_not_a_food_business():
+    """'ada dapur' is a food word; the page got a photo of Malay dishes."""
+    from app.services.business_types import detect_business_type
+
+    assert detect_business_type(HOMESTAY) == "services"
+    assert isub.subject_for(detect_business_type(HOMESTAY), "Homestay Damai Langkawi", HOMESTAY).key == "lodging"
+    # A real kitchen stays food, and so does a restaurant that names a homestay once.
+    assert detect_business_type("Dapur Mak Jah. Nasi lemak, lauk kampung dan kuih. Makan di kedai atau bungkus.") == "food"
+    assert detect_business_type("Restoran nasi kandar dan roti canai, sebelah Homestay Damai. Menu makan tengah hari.") == "food"
+
+
+def test_a_car_workshop_that_also_does_car_aircond_is_a_workshop():
+    """One mention of car air-cond tied with 'bengkel' and 'tayar', the tie
+    went to the air-cond service, and the page got split air-conditioners."""
+    assert isub.subject_for("services", "Bengkel Kereta Ah Seng", BENGKEL).key == "workshop"
+    # An air-cond service is still an air-cond service.
+    aircond = "Servis aircond rumah dan pejabat di Klang. Juruteknik datang ke rumah."
+    assert isub.subject_for("services", "Sejuk Aircond Servis", aircond).key == "aircond"
+    assert isub.subject_for("services", "Bengkel aircond dan paip").key == "aircond"
