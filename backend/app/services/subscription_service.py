@@ -61,12 +61,17 @@ class SubscriptionService:
     PURCHASABLE_TIERS = {"starter", "pro"}
 
     # Tier limits
+    # A "free" subscription has no entry of its own: get_user_limits falls
+    # back to "starter", so the two tiers share these numbers. The AI
+    # allowance is the one the Free plan is sold with (3 heroes, 10 images
+    # a month; subscription_plans, migrations 025 and 077): a merchant who
+    # pays RM5 must never get less than one who pays nothing.
     TIER_LIMITS = {
         "starter": {
             "websites_limit": 1,
             "menu_items_limit": 20,
-            "ai_hero_limit": 1,
-            "ai_images_limit": 5,
+            "ai_hero_limit": 3,
+            "ai_images_limit": 10,
             "delivery_zones_limit": 1,
             "riders_limit": 0
         },
