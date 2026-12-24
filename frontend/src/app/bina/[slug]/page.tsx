@@ -162,7 +162,7 @@ export default function SeoLandingPage({ params }: { params: { slug: string } })
         <section className="bg-ink-900 text-white px-5 sm:px-8 py-16 text-center">
           <div className="max-w-[640px] mx-auto">
             <h2 className="font-geist font-bold text-2xl sm:text-3xl tracking-[-0.03em] mb-4 text-balance">
-              Lihat website kedai anda dalam 60 saat
+              Lihat website kedai anda dalam beberapa minit
             </h2>
             <p className="font-geist text-base text-ink-300 mb-7">
               Tiada kad kredit diperlukan untuk mencuba. Tiada komisen selepas itu.

@@ -2,7 +2,7 @@ const features = [
   {
     num: '01',
     title: 'AI yang faham Bahasa Melayu',
-    body: "Cakap macam bercakap dengan kawan: 'Kedai mamak, ada nasi kandar, roti canai, buka 24 jam.' Dalam 60 saat, AI siapkan website penuh dengan menu, gambar auto, dan butang pesanan. Tiada coding, tiada template boring.",
+    body: "Cakap macam bercakap dengan kawan: 'Kedai mamak, ada nasi kandar, roti canai, buka 24 jam.' Dalam beberapa minit, AI siapkan website penuh dengan menu, gambar auto, dan butang pesanan. Tiada coding, tiada template boring.",
   },
   {
     num: '02',

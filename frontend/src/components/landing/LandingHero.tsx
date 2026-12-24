@@ -63,7 +63,7 @@ export default function LandingHero() {
             Borak dengan AI.<br />
             Website restoran siap<br />
             <span className="text-volt-400 drop-shadow-[0_0_40px_rgba(199,255,61,.4)]">
-              dalam 60 saat.
+              dalam beberapa minit.
             </span>
           </h1>
 
