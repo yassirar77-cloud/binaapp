@@ -10,7 +10,7 @@ import { Sparkles, Download, Upload, Eye, Copy, Check, Share2, Layout, FileText,
 import VisualImageUpload from './components/VisualImageUpload'
 import DevicePreview from './components/DevicePreview'
 import MultiDevicePreview from './components/MultiDevicePreview'
-import LiveBuildStudio from './components/LiveBuildStudio'
+import BuildProgress from './components/BuildProgress'
 import VoiceStoryButton from './components/VoiceStoryButton'
 import { UpgradeModal } from '@/components/UpgradeModal'
 import InstallAppButton from '@/components/pwa/InstallAppButton'
@@ -48,15 +48,21 @@ import {
   FREEDOM_OPTIONS,
   appendBriefExample,
   buildDesignPayload,
-  freedomLabel,
   type DesignFreedom,
 } from '@/lib/designBrief'
 import { User } from '@supabase/supabase-js'
 import { checkImageSafety } from '@/utils/imageModeration'
 import toast from 'react-hot-toast'
-import { burstFrom } from '@/lib/confetti'
 import { SITE_DOMAINS, DEFAULT_SITE_DOMAIN, HAS_DOMAIN_CHOICE, siteHost, siteUrl, type SiteDomain } from '@/lib/siteDomains'
 import { clearPendingGeneration, loadPendingGeneration, savePendingGeneration } from '@/lib/pendingGeneration'
+import { CREATE_EXAMPLES, CREATE_TEXT, type CreateExample, type CreateText } from '@/lib/createText'
+import {
+  CREATE_DRAFT_DEBOUNCE_MS, clearCreateDraft, isEmptyCreateDraft, loadCreateDraft, saveCreateDraft,
+} from '@/lib/createDraft'
+import { trackFunnel } from '@/lib/funnel'
+import { subscriptionGate, websiteLimitGate } from '@/lib/createGate'
+import { whatsappProblem } from '@/lib/whatsappNumber'
+import type { BuildKind } from '@/lib/buildProgress'
 import './create.css'
 
 // The image checks run a vision model, so the backend asks who is calling.
@@ -67,17 +73,23 @@ async function jsonHeadersWithAuth(): Promise<Record<string, string>> {
     : { 'Content-Type': 'application/json' }
 }
 
-// Form sections in on-screen order — essentials first, optional ones last.
+// The optional sections behind "Tetapan lanjutan", in on-screen order.
+// (The three things every site needs — name, story, WhatsApp — are the
+// first view and are not a step here.)
 const CREATE_STEPS = [
-  { id: 'cerita', label: 'Cerita kedai' },
-  { id: 'jenis', label: 'Jenis kedai' },
-  { id: 'menu', label: 'Menu' },
-  { id: 'features', label: 'Features' },
-  { id: 'bayaran', label: 'Bayaran' },
-  { id: 'rupa', label: 'Bahasa & tema' },
-  { id: 'hero', label: 'Hero image' },
+  { id: 'jenis', labelKey: 'stepJenis' },
+  { id: 'menu', labelKey: 'stepMenu' },
+  { id: 'features', labelKey: 'stepFeatures' },
+  { id: 'bayaran', labelKey: 'stepBayaran' },
+  { id: 'rupa', labelKey: 'stepRupa' },
+  { id: 'hero', labelKey: 'stepHero' },
 ] as const
 type CreateStepId = typeof CREATE_STEPS[number]['id']
+
+/** The story box takes what WebsiteGenerationRequest.description takes. */
+const DESC_MAX = 5000
+/** Shorter than this is not a story the designer can build from. */
+const DESC_MIN = 10
 
 // Tap-to-start sentences for the shop story — a blank box is the hardest part.
 const STORY_STARTERS = [
@@ -88,29 +100,6 @@ const STORY_STARTERS = [
   { id: 'pelanggan', emoji: '👥', ms: { label: 'Pelanggan', text: 'Pelanggan kami kebanyakannya ' }, en: { label: 'Customers', text: 'Our customers are mostly ' } },
   { id: 'vibe', emoji: '✨', ms: { label: 'Suasana', text: 'Suasana kedai kami ' }, en: { label: 'Vibe', text: 'The vibe of our shop is ' } },
 ] as const
-
-const EXAMPLE_DESCRIPTIONS = [
-  {
-    title: 'Kedai Nasi Kandar',
-    lang: 'ms',
-    text: 'Saya ada kedai nasi kandar di Penang. Kami jual nasi kandar, ayam goreng, ikan bakar, dan pelbagai lauk. Menu dari RM5-RM15. Kami terletak di Jalan Burma, Penang. Telefon 019-5551234. Buka 7am-11pm setiap hari.'
-  },
-  {
-    title: 'Hair Salon Booking',
-    lang: 'en',
-    text: 'Modern hair salon in KL offering haircuts, coloring, and styling. Prices from RM50-RM300. Located at Bukit Bintang. Book appointments via WhatsApp 012-3456789. Open Tuesday-Sunday 10am-8pm.'
-  },
-  {
-    title: 'Photography Portfolio',
-    lang: 'en',
-    text: 'Professional photographer specializing in weddings and events. Based in Selangor. Contact via WhatsApp 011-23456789 or email hello@photos.com. View my portfolio and book your session today.'
-  },
-  {
-    title: 'Butik Pakaian Online',
-    lang: 'ms',
-    text: 'Butik online menjual pakaian wanita, baju kurung, tudung, dan aksesori. Harga dari RM30-RM200. Hantar ke seluruh Malaysia. WhatsApp untuk order: 013-8889999. Instagram: @butikkita'
-  }
-]
 
 interface StyleVariation {
   style: string
@@ -153,28 +142,28 @@ const BLOCKED_WORDS = [
  * Validate subdomain against content policy
  * Returns error message if invalid, null if valid
  */
-const validateSubdomain = (subdomain: string): string | null => {
+const validateSubdomain = (subdomain: string, tx: CreateText): string | null => {
   const lower = subdomain.toLowerCase().trim()
 
   if (lower.length < 3) {
-    return "Subdomain mesti sekurang-kurangnya 3 aksara. Minimum 3 characters."
+    return tx.subTooShort
   }
 
   if (lower.length > 30) {
-    return "Subdomain terlalu panjang. Subdomain too long."
+    return tx.subTooLong
   }
 
   if (!/^[a-z0-9-]+$/.test(lower)) {
-    return "Hanya huruf kecil, nombor dan (-) dibenarkan. Only lowercase, numbers and hyphens allowed."
+    return tx.subBadChars
   }
 
   if (lower.startsWith('-') || lower.endsWith('-')) {
-    return "Tidak boleh bermula/berakhir dengan (-). Cannot start/end with hyphen."
+    return tx.subBadEdge
   }
 
   for (const word of BLOCKED_WORDS) {
     if (lower.includes(word)) {
-      return "Nama ini tidak dibenarkan. This name is not allowed."
+      return tx.subReserved
     }
   }
 
@@ -194,13 +183,43 @@ export default function CreatePage() {
   // <title>, og:title, the JSON-LD node and the footer at once. Generation
   // is now blocked without a name, so this field is where it comes from.
   const [businessName, setBusinessName] = useState('')
-  const [activeStep, setActiveStep] = useState<CreateStepId>('cerita')
+  const [activeStep, setActiveStep] = useState<CreateStepId>('jenis')
   // The number every WhatsApp CTA points at. Also never collected, which is
   // why generated sites shipped a pulsing green button wired to the
   // pipeline's own example number, +60123456789. No number now means no
   // button at all, so this is the only way to have one.
   const [whatsappNumber, setWhatsappNumber] = useState('')
   const [language, setLanguage] = useState<'ms' | 'en'>('ms')
+  // Every word on this page, in the chosen language (lib/createText.ts).
+  const tx = CREATE_TEXT[language]
+  const deviceLabels = {
+    mobile: tx.deviceMobile,
+    tablet: tx.deviceTablet,
+    desktop: tx.deviceDesktop,
+    rotate: tx.deviceRotate,
+    frameTitle: tx.deviceFrameTitle,
+    viewing: tx.deviceViewing,
+    scrollHint: tx.deviceScrollHint,
+    allDevices: tx.deviceAll,
+  }
+  // "Tetapan lanjutan": everything that is not name, story or WhatsApp.
+  // Closed by default, and not rendered while closed — Chrome autofills a
+  // saved address into fields it finds around a business-name input, seen
+  // or not (see the note on the name input).
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  // What still stops Generate, shown at the field it is about.
+  const [fieldError, setFieldError] = useState<{ field: 'name' | 'story' | 'whatsapp'; message: string } | null>(null)
+  const [needAccount, setNeedAccount] = useState(false)
+  // A food business with no menu item: the menu box appears in the first
+  // view instead of sending the merchant to look for it.
+  const [menuNudge, setMenuNudge] = useState(false)
+  const generateAfterMenu = useRef(false)
+  // The text an example replaced, so one tap brings it back.
+  const [exampleUndo, setExampleUndo] = useState<{ name: string; story: string } | null>(null)
+  const [draftRestored, setDraftRestored] = useState(false)
+  // The build on screen: which steps it has, and when it started.
+  const [buildKind, setBuildKind] = useState<BuildKind>('full')
+  const [buildStartedAt, setBuildStartedAt] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [generatedHtml, setGeneratedHtml] = useState('')
   const [detectedFeatures, setDetectedFeatures] = useState<string[]>([])
@@ -294,7 +313,7 @@ export default function CreatePage() {
   // preview the merchant checks before publishing.
   const [subdomainTouched, setSubdomainTouched] = useState(false)
   const [checkingSubdomain, setCheckingSubdomain] = useState(false)
-  const [heroPosterWarning, setHeroPosterWarning] = useState<string | null>(null)
+  const [heroPosterWarning, setHeroPosterWarning] = useState<'text' | 'portrait' | null>(null)
   const [gatePreview, setGatePreview] = useState<GatePreview | null>(null)
   const [previewSeen, setPreviewSeen] = useState(false)
 
@@ -384,7 +403,7 @@ export default function CreatePage() {
   // STRICT IMAGE CONTROL - Explicit user choice for images
   // 'none' = No images (text-only website)
   // 'upload' = Use only user-uploaded images
-  // 'ai' = Generate AI images with Stability AI
+  // 'ai' = AI-generated images
   // AI images are free (glm-image, free-by-default budget) — default to
   // 'ai' so every new site ships with pictures unless the user opts out.
   const [imageChoice, setImageChoice] = useState<'none' | 'upload' | 'ai'>('ai')
@@ -508,6 +527,10 @@ export default function CreatePage() {
     cod: true,  // Cash on Delivery
     qr: false   // QR Payment (DuitNow/TNG/Bank)
   })
+  // Cash on delivery is ON by default, so "on" alone does not mean the
+  // merchant offers it. The backend hides it for service businesses unless
+  // the merchant switched it themselves (payment.cod_explicit).
+  const [codTouched, setCodTouched] = useState(false)
   const [paymentQR, setPaymentQR] = useState<File | null>(null)
   const [paymentQRPreview, setPaymentQRPreview] = useState<string>('')
 
@@ -543,8 +566,9 @@ export default function CreatePage() {
     if (subdomainTouched) return
     const suggested = suggestSubdomain(businessName)
     setSubdomain(suggested)
-    setSubdomainError(suggested ? validateSubdomain(suggested) : null)
+    setSubdomainError(suggested ? validateSubdomain(suggested, tx) : null)
     setPubChecked(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the wording follows the language; only the name drives the suggestion
   }, [businessName, subdomainTouched])
 
   const resetMerchantInputs = () => {
@@ -563,10 +587,17 @@ export default function CreatePage() {
     setDeliveryHours('')
     setFulfillment({ delivery: true, deliveryFee: '5.00', minOrder: '20.00', deliveryArea: '', pickup: false, pickupAddress: '' })
     setPaymentMethods({ cod: true, qr: false })
+    setCodTouched(false)
     setPaymentQR(null)
     setPaymentQRPreview('')
     setUploadedImages({ hero: null, gallery: [] })
     clearMenuRows()
+    clearCreateDraft()
+    setDraftRestored(false)
+    setExampleUndo(null)
+    setFieldError(null)
+    setMenuNudge(false)
+    setNeedAccount(false)
     setLogoUrl('')
     setHeroPreview('')
     setMenuPreviews({})
@@ -598,6 +629,75 @@ export default function CreatePage() {
   const updateTestimonialRow = (index: number, patch: Partial<TestimonialRow>) =>
     setTestimonialRows(rows => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
 
+  // ── The form survives a refresh, a sign-in and an email verification ──
+  // Restored once on load; saved a moment after every change. Kept until
+  // the site is published or the merchant starts another one — not
+  // cleared when Generate is pressed, because a build that fails minutes
+  // later must give the form back. See lib/createDraft.ts.
+  const draftLoaded = useRef(false)
+  useEffect(() => {
+    if (draftLoaded.current) return
+    draftLoaded.current = true
+    const d = loadCreateDraft()
+    if (!d) return
+    setLanguage(d.language)
+    setBusinessName(prev => prev || d.businessName)
+    setDescription(prev => prev || d.description)
+    setWhatsappNumber(prev => prev || d.whatsappNumber)
+    setAdvancedOpen(d.advancedOpen)
+    setBusinessType(d.businessType)
+    setSelectedFeatures(d.selectedFeatures)
+    setFullAddress(d.fullAddress)
+    setInstagram(d.instagram)
+    setFacebook(d.facebook)
+    setTiktok(d.tiktok)
+    setPromoText(d.promoText)
+    setTestimonialRows(d.testimonials)
+    setColorMode(d.colorMode)
+    setDesignStyle(d.designStyle)
+    setDesignBrief(d.designBrief)
+    setDesignFreedom(d.designFreedom)
+    setImageChoice(d.imageChoice)
+    setMultiStyle(d.multiStyle)
+    setHeroImagePrompt(d.heroImagePrompt)
+    if (d.heroImageUrl) setUploadedImages(prev => (prev.hero ? prev : { ...prev, hero: d.heroImageUrl }))
+    setLogoUrl(d.logoUrl)
+    setPaymentMethods(d.paymentMethods)
+    setCodTouched(d.codTouched)
+    setFulfillment(d.fulfillment)
+    setDeliveryArea(d.deliveryArea)
+    setDeliveryFee(d.deliveryFee)
+    setMinimumOrder(d.minimumOrder)
+    setDeliveryHours(d.deliveryHours)
+    if (!isEmptyCreateDraft(d)) setDraftRestored(true)
+  }, [])
+  useEffect(() => {
+    if (!draftLoaded.current) return
+    const timer = setTimeout(() => {
+      saveCreateDraft({
+        businessName, description, whatsappNumber, language, advancedOpen, businessType, selectedFeatures,
+        fullAddress, instagram, facebook, tiktok, promoText, testimonials: testimonialRows, colorMode,
+        designStyle, designBrief, designFreedom, imageChoice, multiStyle, heroImagePrompt,
+        heroImageUrl: uploadedImages.hero, logoUrl, paymentMethods, codTouched, fulfillment,
+        deliveryArea, deliveryFee, minimumOrder, deliveryHours,
+      })
+    }, CREATE_DRAFT_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [
+    businessName, description, whatsappNumber, language, advancedOpen, businessType, selectedFeatures,
+    fullAddress, instagram, facebook, tiktok, promoText, testimonialRows, colorMode, designStyle,
+    designBrief, designFreedom, imageChoice, multiStyle, heroImagePrompt, uploadedImages.hero, logoUrl,
+    paymentMethods, codTouched, fulfillment, deliveryArea, deliveryFee, minimumOrder, deliveryHours,
+  ])
+
+  // Funnel counts (lib/funnel.ts): the step's name only, once per tab
+  // session — never what was typed.
+  useEffect(() => { trackFunnel('create_viewed') }, [])
+  const hasName = businessName.trim().length > 0
+  const hasStory = description.trim().length > 0
+  useEffect(() => { if (hasName) trackFunnel('name_filled') }, [hasName])
+  useEffect(() => { if (hasStory) trackFunnel('story_filled') }, [hasStory])
+
   // Handle QR image upload
   const handleQRUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -619,8 +719,8 @@ export default function CreatePage() {
   //   - Stores final url in uploadedImages.{hero|gallery[].url}
   // ─────────────────────────────────────────────
   const validateImageFile = (file: File): string | null => {
-    if (file.size > 8 * 1024 * 1024) return 'Saiz fail melebihi 8MB. Max 8MB.'
-    if (!/^image\/(png|jpeg|jpg|webp)$/.test(file.type)) return 'Format tidak disokong. Use PNG, JPG, atau WebP.'
+    if (file.size > 8 * 1024 * 1024) return tx.fileTooBig
+    if (!/^image\/(png|jpeg|jpg|webp)$/.test(file.type)) return tx.fileBadFormat
     return null
   }
 
@@ -655,7 +755,7 @@ export default function CreatePage() {
       setUploadedImages(prev => ({ ...prev, hero: url }))
       void checkHeroRole(file, url)
     } catch (err: any) {
-      toast.error(err.message || 'Gagal muat naik gambar')
+      toast.error(err.message || tx.uploadFailed)
       URL.revokeObjectURL(preview)
       setHeroPreview('')
     } finally {
@@ -685,7 +785,7 @@ export default function CreatePage() {
         if (res.ok && data.success && data.poster) role = data as ImageRole
       } catch { /* best effort */ }
     }
-    setHeroPosterWarning(role ? posterWarning(role) : null)
+    setHeroPosterWarning(role && posterWarning(role) ? (role.text_heavy ? 'text' : 'portrait') : null)
   }
 
   // "Guna sebagai papan menu": the poster leaves the hero slot, becomes a
@@ -698,7 +798,7 @@ export default function CreatePage() {
     if (heroPreview) URL.revokeObjectURL(heroPreview)
     setHeroPreview('')
     setHeroPosterWarning(null)
-    toast.success('Gambar dipindahkan ke langkah 03 sebagai papan menu')
+    toast.success(tx.heroMovedToMenu)
     void readMenuFromImage(idx, url)
   }
 
@@ -711,7 +811,7 @@ export default function CreatePage() {
       const url = await uploadImageToBackend(file)
       setLogoUrl(url)
     } catch (err: any) {
-      toast.error(err.message || 'Gagal muat naik logo')
+      toast.error(err.message || tx.logoUploadFailed)
     } finally {
       setUploadingLogo(false)
     }
@@ -763,7 +863,7 @@ export default function CreatePage() {
   const [readingMenuIdx, setReadingMenuIdx] = useState<number | null>(null)
   const readMenuFromImage = async (idx: number, imageUrl?: string) => {
     const url = imageUrl || uploadedImages.gallery[idx]?.url
-    if (!url) { toast.error('Muat naik gambar papan menu dahulu'); return }
+    if (!url) { toast.error(tx.menuBoardFirst); return }
     setReadingMenuIdx(idx)
     try {
       const res = await fetch(`${DIRECT_BACKEND_URL}/api/menu/read-image`, {
@@ -772,10 +872,10 @@ export default function CreatePage() {
         body: JSON.stringify({ image_url: url }),
       })
       const data = await res.json()
-      if (!res.ok || !data.success) throw new Error(data.error || 'Gagal membaca menu')
-      if (data.available === false) { toast.error('Pembacaan menu dari gambar tidak tersedia buat masa ini — tampal senarai menu anda.'); return }
+      if (!res.ok || !data.success) throw new Error(data.error || tx.menuReadFailed)
+      if (data.available === false) { toast.error(tx.menuReadUnavailable); return }
       const items = (Array.isArray(data.items) ? data.items : []) as { name: string; price?: string; category?: string }[]
-      if (!data.is_menu || items.length === 0) { toast.error('Tiada item menu dikesan dalam gambar ini. Cuba gambar papan menu yang lebih jelas, atau tampal senarai.'); return }
+      if (!data.is_menu || items.length === 0) { toast.error(tx.menuReadNone); return }
       setUploadedImages(prev => {
         const kept = prev.gallery.filter((g, i) => i === idx || g.name || g.price || (g.url && i !== idx))
         const existing = new Set(kept.map(g => (g.name || '').trim().toLowerCase()).filter(Boolean))
@@ -784,9 +884,9 @@ export default function CreatePage() {
           .map(it => ({ url: '', name: it.name.trim(), price: normalizePriceInput(it.price || ''), category: (it.category || '').trim() }))
         return { ...prev, gallery: [...kept, ...fresh] }
       })
-      toast.success(`${items.length} item dibaca dari papan menu — semak nama dan harga sebelum jana`)
+      toast.success(tx.menuBoardRead(items.length))
     } catch (err: any) {
-      toast.error(err.message || 'Gagal membaca menu dari gambar')
+      toast.error(err.message || tx.menuReadImageFailed)
     } finally {
       setReadingMenuIdx(null)
     }
@@ -807,10 +907,10 @@ export default function CreatePage() {
 
   const importMenuPaste = () => {
     const parsed = importMenuPasteText(menuPasteText)
-    if (parsed.length === 0) { toast.error('Tiada item dikesan. Satu item setiap baris, contoh: Nasi Lemak 5.50'); return }
+    if (parsed.length === 0) { toast.error(tx.needMenuNone); return }
     setMenuPasteText('')
     setMenuPasteOpen(false)
-    toast.success(`${parsed.length} item ditambah${categoriesOf(parsed).length ? ` dalam ${categoriesOf(parsed).length} kategori` : ''}`)
+    toast.success(tx.menuItemsImported(parsed.length, categoriesOf(parsed).length))
   }
 
   // A whole menu pasted into the NAME box (it happens: the merchant copies
@@ -826,10 +926,10 @@ export default function CreatePage() {
       if (first && !/\d/.test(first) && !first.includes('|')) setBusinessName(first.replace(/:$/, '').slice(0, 80))
     }
     if (parsed.length > 0) {
-      toast.success(`Senarai menu dikesan — ${parsed.length} item ditambah ke langkah 03`)
+      toast.success(tx.menuListDetected(parsed.length))
       document.getElementById('v3-menu-upload-0')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     } else {
-      toast.error('Senarai dikesan tetapi tiada item dapat dibaca. Satu item setiap baris, contoh: Nasi Lemak 5.50')
+      toast.error(tx.menuListUnreadable)
     }
   }
 
@@ -871,7 +971,7 @@ export default function CreatePage() {
       const url = await uploadImageToBackend(file)
       updateMenuField(idx, { url })
     } catch (err: any) {
-      toast.error(err.message || 'Gagal muat naik gambar')
+      toast.error(err.message || tx.uploadFailed)
       URL.revokeObjectURL(preview)
       setMenuPreviews(prev => { const n = { ...prev }; delete n[idx]; return n })
     } finally {
@@ -965,21 +1065,22 @@ export default function CreatePage() {
         }
       })
 
-      if (response.ok) {
-        const data = await response.json()
-        console.log('[Create] Subscription status:', data)
-        // Check if subscription is active and not expired
-        const isActive = data.status === 'active' && !data.is_expired
-        setHasActiveSubscription(isActive)
+      // A check that FAILED is not the answer "no" (lib/createGate.ts): a
+      // cold backend used to put "subscription needed — from RM5" over the
+      // form of a merchant who had just signed up. Unknown stays null; the
+      // backend refuses the build itself when there is no subscription.
+      const data = await response.json().catch(() => null)
+      const gate = subscriptionGate(response.ok, data)
+      setHasActiveSubscription(gate === 'unknown' ? null : gate === 'yes')
+      if (response.ok && data) {
         setCurrentTier((data.tier || data.plan_name || 'free').toLowerCase())
         setHasPublishTrial(['offered', 'active'].includes(data.publish_trial?.state))
       } else {
         console.error('[Create] Failed to get subscription status:', response.status)
-        setHasActiveSubscription(false)
       }
     } catch (error) {
-      console.error('[Create] Error checking subscription:', error)
-      setHasActiveSubscription(false)
+      console.error('[Create] Error checking subscription:', error instanceof Error ? error.name : 'error')
+      setHasActiveSubscription(null)
     } finally {
       setSubscriptionLoading(false)
     }
@@ -1030,6 +1131,8 @@ export default function CreatePage() {
         await supabase.auth.signOut()
       }
       setUser(null)
+      // A shared phone must not show the next person this shop's details.
+      resetMerchantInputs()
       router.push('/')
     } catch (error) {
       console.error('Error logging out:', error)
@@ -1037,7 +1140,7 @@ export default function CreatePage() {
   }
 
   // Check if user can create a website (subscription limit check)
-  async function checkWebsiteLimit(): Promise<boolean> {
+  async function checkWebsiteLimit({ failSoft = false }: { failSoft?: boolean } = {}): Promise<boolean> {
     try {
       const token = getStoredToken()
       if (!token) {
@@ -1054,17 +1157,21 @@ export default function CreatePage() {
         body: JSON.stringify({ action: 'create_website' })
       })
 
-      const data = await response.json()
-      console.log('[Create] Limit check result:', data)
+      const data = await response.json().catch(() => null)
+      // Before a build, a check that failed is not "limit reached"
+      // (lib/createGate.ts): /api/generate/start enforces the limit itself.
+      const gate = websiteLimitGate(response.ok, data)
+      if (gate === 'unknown' && failSoft) return true
+      if (data === null) throw new Error('limit check unreadable')
 
-      if (!response.ok || !data.allowed) {
+      if (gate !== 'yes') {
         // Show limit reached modal
         setLimitModalData({
           resourceType: 'website',
-          currentUsage: data.current_usage || 0,
-          limit: data.limit ?? 0,
-          canBuyAddon: data.can_buy_addon || false,
-          addonPrice: data.addon_price
+          currentUsage: data?.current_usage || 0,
+          limit: data?.limit ?? 0,
+          canBuyAddon: data?.can_buy_addon || false,
+          addonPrice: data?.addon_price
         })
         setShowLimitModal(true)
         return false
@@ -1072,16 +1179,17 @@ export default function CreatePage() {
 
       // Show warning if approaching limit
       if (data.limit && !data.unlimited && data.current_usage >= data.limit * 0.8) {
-        setLimitWarning(`Amaran: Anda telah menggunakan ${data.current_usage}/${data.limit} website.`)
+        setLimitWarning(tx.limitWarning(data.current_usage, data.limit))
       } else {
         setLimitWarning(null)
       }
 
       return true
     } catch (error) {
-      console.error('[Create] Limit check error:', error)
-      // FAIL CLOSED: Block action when limit check fails
-      setError('Gagal menyemak had penggunaan. Sila cuba lagi.')
+      console.error('[Create] Limit check error:', error instanceof Error ? error.name : 'error')
+      if (failSoft) return true
+      // Publishing stays strict: block when the limit check fails.
+      setError(tx.limitCheckFailed)
       return false
     }
   }
@@ -1195,6 +1303,7 @@ export default function CreatePage() {
 
           // Set progress to 100% FIRST (before hiding modal)
           setProgress(100);
+          trackFunnel('preview_ready');
 
           // The visual gate's verdict + mobile screenshot (quality system,
           // stage 2) is the preview the merchant checks before publishing.
@@ -1239,7 +1348,7 @@ export default function CreatePage() {
           if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
           clearPendingGeneration();
-          setError(statusData.error || 'Penjanaan gagal. Sila cuba lagi.');
+          setError(statusData.error || tx.buildFailedDefault);
           // Keep loading=true so the modal stays open with retry button
           // User can click Cancel or Try Again in the modal
         }
@@ -1295,12 +1404,14 @@ export default function CreatePage() {
         }
         setError('')
         setProgress(typeof data?.progress === 'number' ? data.progress : 0)
+        setBuildKind(pending.kind ?? 'full')
+        setBuildStartedAt(pending.startedAt || null)
         setCurrentJobId(pending.jobId)
         setLoading(true)
         toast.success(
           data?.status === 'completed'
-            ? 'Laman anda sudah siap. Sila pilih reka bentuk.'
-            : 'Menyambung penjanaan laman anda…',
+            ? tx.resumeReady
+            : tx.resumeRunning,
         )
         startPolling(pending.jobId)
       } catch {
@@ -1311,6 +1422,52 @@ export default function CreatePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id])
 
+  // Say what is missing at the field itself, and put the cursor there.
+  const togglePaymentMethod = (id: 'cod' | 'qr') => {
+    setPaymentMethods(prev => ({ ...prev, [id]: !prev[id] }))
+    if (id === 'cod') setCodTouched(true)
+  }
+
+  const failField = (field: 'name' | 'story' | 'whatsapp', message: string, inputId: string) => {
+    setError('')
+    setFieldError({ field, message })
+    const el = document.getElementById(inputId)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el?.focus({ preventScroll: true })
+  }
+
+  // One-tap example: ordinary text in the name and story boxes, for the
+  // merchant to change. Nothing is locked and nothing is sent. The
+  // WhatsApp box is left alone — see CREATE_EXAMPLES.
+  const fillExample = (example: CreateExample) => {
+    const typedOwn = (businessName.trim() || description.trim())
+      && !CREATE_EXAMPLES[language].some(ex => ex.name === businessName && ex.story === description)
+    setExampleUndo(typedOwn ? { name: businessName, story: description } : null)
+    setBusinessName(example.name)
+    setDescription(example.story)
+    setFieldError(null)
+    toast(whatsappNumber.trim() ? tx.exampleFilled : `${tx.exampleFilled} ${tx.exampleWhatsappHint}`, { id: 'cr-example', duration: 6000 })
+    setTimeout(() => (document.getElementById('cr-business-name') as HTMLInputElement | null)?.select(), 0)
+  }
+
+  // The menu box in the first view: its lines become menu rows, then the
+  // build starts by itself once the rows are in state.
+  const addMenuAndGenerate = () => {
+    if (importMenuPasteText(menuPasteText).length === 0) {
+      toast.error(tx.needMenuNone)
+      return
+    }
+    setMenuPasteText('')
+    setMenuNudge(false)
+    generateAfterMenu.current = true
+  }
+  useEffect(() => {
+    if (!generateAfterMenu.current) return
+    generateAfterMenu.current = false
+    void handleGenerate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadedImages.gallery])
+
   const handleGenerate = async (opts?: { skipListening?: boolean; descriptionOverride?: string; locationResolution?: Record<string, 'story' | 'address'> } | unknown) => {
     // The button passes its click event; only a plain options object counts.
     const o = (opts && typeof opts === 'object' && !('nativeEvent' in (opts as object)))
@@ -1318,15 +1475,31 @@ export default function CreatePage() {
       : {}
     const finalDescription = (o.descriptionOverride ?? description)
     const resolvedLocation = o.locationResolution ?? locationResolution
-    if (!finalDescription.trim()) return;
+    trackFunnel('generate_clicked')
+    setFieldError(null)
+    setNeedAccount(false)
 
-    // The backend refuses to name a site by fallback, so stop here with a
-    // message the merchant can act on rather than letting them wait for a
-    // 400 at the end of the request.
+    // The button is never greyed out: a merchant who presses it is told
+    // what is missing, at the field, and the cursor is put there. (It used
+    // to be disabled with no word of why until name and story were in.)
+    // The backend refuses a site with no name and no way to reach the shop,
+    // so these stop here rather than after a wait.
     if (!businessName.trim()) {
-      setError('Nama kedai wajib diisi.')
-      document.getElementById('cr-business-name')?.focus()
+      failField('name', tx.needName, 'cr-business-name')
       return
+    }
+    if (finalDescription.trim().length < DESC_MIN) {
+      failField('story', tx.needStory, 'cr-description')
+      return
+    }
+    // The number is only sent when the WhatsApp button is on (it is, unless
+    // switched off in Tetapan lanjutan) — then the server decides.
+    if (selectedFeatures.whatsapp) {
+      const problem = whatsappProblem(whatsappNumber)
+      if (problem) {
+        failField('whatsapp', problem === 'empty' ? tx.needWhatsapp : tx.badWhatsapp, 'cr-whatsapp')
+        return
+      }
     }
 
     // Hard block if already at limit (checked on page load)
@@ -1342,21 +1515,37 @@ export default function CreatePage() {
       uploadedImages.gallery.filter(r => (r.name || '').trim()).length, businessType, finalDescription,
     )
     if (blocked) {
-      setError(blocked)
-      toast.error('Tambah item menu dahulu')
-      document.getElementById('v3-menu-upload-0')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      // The menu box opens right here, in the first view. What is already
+      // typed in it is taken, and the build carries on by itself.
+      if (menuPasteText.trim() && importMenuPasteText(menuPasteText).length > 0) {
+        setMenuPasteText('')
+        setMenuNudge(false)
+        generateAfterMenu.current = true
+        return
+      }
+      setError('')
+      setMenuNudge(true)
+      setTimeout(() => {
+        document.getElementById('cr-menu-nudge')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        document.getElementById('cr-menu-nudge-input')?.focus({ preventScroll: true })
+      }, 50)
       return
     }
+    setMenuNudge(false)
 
-    // Check if user is logged in
+    // Building needs an account. The form is already saved on this device
+    // (lib/createDraft.ts), so signing up loses nothing.
     if (!user) {
-      setError('Sila log masuk untuk mencipta website')
+      if (!authLoading) {
+        setNeedAccount(true)
+        setTimeout(() => document.getElementById('cr-need-account')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
+      }
       return
     }
 
     // Check if user has active subscription
     if (hasActiveSubscription === false) {
-      setError('Sila langgan pelan untuk mencipta website. Bermula dari RM5/bulan.')
+      setError(tx.needSubscription)
       // Show upgrade modal
       setTargetTier('starter')
       setShowUpgradeModal(true)
@@ -1364,7 +1553,7 @@ export default function CreatePage() {
     }
 
     // Check subscription limits before generating
-    const canCreate = await checkWebsiteLimit()
+    const canCreate = await checkWebsiteLimit({ failSoft: true })
     if (!canCreate) {
       return // Modal will be shown by checkWebsiteLimit
     }
@@ -1426,6 +1615,9 @@ export default function CreatePage() {
     setError('');
     setStyleVariations([]);
     setProgress(0);
+    const kind: BuildKind = multiStyle && generatePreviews ? 'previews' : 'full';
+    setBuildKind(kind);
+    setBuildStartedAt(Date.now());
 
     try {
       console.log('🚀 Starting async generation...');
@@ -1482,7 +1674,7 @@ export default function CreatePage() {
       // body's user_id/email (anyone could name anyone).
       const startToken = (await getApiAuthToken()) || getStoredToken()
       if (!startToken) {
-        setError('Sila log masuk semula untuk menjana website.')
+        setError(tx.signInAgain)
         setLoading(false)
         return
       }
@@ -1539,6 +1731,7 @@ export default function CreatePage() {
           } : null,
           payment: {
             cod: paymentMethods.cod,
+            cod_explicit: codTouched,
             qr: paymentMethods.qr,
             qr_image: paymentQRPreview || null
           },
@@ -1556,12 +1749,12 @@ export default function CreatePage() {
       if (!startResponse.ok) {
         const errorData = await startResponse.json();
         if (startResponse.status === 401 || errorData.error === 'auth_required') {
-          setError(errorData.message || 'Sila log masuk semula untuk menjana website.')
+          setError(errorData.message || tx.signInAgain)
           setLoading(false)
           return
         }
         if (startResponse.status === 429 && (errorData.error === 'rate_limited' || errorData.error === 'too_many_running' || errorData.error === 'daily_build_limit')) {
-          setError(errorData.message || 'Terlalu banyak penjanaan dalam masa singkat. Sila cuba lagi sebentar lagi.')
+          setError(errorData.message || tx.tooManyBuilds)
           setLoading(false)
           return
         }
@@ -1590,20 +1783,26 @@ export default function CreatePage() {
         // services/business_identity.py. Send the merchant back to the field
         // rather than showing a generic failure.
         if (errorData.error === 'business_name_required') {
-          setError(errorData.message || 'Nama kedai wajib diisi.')
           setLoading(false)
-          document.getElementById('cr-business-name')?.focus()
+          failField('name', errorData.message || tx.needName, 'cr-business-name')
+          return
+        }
+        // No way for a customer to reach the shop: the server's own
+        // sentence, shown at the WhatsApp box.
+        if (errorData.error === 'contact_method_required') {
+          setLoading(false)
+          failField('whatsapp', errorData.message || tx.needWhatsapp, 'cr-whatsapp')
           return
         }
 
         // Check if content was blocked
         if (errorData.blocked || errorData.detail?.includes('tidak dibenarkan') || errorData.detail?.includes('mencurigakan')) {
-          throw new Error(errorData.detail || '⚠️ Maaf, kandungan ini tidak dibenarkan. Sorry, this content is not allowed.');
+          throw new Error(errorData.detail || tx.contentBlocked);
         }
         // `message` is the sentence written for the merchant ("Harga '24.'
         // untuk 'Lamb Chop' tidak sah…"); `error` is the code ("invalid_price").
         // The modal used to show the code.
-        throw new Error(errorData.message || errorData.detail || errorData.error || 'Failed to start generation');
+        throw new Error(errorData.message || errorData.detail || errorData.error || tx.buildFailedDefault);
       }
 
       const startData = await startResponse.json();
@@ -1621,6 +1820,7 @@ export default function CreatePage() {
           businessName: businessName.trim(),
           description: finalDescription,
           businessType,
+          kind,
         })
       }
 
@@ -1636,7 +1836,7 @@ export default function CreatePage() {
 
     } catch (err: any) {
       console.error('Generation error:', err);
-      setError(err.message || 'Error connecting to server. Please check your internet connection and try again.');
+      setError(err.message || tx.buildConnection);
       // Keep loading=true so the modal stays open with retry button
       // User can click Cancel or Try Again in the modal
     }
@@ -1651,6 +1851,8 @@ export default function CreatePage() {
         setLoading(true)
         setError('')
         setProgress(0)
+        setBuildKind('full')
+        setBuildStartedAt(Date.now())
         refiningRef.current = true
         const refineToken = (await getApiAuthToken()) || getStoredToken()
         const res = await fetch(`${DIRECT_BACKEND_URL}/api/generate/refine`, {
@@ -1669,6 +1871,7 @@ export default function CreatePage() {
               businessName: businessName.trim(),
               description,
               businessType,
+              kind: 'full',
             })
           }
           startPolling(data.job_id)
@@ -1695,8 +1898,8 @@ export default function CreatePage() {
     if (navigator.share && currentVariation) {
       try {
         await navigator.share({
-          title: `${projectName || 'My Website'} - ${selectedStyle?.toUpperCase()} Style`,
-          text: 'Check out my AI-generated website design!',
+          title: projectName || tx.shareDefaultName,
+          text: tx.shareText,
           url: publishedUrl || window.location.href
         })
       } catch (err) {
@@ -1705,13 +1908,13 @@ export default function CreatePage() {
     } else {
       const shareUrl = publishedUrl || window.location.href
       navigator.clipboard.writeText(shareUrl)
-      toast.success('Link copied to clipboard!')
+      toast.success(tx.linkCopied)
     }
   }
 
   const handleShareSocial = (platform: string) => {
     const url = publishedUrl || window.location.href
-    const text = `Check out my AI-generated website design!`
+    const text = tx.shareText
     
     const shareUrls = {
       facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`,
@@ -1842,8 +2045,8 @@ export default function CreatePage() {
     if (picked.source === 'live') return
     toast(
       picked.source === 'row'
-        ? 'Fail ini dari salinan tersimpan, bukan laman yang disiarkan.'
-        : 'Fail ini salinan tempatan — laman yang disiarkan tidak dapat dibaca.',
+        ? tx.exportFromSaved
+        : tx.exportFromLocal,
       { icon: '⚠️' }
     )
   }
@@ -1872,15 +2075,16 @@ export default function CreatePage() {
 
   const handlePublish = async (options?: { replaceExisting?: boolean }) => {
     const replaceExisting = options?.replaceExisting === true
+    trackFunnel('publish_clicked')
     if (!replaceExisting) setSubdomainConflict(null)
     if (!subdomain || !projectName) {
-      setError('Sila isi subdomain dan nama projek')
+      setError(tx.publishNeedFields)
       return
     }
 
     // Validate subdomain before publishing
     const cleanSubdomain = subdomain.toLowerCase().replace(/[^a-z0-9-]/g, '')
-    const validationError = validateSubdomain(cleanSubdomain)
+    const validationError = validateSubdomain(cleanSubdomain, tx)
     if (validationError) {
       setError(validationError)
       setSubdomainError(validationError)
@@ -1890,7 +2094,7 @@ export default function CreatePage() {
     setError('')
 
     if (!user) {
-      setError('Sila log masuk untuk menerbitkan website')
+      setError(tx.publishNeedLogin)
       return
     }
 
@@ -1960,7 +2164,7 @@ export default function CreatePage() {
     }
 
     if (!accessToken) {
-      setError('Sila log masuk semula untuk menerbitkan website')
+      setError(tx.publishLoginAgain)
       return
     }
     setPublishing(true)
@@ -2023,6 +2227,7 @@ export default function CreatePage() {
           menu_items: menuItemsForDelivery,
           payment: {
             cod: paymentMethods.cod,
+            cod_explicit: codTouched,
             qr: paymentMethods.qr,
             qr_image: paymentQRPreview || null
           },
@@ -2084,7 +2289,7 @@ export default function CreatePage() {
           setShowPublishModal(false)
           toast.error(
             errorData.message ||
-              'Sila sahkan e-mel anda sebelum menerbitkan website.'
+              tx.publishVerifyFirst
           )
           const params = new URLSearchParams()
           if (user?.email) params.set('email', user.email)
@@ -2093,7 +2298,7 @@ export default function CreatePage() {
           return
         }
 
-        throw new Error(errorData.detail || errorData.message || 'Gagal menerbitkan website')
+        throw new Error(errorData.detail || errorData.message || tx.publishFailed)
       }
 
       const data = await response.json()
@@ -2109,11 +2314,12 @@ export default function CreatePage() {
 
       // Backend publish now upserts `websites` + delivery tables (service role),
       // so we no longer duplicate inserts from the client.
-      toast.success('Website berjaya diterbitkan!')
+      toast.success(tx.publishDone)
 
       setPublishedUrl(publishedWebsiteUrl)
       setShowPublishModal(false)
       clearMenuRows()
+      clearCreateDraft()
       clearPendingGeneration()
 
       // The website row now exists — the hero video can be generated against it.
@@ -2134,27 +2340,27 @@ export default function CreatePage() {
           elapsed_seconds: heroVideoJob?.elapsed_seconds ?? 0,
           message: heroVideoOutcome.message,
         })
-        toast.success('🎬 Video latar hero dipasang bersama laman anda.')
+        toast.success(tx.videoWithSite)
       } else if (heroVideoOutcome?.status === 'pending' && heroVideoOutcome.job_id) {
         // Still rendering when we published: the server attached the site
         // and applies the clip the moment it lands. Just watch it.
-        toast('🎬 Video latar hero hampir siap — akan dipasang secara automatik.')
+        toast(tx.videoAlmost)
         void followHeroVideoAfterPublish(publishedWebsiteId, heroVideoOutcome.job_id, accessToken)
       } else if (heroVideoWanted && heroVideoOptions && heroVideoAccess && !heroVideoAccess.allowed) {
         // No free access and no credit: the job would be refused (402).
         // Say so here; the editor sells the credit and generates in place.
-        toast('🎬 Video latar memerlukan 1 kredit (RM5) — beli di Editor.')
+        toast(tx.videoNeedsCredit)
       } else if (heroVideoWanted && heroVideoOptions) {
         // No prepared clip to claim (it failed, expired, or the server
         // forgot it): make one against the published site, as before. The
         // server drives the job to completion itself, so this is true even
         // if the merchant leaves this page.
         rememberPreparedHeroVideoJob(null)
-        toast('🎬 Video latar hero sedang dijana (1–3 minit) — akan dipasang secara automatik, anda boleh teruskan.')
+        toast(tx.videoRunning)
         void launchHeroVideo(publishedWebsiteId, accessToken)
       }
     } catch (err: any) {
-      setError(err.message || 'Gagal menerbitkan website. Sila cuba lagi.')
+      setError(err.message || tx.publishFailedRetry)
     } finally {
       setPublishing(false)
     }
@@ -2171,7 +2377,7 @@ export default function CreatePage() {
   const reportHeroVideoOutcome = (done: HeroVideoJob) => {
     if (done.status === 'completed') {
       if (done.html_content) setGeneratedHtml(done.html_content)
-      toast.success(done.message || 'Video latar hero telah dipasang.')
+      toast.success(done.message || tx.videoInstalled)
     } else {
       const msg = heroVideoJobErrorMessage(done.error)
       setHeroVideoError(msg)
@@ -2203,7 +2409,7 @@ export default function CreatePage() {
       )
       if (done) reportHeroVideoOutcome(done)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Penjanaan video gagal. Sila cuba lagi.'
+      const msg = err instanceof Error ? err.message : tx.videoFailed
       setHeroVideoError(msg)
       toast.error(msg)
     }
@@ -2268,7 +2474,7 @@ export default function CreatePage() {
       rememberPreparedHeroVideoJob(null)
       if (done) reportHeroVideoOutcome(done)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Penjanaan video gagal. Sila cuba lagi.'
+      const msg = err instanceof Error ? err.message : tx.videoFailed
       setHeroVideoError(msg)
       toast.error(msg)
     }
@@ -2281,17 +2487,10 @@ export default function CreatePage() {
     void launchHeroVideo(websiteId, token)
   }
 
-  const fillExample = (example: typeof EXAMPLE_DESCRIPTIONS[0]) => {
-    setDescription(example.text)
-    setLanguage(example.lang as 'ms' | 'en')
-  }
-
-  // ── Step bar + mobile generate bar ──
-  // Essentials first (name/story, type, menu, features, payment); the two
-  // optional sections (look, hero image) last. `done` is only a hint for the
-  // chips — handleGenerate and the backend remain the authority.
+  // ── Step bar of "Tetapan lanjutan" ──
+  // `done` is only a hint for the chips — handleGenerate and the backend
+  // remain the authority.
   const stepDone: Record<CreateStepId, boolean> = {
-    cerita: !!businessName.trim() && description.length >= 10,
     jenis: businessType !== 'auto',
     menu: uploadedImages.gallery.some(g => (g.name || '').trim()),
     features: Object.values(selectedFeatures).some(Boolean),
@@ -2303,38 +2502,7 @@ export default function CreatePage() {
     setActiveStep(id)
     document.getElementById(`cr-step-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-  // What still blocks Generate, in the order the merchant should fix it.
-  const generateHint: { text: string; focusId?: string; ready: boolean } =
-    isAtLimit ? { text: 'Had website dicapai — upgrade untuk bina lagi.', ready: false }
-    : !businessName.trim() ? { text: 'Isi nama kedai dulu', focusId: 'cr-business-name', ready: false }
-    : description.length < 10 ? { text: 'Tulis sedikit cerita kedai anda', focusId: 'cr-description', ready: false }
-    : { text: 'Sedia — tekan Generate', ready: true }
   const formVisible = !generatedHtml && styleVariations.length === 0
-  const doneCount = Object.values(stepDone).filter(Boolean).length
-  // Small celebrations: confetti when a step is first completed, and a cheer
-  // the moment the form becomes ready to generate. Skipped during the first
-  // moments after load so restored drafts don't set everything off at once.
-  const doneKey = CREATE_STEPS.map(s => (stepDone[s.id] ? '1' : '0')).join('')
-  const prevDoneKey = useRef(doneKey)
-  const prevReady = useRef(generateHint.ready)
-  const mountedAt = useRef(Date.now())
-  useEffect(() => {
-    const before = prevDoneKey.current
-    const wasReady = prevReady.current
-    prevDoneKey.current = doneKey
-    prevReady.current = generateHint.ready
-    if (!formVisible || Date.now() - mountedAt.current < 2000) return
-    const newlyDone = CREATE_STEPS.filter((s, i) => doneKey[i] === '1' && before[i] === '0')
-    if (newlyDone.length) {
-      const chip = document.querySelector(`[data-step-chip="${newlyDone[0].id}"] .n`)
-      if (!burstFrom(chip)) burstFrom(document.querySelector('.cr-ring'))
-    }
-    if (generateHint.ready && !wasReady) {
-      burstFrom(document.querySelector('.cr-mobilebar .cr-gen-btn'), 22)
-      toast('Mantap! Dah boleh tekan Generate.', { icon: '🎉', id: 'cr-ready' })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [doneKey, generateHint.ready, formVisible])
   useEffect(() => {
     if (!formVisible || typeof IntersectionObserver === 'undefined') return
     const sections = Array.from(document.querySelectorAll<HTMLElement>('.cr-sec'))
@@ -2345,7 +2513,7 @@ export default function CreatePage() {
     }, { rootMargin: '-130px 0px -55% 0px' })
     sections.forEach(el => io.observe(el))
     return () => io.disconnect()
-  }, [formVisible])
+  }, [formVisible, advancedOpen])
   // Keep the active chip in view inside the horizontally scrolling bar.
   useEffect(() => {
     const chip = document.querySelector<HTMLElement>('.cr-step-chip.active')
@@ -2368,16 +2536,26 @@ export default function CreatePage() {
               <span style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.025em' }}>binaapp</span>
             </Link>
             <div className="hidden sm:flex" style={{ gap: 4, fontSize: 14 }}>
-              <span style={{ padding: '8px 12px', borderRadius: 8, color: '#F5F5FA', background: 'rgba(255,255,255,.05)', fontWeight: 500 }}>Create</span>
-              <Link href="/dashboard" style={{ padding: '8px 12px', borderRadius: 8, color: '#86869A', textDecoration: 'none' }}>My sites</Link>
+              <span style={{ padding: '8px 12px', borderRadius: 8, color: '#F5F5FA', background: 'rgba(255,255,255,.05)', fontWeight: 500 }}>{tx.navCreate}</span>
+              <Link href="/dashboard" style={{ padding: '8px 12px', borderRadius: 8, color: '#86869A', textDecoration: 'none' }}>{tx.navMySites}</Link>
               <Link href="/create/templates" style={{ padding: '8px 12px', borderRadius: 8, color: '#86869A', textDecoration: 'none' }}>
-                {selectedTemplateId ? `Template: ${selectedTemplateId.replace(/_/g, ' ')}` : 'Templates'}
+                {selectedTemplateId ? tx.navTemplateChosen(selectedTemplateId.replace(/_/g, ' ')) : tx.navTemplates}
               </Link>
-              <Link href="/dashboard/billing" style={{ padding: '8px 12px', borderRadius: 8, color: '#86869A', textDecoration: 'none' }}>Pricing</Link>
+              <Link href="/dashboard/billing" style={{ padding: '8px 12px', borderRadius: 8, color: '#86869A', textDecoration: 'none' }}>{tx.navPricing}</Link>
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="pill pill-volt" style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 10 }} onClick={() => setLanguage(language === 'ms' ? 'en' : 'ms')}>
+            <div
+              className="pill pill-volt"
+              role="button"
+              tabIndex={0}
+              title={tx.langToggleTitle}
+              aria-label={tx.langToggleTitle}
+              data-testid="language-toggle"
+              style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 10 }}
+              onClick={() => setLanguage(language === 'ms' ? 'en' : 'ms')}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setLanguage(language === 'ms' ? 'en' : 'ms') } }}
+            >
               <span className="led" /> {language === 'ms' ? 'BM' : 'EN'}
             </div>
             {!authLoading && (
@@ -2387,20 +2565,20 @@ export default function CreatePage() {
                     onClick={handleLogout}
                     style={{ padding: '8px 10px', fontSize: 12, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)', borderRadius: 8, color: '#B8B8C8', cursor: 'pointer', whiteSpace: 'nowrap' }}
                   >
-                    Log Keluar
+                    {tx.navLogout}
                   </button>
                   <Link href="/profile" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px 4px 4px', background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)', borderRadius: 999, textDecoration: 'none', color: 'inherit' }}>
                     <div style={{ width: 26, height: 26, borderRadius: '50%', background: 'linear-gradient(135deg, #C7FF3D, #4F3DFF)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, color: '#05050C' }}>
                       {(user.email?.[0] || 'U').toUpperCase()}
                     </div>
-                    <span className="cr-nav-username" style={{ fontSize: 13, color: '#B8B8C8' }}>{user.user_metadata?.full_name || user.email?.split('@')[0] || 'User'}</span>
+                    <span className="cr-nav-username" style={{ fontSize: 13, color: '#B8B8C8' }}>{user.user_metadata?.full_name || user.email?.split('@')[0] || tx.navUserFallback}</span>
                   </Link>
                 </div>
               ) : (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Link href="/login" style={{ padding: '8px 12px', fontSize: 13, color: '#86869A', textDecoration: 'none' }}>Log Masuk</Link>
+                  <Link href="/login" style={{ padding: '8px 12px', fontSize: 13, color: '#86869A', textDecoration: 'none' }}>{tx.navLogin}</Link>
                   <Link href="/register" className="cr-btn" style={{ padding: '8px 14px', fontSize: 13, background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', textDecoration: 'none', borderRadius: 12, boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 1px 0 rgba(255,255,255,.18) inset, 0 8px 24px rgba(79,61,255,.35)' }}>
-                    Daftar
+                    {tx.navRegister}
                   </Link>
                 </div>
               )
@@ -2418,54 +2596,17 @@ export default function CreatePage() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 4 14h7l-2 8 9-12h-7l2-8Z"/></svg>
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Had website dicapai</div>
-              <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>Upgrade plan atau beli addon untuk mencipta website baru.</div>
+              <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{tx.limitReachedTitle}</div>
+              <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>{tx.limitReachedBody}</div>
             </div>
             <Link href="/dashboard/billing" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,176,32,.4)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-              Upgrade
+              {tx.upgrade}
             </Link>
           </div>
         )}
 
-        {/* ── Hero Card ── */}
-        <section className="cr-card cr-card-hairline cr-hero" style={{ padding: 32, position: 'relative', overflow: 'hidden', marginBottom: 32 }}>
-          <div className="dotgrid" style={{ position: 'absolute', inset: 0, opacity: .4, maskImage: 'radial-gradient(ellipse at top right, black 20%, transparent 70%)', WebkitMaskImage: 'radial-gradient(ellipse at top right, black 20%, transparent 70%)' }} />
-          <div style={{ position: 'absolute', top: -100, right: -80, width: 320, height: 320, borderRadius: '50%', background: 'radial-gradient(circle, rgba(79,61,255,.22), transparent 60%)', pointerEvents: 'none' }} />
-          <div style={{ position: 'relative' }}>
-            <div className="pill pill-volt ai-pulse" style={{ marginBottom: 20 }}>
-              <span className="led" /> AI ready · powered by claude
-            </div>
-            <h1 className="cr-hero-title" style={{ fontSize: 56, fontWeight: 700, letterSpacing: '-0.045em', lineHeight: 1, margin: 0, color: '#F5F5FA' }}>
-              Bina, jual,<br />
-              <span style={{ background: 'linear-gradient(120deg, #C7FF3D 30%, #6B5CFF 70%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>bebas.</span>
-            </h1>
-            <p className="cr-hero-lede" style={{ color: '#B8B8C8', fontSize: 18, lineHeight: 1.5, margin: '20px 0 28px', maxWidth: 540 }}>
-              Cerita pasal kedai anda. AI bina website siap dalam 60 saat — terima pesanan, jual menu, semua dalam satu tempat.
-            </p>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-              <span className="eyebrow" style={{ marginRight: 4 }}>Try:</span>
-              {EXAMPLE_DESCRIPTIONS.slice(0, 4).map((ex) => (
-                <button key={ex.title} className="chip" onClick={() => fillExample(ex)}>
-                  <Sparkles size={12} /> {ex.title}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 14, marginTop: 24, fontSize: 13, color: '#5A5A6E' }}>
-              <Link href="/create/templates" style={{ color: '#86869A', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Layout size={14} /> Browse templates
-              </Link>
-              <span style={{ color: '#3A3A4A' }}>·</span>
-              <a href="/menu-designer" style={{ color: '#86869A', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h6"/></svg>
-                Create print menu
-              </a>
-            </div>
-          </div>
-        </section>
-
         {!generatedHtml && styleVariations.length === 0 ? (
-          <div className="cr-layout">
-          <div className="cr-form-col">
+          <div className="cr-single">
             {/* Subscription Required Banner */}
             {!subscriptionLoading && hasActiveSubscription === false && user && (
               <div className="banner-accent float-in" style={{ background: 'linear-gradient(90deg, rgba(199,255,61,.06), transparent)', border: '1px solid rgba(199,255,61,.22)' }}>
@@ -2474,28 +2615,11 @@ export default function CreatePage() {
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m3 8 4 4 5-7 5 7 4-4v10H3z"/></svg>
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Langganan diperlukan</div>
-                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>Mula dari RM 5/bulan — batal bila-bila masa.</div>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{tx.subNeededTitle}</div>
+                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>{tx.subNeededBody}</div>
                 </div>
                 <a href="/dashboard/billing" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(199,255,61,.3)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                  Pilih Plan
-                </a>
-              </div>
-            )}
-
-            {/* Not Logged In Banner */}
-            {!authLoading && !user && (
-              <div className="banner-accent float-in" style={{ background: 'linear-gradient(90deg, rgba(63,184,255,.06), transparent)', border: '1px solid rgba(63,184,255,.22)' }}>
-                <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#3FB8FF', boxShadow: '0 0 14px #3FB8FF' }} />
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(63,184,255,.1)', border: '1px solid rgba(63,184,255,.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#3FB8FF', flexShrink: 0 }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg>
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Sign in to upload photos and create your website</div>
-                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>You can fill in your shop&apos;s details without an account. Uploading photos, generating and saving need a free account.</div>
-                </div>
-                <a href="/login?redirect=/create" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(63,184,255,.3)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                  Sign in
+                  {tx.choosePlan}
                 </a>
               </div>
             )}
@@ -2509,17 +2633,243 @@ export default function CreatePage() {
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{limitWarning}</div>
-                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>Upgrade untuk lebih banyak website.</div>
+                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>{tx.limitWarnBody}</div>
                 </div>
                 <a href="/dashboard/billing" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,176,32,.3)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                  Upgrade
+                  {tx.upgrade}
                 </a>
               </div>
             )}
 
-            {/* Step bar — jumps between sections; essentials come first, the
-                two optional sections last. */}
-            <div className="cr-steps" role="navigation" aria-label="Langkah borang">
+            {/* ── First view: name, story, WhatsApp — then one button ── */}
+            <section className="cr-card cr-card-hairline cr-first" data-testid="create-first-view">
+              <div className="pill pill-volt">
+                <span className="led" /> {tx.poweredBy}
+              </div>
+              <h1 className="cr-first-title">{tx.heroTitle}</h1>
+              <p className="cr-first-lede">{tx.heroLede}</p>
+              <div className="cr-examples" data-testid="create-examples">
+                <span className="eyebrow">{tx.examplesLabel}</span>
+                {CREATE_EXAMPLES[language].map((ex) => (
+                  <button key={ex.id} type="button" className="chip" onClick={() => fillExample(ex)}>
+                    <Sparkles size={12} /> {ex.label}
+                  </button>
+                ))}
+              </div>
+              {exampleUndo && (
+                <div className="cr-draft-note">
+                  <span>{tx.exampleFilled}</span>
+                  <button
+                    type="button"
+                    className="cr-linkish"
+                    onClick={() => { setBusinessName(exampleUndo.name); setDescription(exampleUndo.story); setExampleUndo(null) }}
+                  >
+                    {tx.exampleUndo}
+                  </button>
+                </div>
+              )}
+              {draftRestored && !exampleUndo && (
+                <div className="cr-draft-note" data-testid="draft-restored">
+                  <span>{tx.draftRestored}</span>
+                  <button type="button" className="cr-linkish" onClick={resetMerchantInputs}>{tx.draftClear}</button>
+                </div>
+              )}
+
+              <div className={'cr-field' + (fieldError?.field === 'name' ? ' invalid' : '')}>
+                <label className="cr-field-label" htmlFor="cr-business-name"><span className="n">1</span>{tx.nameLabel}</label>
+                <input
+                  id="cr-business-name"
+                  type="text"
+                  required
+                  maxLength={80}
+                  // Chrome classifies a "business name" input as an
+                  // organisation field and, on the first interaction, fills
+                  // the WHOLE saved-address group around it — the address
+                  // input further down included. That is the only mechanism
+                  // that fills a controlled input and fires onChange without
+                  // typing, and it is the best explanation for a blank
+                  // address field publishing a merchant's own home address
+                  // (bji). "off" alone is ignored for address groups; a
+                  // non-standard token is not.
+                  autoComplete="binaapp-no-autofill"
+                  name="binaapp_business_name"
+                  placeholder={tx.namePlaceholder}
+                  className="cr-input"
+                  value={businessName}
+                  onChange={(e) => { setBusinessName(e.target.value.slice(0, 80)); if (fieldError?.field === 'name') setFieldError(null) }}
+                  aria-invalid={fieldError?.field === 'name'}
+                  onPaste={handleBusinessNamePaste}
+                />
+                {fieldError?.field === 'name' && <div id="cr-business-name-error" className="cr-field-error" role="alert">{fieldError.message}</div>}
+              </div>
+
+              <div className={'cr-field' + (fieldError?.field === 'story' ? ' invalid' : '')}>
+                <label className="cr-field-label" htmlFor="cr-description"><span className="n">2</span>{tx.storyLabel}</label>
+                <textarea
+                  id="cr-description"
+                  className="cr-input"
+                  rows={5}
+                  value={description}
+                  onChange={(e) => { setDescription(e.target.value.slice(0, DESC_MAX)); if (fieldError?.field === 'story') setFieldError(null) }}
+                  placeholder={tx.storyPlaceholder}
+                  aria-invalid={fieldError?.field === 'story'}
+                  aria-describedby="cr-description-help"
+                />
+                <div className="cr-field-foot">
+                  <span id="cr-description-help" className="cr-field-help" style={{ marginTop: 0 }}>
+                    {description.length >= DESC_MAX ? tx.storyAtMax(DESC_MAX)
+                      : description.length > DESC_MAX - 500 ? tx.storyNearMax(DESC_MAX - description.length)
+                      : tx.storyHelp}
+                  </span>
+                  {description.length > 0 && (
+                    <span className="num" style={{ fontSize: 11, color: description.length > DESC_MAX - 500 ? '#FFB020' : '#5A5A6E' }}>
+                      {tx.storyCount(description.length, DESC_MAX)}
+                    </span>
+                  )}
+                </div>
+                {fieldError?.field === 'story' && <div className="cr-field-error" role="alert">{fieldError.message}</div>}
+                <VoiceStoryButton
+                  language={language === 'ms' ? 'ms' : 'en'}
+                  signedIn={!authLoading && !!user}
+                  getToken={async () => (await getApiAuthToken()) || getStoredToken()}
+                  onText={(spoken) => {
+                    const next = appendTranscript(description, spoken, DESC_MAX)
+                    setDescription(next.text)
+                    return next.truncated
+                  }}
+                />
+                <div className="cr-starters" data-testid="story-starters">
+                  <span className="cr-starters-label">{tx.startersLabel}</span>
+                  {STORY_STARTERS.map((st) => {
+                    const t = st[language === 'ms' ? 'ms' : 'en']
+                    const used = description.includes(t.text.trim())
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={'cr-starter' + (used ? ' used' : '')}
+                        disabled={used || description.length + t.text.length > DESC_MAX}
+                        onClick={() => {
+                          const base = description.trimEnd()
+                          const next = (base ? base + (/[.!?]$/.test(base) ? ' ' : '. ') : '') + t.text
+                          setDescription(next.slice(0, DESC_MAX))
+                          setTimeout(() => {
+                            const el = document.getElementById('cr-description') as HTMLTextAreaElement | null
+                            if (!el) return
+                            el.focus()
+                            el.setSelectionRange(el.value.length, el.value.length)
+                            el.scrollTop = el.scrollHeight
+                          }, 0)
+                        }}
+                      >
+                        <span aria-hidden="true">{used ? '✓' : st.emoji}</span> {t.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className={'cr-field' + (fieldError?.field === 'whatsapp' ? ' invalid' : '')}>
+                <label className="cr-field-label" htmlFor="cr-whatsapp"><span className="n">3</span>{tx.whatsappLabel}</label>
+                <input
+                  id="cr-whatsapp"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="binaapp-no-autofill"
+                  name="binaapp_whatsapp"
+                  placeholder={tx.whatsappPlaceholder}
+                  className="cr-input"
+                  value={whatsappNumber}
+                  onChange={(e) => { setWhatsappNumber(e.target.value.slice(0, 30)); if (fieldError?.field === 'whatsapp') setFieldError(null) }}
+                  aria-invalid={fieldError?.field === 'whatsapp'}
+                  aria-describedby="cr-whatsapp-help"
+                />
+                {fieldError?.field === 'whatsapp'
+                  ? <div id="cr-whatsapp-help" className="cr-field-error" role="alert" data-testid="whatsapp-error">{fieldError.message}</div>
+                  : <div id="cr-whatsapp-help" className="cr-field-help">{selectedFeatures.whatsapp ? tx.whatsappHelp : tx.whatsappOffNote}</div>}
+              </div>
+
+              {menuNudge && (
+                <div id="cr-menu-nudge" className="cr-inline-card warn float-in" data-testid="menu-nudge">
+                  <h4>{tx.needMenuTitle}</h4>
+                  <p>{tx.needMenuBody}</p>
+                  <textarea
+                    id="cr-menu-nudge-input"
+                    className="cr-input"
+                    rows={4}
+                    value={menuPasteText}
+                    onChange={(e) => setMenuPasteText(e.target.value)}
+                    placeholder={tx.needMenuPlaceholder}
+                    style={{ fontSize: 16, marginBottom: 10, resize: 'vertical' }}
+                  />
+                  <div className="cr-inline-actions">
+                    <button type="button" className="cr-btn" onClick={addMenuAndGenerate} style={{ background: '#C7FF3D', color: '#05050C' }}>{tx.needMenuAction}</button>
+                  </div>
+                </div>
+              )}
+
+              {needAccount && !user && (
+                <div id="cr-need-account" className="cr-inline-card float-in" data-testid="need-account">
+                  <h4>{tx.needAccountTitle}</h4>
+                  <p>{tx.needAccountBody}</p>
+                  <div className="cr-inline-actions">
+                    <a href="/register?redirect=/create" className="cr-btn" style={{ background: '#C7FF3D', color: '#05050C', textDecoration: 'none' }}>{tx.needAccountRegister}</a>
+                    <a href="/login?redirect=/create" className="cr-btn cr-btn-ghost" style={{ textDecoration: 'none' }}>{tx.needAccountLogin}</a>
+                  </div>
+                </div>
+              )}
+
+              {error && !loading && (
+                <div className="cr-field-error" role="alert" data-testid="create-error" style={{ marginBottom: 12 }}>{error}</div>
+              )}
+
+              <div className="cr-go">
+                <button type="button" onClick={handleGenerate} disabled={loading} className="cr-gen-btn" data-testid="generate-button">
+                  <Sparkles size={18} /> {loading ? tx.generating : tx.generate}
+                </button>
+                <p className="cr-go-note">{!(user || authLoading) ? tx.generateNoteSignedOut : multiStyle && generatePreviews ? tx.generateNotePreviews : tx.generateNote}</p>
+              </div>
+            </section>
+
+            {/* ── Tetapan lanjutan: everything else, optional, closed by default ── */}
+            <button
+              type="button"
+              className="cr-adv-toggle"
+              data-testid="advanced-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls="cr-advanced"
+              onClick={() => setAdvancedOpen(open => !open)}
+            >
+              <span style={{ minWidth: 0 }}>
+                <span className="t">{tx.advancedTitle}</span><span className="o">{tx.advancedOptional}</span>
+                <span className="s">{tx.advancedSummary}</span>
+              </span>
+              <ChevronDown size={18} className="chev" aria-hidden="true" />
+            </button>
+
+            {advancedOpen && (
+            <div id="cr-advanced" className="cr-adv" data-testid="advanced-settings">
+            <p className="cr-adv-intro">{tx.advancedIntro}</p>
+
+            {/* Not Logged In Banner */}
+            {!authLoading && !user && (
+              <div className="banner-accent float-in" style={{ background: 'linear-gradient(90deg, rgba(63,184,255,.06), transparent)', border: '1px solid rgba(63,184,255,.22)' }}>
+                <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#3FB8FF', boxShadow: '0 0 14px #3FB8FF' }} />
+                <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(63,184,255,.1)', border: '1px solid rgba(63,184,255,.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#3FB8FF', flexShrink: 0 }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg>
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{tx.signedOutTitle}</div>
+                  <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>{tx.signedOutBody}</div>
+                </div>
+                <a href="/login?redirect=/create" style={{ height: 32, fontSize: 12, padding: '0 12px', display: 'inline-flex', alignItems: 'center', borderRadius: 8, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(63,184,255,.3)', color: '#F5F5FA', textDecoration: 'none', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  {tx.signedOutAction}
+                </a>
+              </div>
+            )}
+
+            {/* Step bar — jumps between the optional sections. */}
+            <div className="cr-steps" role="navigation" aria-label={tx.stepsNavLabel}>
               {CREATE_STEPS.map((s, i) => {
                 const done = stepDone[s.id]
                 return (
@@ -2532,188 +2882,20 @@ export default function CreatePage() {
                     onClick={() => scrollToStep(s.id)}
                   >
                     <span key={done ? 'done' : 'todo'} className="n">{done ? <Check size={11} strokeWidth={3} /> : i + 1}</span>
-                    {s.label}
+                    {tx[s.labelKey]}
                   </button>
                 )
               })}
             </div>
-
-            {/* ── 01 Cerita pasal kedai anda ── */}
-            {(() => {
-              const DESC_MIN = 200;
-              // Matches WebsiteGenerationRequest.description (max_length=5000).
-              // Was 1000, which silently truncated mid-sentence and ate
-              // merchants' contact details before they reached generation.
-              const DESC_MAX = 5000;
-              const len = description.length;
-              const pct = Math.min(100, (len / DESC_MIN) * 100);
-              // Thresholds rescaled for DESC_MAX=5000 (they were tuned for 1000).
-              // 'nearmax' exists so the cap announces itself BEFORE the input
-              // starts dropping characters — the old behaviour cut mid-sentence
-              // with no warning and silently ate merchants' contact details.
-              const DESC_WARN = DESC_MAX - 500;
-              type DescStatus = 'empty' | 'tooshort' | 'ok' | 'great' | 'plenty' | 'nearmax';
-              const status: DescStatus =
-                len === 0 ? 'empty'
-                : len < DESC_MIN ? 'tooshort'
-                : len < 600 ? 'ok'
-                : len < 1200 ? 'great'
-                : len < DESC_WARN ? 'plenty'
-                : 'nearmax';
-              const helpers: Record<DescStatus, { e: string; c: string; t: string }> = {
-                empty:    { e: '💤', c: '#5A5A6E', t: 'Mula menaip — AI sedang tunggu cerita anda.' },
-                tooshort: { e: '✍️', c: '#FFB020', t: `Tambah ${DESC_MIN - len} aksara lagi untuk hasil terbaik.` },
-                ok:       { e: '🙂', c: '#22C08F', t: 'Bagus! AI dah mula faham kedai anda.' },
-                great:    { e: '🤩', c: '#C7FF3D', t: 'Mantap! Website anda akan jadi lebih padu.' },
-                plenty:   { e: '🔥', c: '#C7FF3D', t: `Sangat detailed. ${DESC_MAX - len} aksara baki.` },
-                nearmax:  { e: '⚠️', c: '#FFB020', t: len >= DESC_MAX
-                              ? `Had ${DESC_MAX} aksara dicapai — teks selepas ini tidak akan dihantar.`
-                              : `Hampir penuh: tinggal ${DESC_MAX - len} aksara sebelum had ${DESC_MAX}.` },
-              };
-              const helper = helpers[status];
-              return (
-                <section id="cr-step-cerita" className="cr-sec" style={{ marginBottom: 32 }}>
-                  <div style={{ marginBottom: 20 }}>
-                    <div className="section-num" style={{ marginBottom: 10 }}>
-                      <span className="dot" />01 — CERITA PASAL KEDAI ANDA
-                    </div>
-                    <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Cerita pasal kedai anda</h2>
-                    <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Lebih detail = website lebih baik. Cakap pasal vibe, pelanggan, signature menu, sejarah — semua membantu AI.</p>
-                  </div>
-                  <div className="cr-card cr-card-hairline" style={{ padding: '16px 18px', marginBottom: 12 }}>
-                    <label
-                      htmlFor="cr-business-name"
-                      style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}
-                    >
-                      Nama kedai <span style={{ color: '#FFB020' }}>*wajib</span>
-                    </label>
-                    <input
-                      id="cr-business-name"
-                      type="text"
-                      required
-                      maxLength={80}
-                      // Chrome classifies a "business name" input as an
-                      // organisation field and, on the first interaction, fills
-                      // the WHOLE saved-address group around it — the address
-                      // input further down included. That is the only mechanism
-                      // that fills a controlled input and fires onChange without
-                      // typing, and it is the best explanation for a blank
-                      // address field publishing a merchant's own home address
-                      // (bji). "off" alone is ignored for address groups; a
-                      // non-standard token is not.
-                      autoComplete="binaapp-no-autofill"
-                      name="binaapp_business_name"
-                      placeholder="cth: Nasi Kandar Daging Crystal"
-                      className="cr-input"
-                      value={businessName}
-                      onChange={(e) => setBusinessName(e.target.value.slice(0, 80))}
-                      onPaste={handleBusinessNamePaste}
-                    />
-                    <div style={{ fontSize: 11, color: '#5A5A6E', marginTop: 6, lineHeight: 1.4 }}>
-                      {businessName.trim()
-                        ? <span className="cr-greet">👋 Sedap nama tu! <b style={{ color: '#C7FF3D', fontWeight: 600 }}>{businessName.trim()}</b> akan jadi tajuk website anda.</span>
-                        : 'Nama ini jadi tajuk website, nama dalam Google, dan nama di footer. Tanpa nama, website tak boleh dijana.'}
-                    </div>
-                  </div>
-                  <div className="cr-card cr-card-hairline" style={{ padding: 4, position: 'relative', overflow: 'hidden' }}>
-                    <div className="cr-story-pill" style={{ position: 'absolute', top: 16, right: 16, display: 'flex', alignItems: 'center', gap: 8, zIndex: 2 }}>
-                      <span className="pill pill-indigo" style={{ padding: '4px 10px' }}>
-                        <span style={{ display: 'inline-flex', width: 10, height: 10 }}>
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#C7FF3D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>
-                        </span>
-                        AI listening
-                      </span>
-                    </div>
-                    <textarea
-                      id="cr-description"
-                      className="cr-story-input"
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value.slice(0, DESC_MAX))}
-                      placeholder={
-                        language === 'ms'
-                          ? 'Contoh: Kedai mamak family-run di Shah Alam since 1998. Kami famous dengan nasi kandar daging crystal kuah pedas — customer datang dari KL khas untuk makan. Vibe authentic, tak fancy. Open 24 jam, weekends penuh dengan family ramai-ramai.'
-                          : 'Example: I have a coffee shop in Kuala Lumpur serving specialty coffee, cakes, and light meals. Prices from RM8. Located at TTDI. Contact via WhatsApp 012-3456789. Open daily 8am-6pm.'
-                      }
-                      style={{
-                        width: '100%',
-                        background: 'transparent',
-                        border: 'none',
-                        minHeight: 180,
-                        fontSize: 15,
-                        padding: '20px 22px 64px',
-                        boxShadow: 'none',
-                        outline: 'none',
-                        resize: 'vertical',
-                        color: '#F5F5FA',
-                        lineHeight: 1.55,
-                        fontFamily: "'Geist', 'Inter', -apple-system, sans-serif",
-                        letterSpacing: '-0.005em',
-                      }}
-                    />
-                    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '12px 18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTop: '1px solid rgba(255,255,255,.04)', background: 'linear-gradient(180deg, transparent, rgba(0,0,0,.2))', flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 200, maxWidth: 480 }}>
-                        <div style={{ flex: 1, height: 4, background: 'rgba(255,255,255,.06)', borderRadius: 999, overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${pct}%`, background: helper.c, transition: 'all 300ms', boxShadow: `0 0 8px ${helper.c}` }} />
-                        </div>
-                        <div className="num" style={{ fontSize: 11, color: helper.c, minWidth: 60 }}>{len} / {DESC_MAX}</div>
-                      </div>
-                      <div style={{ fontSize: 12, color: helper.c, display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span key={status} className="cr-mood" aria-hidden="true">{helper.e}</span> {helper.t}
-                      </div>
-                    </div>
-                  </div>
-                  <VoiceStoryButton
-                    language={language === 'ms' ? 'ms' : 'en'}
-                    signedIn={!authLoading && !!user}
-                    getToken={async () => (await getApiAuthToken()) || getStoredToken()}
-                    onText={(spoken) => {
-                      const next = appendTranscript(description, spoken, DESC_MAX)
-                      setDescription(next.text)
-                      return next.truncated
-                    }}
-                  />
-                  <div className="cr-starters" data-testid="story-starters">
-                    <span className="cr-starters-label">{language === 'ms' ? 'Tak tahu nak tulis apa? Tekan:' : 'Not sure what to write? Tap:'}</span>
-                    {STORY_STARTERS.map((st) => {
-                      const t = st[language === 'ms' ? 'ms' : 'en']
-                      const used = description.includes(t.text.trim())
-                      return (
-                        <button
-                          key={st.id}
-                          type="button"
-                          className={'cr-starter' + (used ? ' used' : '')}
-                          disabled={used || len + t.text.length > DESC_MAX}
-                          onClick={() => {
-                            const base = description.trimEnd()
-                            const next = (base ? base + (/[.!?]$/.test(base) ? ' ' : '. ') : '') + t.text
-                            setDescription(next.slice(0, DESC_MAX))
-                            setTimeout(() => {
-                              const el = document.getElementById('cr-description') as HTMLTextAreaElement | null
-                              if (!el) return
-                              el.focus()
-                              el.setSelectionRange(el.value.length, el.value.length)
-                              el.scrollTop = el.scrollHeight
-                            }, 0)
-                          }}
-                        >
-                          <span aria-hidden="true">{used ? '✓' : st.emoji}</span> {t.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </section>
-              );
-            })()}
-
             {/* ── 02 Apa jenis kedai anda? ── */}
             <section id="cr-step-jenis" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 24, marginBottom: 20, flexWrap: 'wrap' }}>
                 <div>
                   <div className="section-num" style={{ marginBottom: 10 }}>
-                    <span className="dot" />02 — APA JENIS KEDAI ANDA?
+                    <span className="dot" />{tx.secTypeEyebrow}
                   </div>
-                  <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Apa jenis kedai anda?</h2>
-                  <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>AI guna pilihan ni untuk pilih layout, content &amp; menu structure yang sesuai.</p>
+                  <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secTypeTitle}</h2>
+                  <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secTypeBody}</p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
                   <div
@@ -2725,7 +2907,7 @@ export default function CreatePage() {
                     className={'toggle ' + (multiStyle ? 'on' : '')}
                   />
                   <span style={{ fontSize: 13, color: '#B8B8C8' }}>
-                    Multi-style preview
+                    {tx.multiStyleToggle}
                     <span className="pill pill-indigo" style={{ marginLeft: 6, padding: '2px 7px' }}>
                       <span style={{ display: 'inline-flex', width: 10, height: 10 }}>
                         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#C7FF3D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/></svg>
@@ -2737,13 +2919,13 @@ export default function CreatePage() {
               </div>
               <div className="biz-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 12 }}>
                 {([
-                  { id: 'auto' as const, icon: '✨', label: 'Auto Detect', sub: 'AI pilih sesuai dengan deskripsi anda', recommended: true },
-                  { id: 'food' as const, icon: '🍜', label: 'Restoran', sub: 'Mamak, kafe, kedai makan', recommended: false },
-                  { id: 'clothing' as const, icon: '👗', label: 'Pakaian', sub: 'Butik, fashion, lifestyle', recommended: false },
-                  { id: 'salon' as const, icon: '💇', label: 'Salon', sub: 'Hair, beauty, spa', recommended: false },
-                  { id: 'services' as const, icon: '🔧', label: 'Servis', sub: 'Bengkel, plumbing, repair', recommended: false },
-                  { id: 'bakery' as const, icon: '🥐', label: 'Bakeri', sub: 'Roti, kek, pastri', recommended: false },
-                  { id: 'general' as const, icon: '✦', label: 'Lain-lain', sub: 'Custom — beritahu AI', recommended: false }
+                  { id: 'auto' as const, icon: '✨', label: tx.bizAuto, sub: tx.bizAutoSub, recommended: true },
+                  { id: 'food' as const, icon: '🍜', label: tx.bizFood, sub: tx.bizFoodSub, recommended: false },
+                  { id: 'clothing' as const, icon: '👗', label: tx.bizClothing, sub: tx.bizClothingSub, recommended: false },
+                  { id: 'salon' as const, icon: '💇', label: tx.bizSalon, sub: tx.bizSalonSub, recommended: false },
+                  { id: 'services' as const, icon: '🔧', label: tx.bizServices, sub: tx.bizServicesSub, recommended: false },
+                  { id: 'bakery' as const, icon: '🥐', label: tx.bizBakery, sub: tx.bizBakerySub, recommended: false },
+                  { id: 'general' as const, icon: '✦', label: tx.bizGeneral, sub: tx.bizGeneralSub, recommended: false }
                 ]).map(type => (
                   <div
                     key={type.id}
@@ -2753,7 +2935,7 @@ export default function CreatePage() {
                     data-biz-card
                   >
                     {type.recommended && (
-                      <div className="pill pill-volt" style={{ position: 'absolute', top: 8, right: 8, padding: '2px 6px', fontSize: 9 }}>RECOMMENDED</div>
+                      <div className="pill pill-volt" style={{ position: 'absolute', top: 8, right: 8, padding: '2px 6px', fontSize: 9 }}>{tx.recommended}</div>
                     )}
                     <div className="cr-biz-ico" style={{ fontSize: 22, marginBottom: 10, filter: 'grayscale(.2)' }}>{type.icon}</div>
                     <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA', marginBottom: 3, lineHeight: 1.2 }}>{type.label}</div>
@@ -2762,13 +2944,13 @@ export default function CreatePage() {
                 ))}
               </div>
               <div style={{ fontSize: 12, color: '#5A5A6E', marginTop: 12 }}>
-                {businessType === 'auto' && 'Sistem akan mengesan jenis perniagaan anda secara automatik dari deskripsi'}
-                {businessType === 'food' && 'Butang: "Pesan Delivery" | Kategori: Nasi, Lauk, Minuman'}
-                {businessType === 'clothing' && 'Butang: "Beli Sekarang" | Pilihan saiz & warna | Penghantaran'}
-                {businessType === 'salon' && 'Butang: "Tempah Sekarang" | Tarikh temujanji & pilih staff'}
-                {businessType === 'services' && 'Butang: "Tempah Servis" | Tarikh & lokasi servis'}
-                {businessType === 'bakery' && 'Butang: "Tempah Kek" | Pilihan saiz & mesej atas kek'}
-                {businessType === 'general' && 'Butang: "Beli Sekarang" | Pilihan penghantaran'}
+                {businessType === 'auto' && tx.bizHintAuto}
+                {businessType === 'food' && tx.bizHintFood}
+                {businessType === 'clothing' && tx.bizHintClothing}
+                {businessType === 'salon' && tx.bizHintSalon}
+                {businessType === 'services' && tx.bizHintServices}
+                {businessType === 'bakery' && tx.bizHintBakery}
+                {businessType === 'general' && tx.bizHintGeneral}
               </div>
               {multiStyle && (
                 <label className="cr-check" style={{ marginTop: 14, padding: '10px 12px', background: 'rgba(255,255,255,.02)', border: '1px solid rgba(255,255,255,.04)', borderRadius: 10 }}>
@@ -2779,8 +2961,8 @@ export default function CreatePage() {
                   />
                   <span className="cr-check-box" />
                   <div>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8' }}>Generate Preview Thumbnails</span>
-                    <p style={{ fontSize: 12, color: '#5A5A6E', marginTop: 2 }}>Takes 10-15 seconds longer but shows better previews</p>
+                    <span style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8' }}>{tx.previewsCheck}</span>
+                    <p style={{ fontSize: 12, color: '#5A5A6E', marginTop: 2 }}>{tx.previewsCheckSub}</p>
                   </div>
                 </label>
               )}
@@ -2790,21 +2972,21 @@ export default function CreatePage() {
             <section id="cr-step-menu" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ marginBottom: 20 }}>
                 <div className="section-num" style={{ marginBottom: 10 }}>
-                  <span className="dot" />03 — MENU ITEMS
+                  <span className="dot" />{tx.secMenuEyebrow}
                 </div>
-                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Menu items</h2>
-                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Tambah signature items anda. AI akan suggest description + format harga.</p>
+                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secMenuTitle}</h2>
+                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secMenuBody}</p>
               </div>
               <div className="cr-card cr-card-hairline" style={{ padding: 20 }}>
                 <div style={{ marginBottom: 16 }}>
-                  <div className="eyebrow" style={{ marginBottom: 10 }}>Image source</div>
+                  <div className="eyebrow" style={{ marginBottom: 10 }}>{tx.imageSource}</div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
                     {(() => {
                       const uploadedCount = (uploadedImages.hero ? 1 : 0) + uploadedImages.gallery.filter(g => g.url).length
                       const sources = [
-                        { id: 'ai' as const,     l: 'AI Gambar — Percuma', s: 'Auto-match ikut menu anda', icon: <Sparkles size={16} />, badge: 'PERCUMA' },
-                        { id: 'upload' as const, l: 'Upload sendiri', s: 'Drag drop images', icon: <Upload size={16} />, badge: uploadedCount > 0 ? `${uploadedCount} uploaded` : '' },
-                        { id: 'none' as const,   l: 'Tiada gambar',   s: 'Text-only menu', icon: <FileText size={16} />, badge: '' },
+                        { id: 'ai' as const,     l: tx.imgAi, s: tx.imgAiSub, icon: <Sparkles size={16} />, badge: tx.free },
+                        { id: 'upload' as const, l: tx.imgUpload, s: tx.imgUploadSub, icon: <Upload size={16} />, badge: uploadedCount > 0 ? tx.uploadedCount(uploadedCount) : '' },
+                        { id: 'none' as const,   l: tx.imgNone,   s: tx.imgNoneSub, icon: <FileText size={16} />, badge: '' },
                       ]
                       return sources.map(s => (
                         <div
@@ -2854,7 +3036,7 @@ export default function CreatePage() {
                                   <button
                                     onClick={(e) => { e.stopPropagation(); clearMenuImage(i); }}
                                     type="button"
-                                    aria-label="Buang gambar"
+                                    aria-label={tx.removePhoto}
                                     style={{ position: 'absolute', top: 0, right: 0, width: 16, height: 16, borderRadius: '0 8px 0 4px', background: 'rgba(5,5,12,.8)', border: 0, color: '#F5F5FA', fontSize: 9, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                                   >✕</button>
                                 </>
@@ -2867,7 +3049,7 @@ export default function CreatePage() {
                         </div>
                         <input
                           className="cr-input"
-                          placeholder="Nasi Kandar Daging Crystal"
+                          placeholder={tx.itemNamePlaceholder}
                           value={it.name}
                           onChange={(e) => updateMenuField(i, { name: e.target.value })}
                           style={{ background: 'transparent', border: '1px solid rgba(255,255,255,.04)', height: 40, padding: '0 12px', minWidth: 0, width: '100%' }}
@@ -2875,8 +3057,8 @@ export default function CreatePage() {
                         <input
                           className="cr-input menu-row-category"
                           list="v3-menu-categories"
-                          placeholder="Kategori (cth: Set Ayam)"
-                          aria-label="Kategori / seksyen menu"
+                          placeholder={tx.itemCategoryPlaceholder}
+                          aria-label={tx.itemCategoryLabel}
                           value={it.category || ''}
                           onChange={(e) => updateMenuField(i, { category: e.target.value.slice(0, 60) })}
                           style={{ background: 'transparent', border: '1px solid rgba(255,255,255,.04)', height: 40, padding: '0 10px', minWidth: 0, width: '100%', fontSize: 12 }}
@@ -2901,11 +3083,11 @@ export default function CreatePage() {
                         <button
                           type="button"
                           onClick={() => removeMenuItemRow(i)}
-                          aria-label="Buang item"
+                          aria-label={tx.removeItem}
                           className="cr-btn-icon menu-row-trash"
                           style={{ width: 32, height: 40, opacity: canRemove ? 1 : 0.35, cursor: canRemove ? 'pointer' : 'not-allowed' }}
                           disabled={!canRemove}
-                          title={canRemove ? 'Buang item ini' : 'Tambah item lain dahulu'}
+                          title={canRemove ? tx.removeThisItem : tx.addAnotherFirst}
                         >
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M5 6l1 14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-14"/></svg>
                         </button>
@@ -2914,7 +3096,7 @@ export default function CreatePage() {
                   })}
                 </div>
                 <div style={{ fontSize: 12, color: '#86869A', lineHeight: 1.45, marginTop: 8 }}>
-                  Gambar tanpa nama item (suasana kedai, hasil kerja) dipaparkan sebagai galeri di laman anda — muat naik sekurang-kurangnya 3.
+                  {tx.galleryNote}
                 </div>
                 {(() => {
                   const named = uploadedImages.gallery.filter(g => (g.name || '').trim()).length
@@ -2923,14 +3105,14 @@ export default function CreatePage() {
                   return (
                     <div className="banner-accent float-in" style={{ marginTop: 10, marginBottom: 0, background: 'linear-gradient(90deg, rgba(199,255,61,.06), transparent)', border: '1px solid rgba(199,255,61,.22)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                       <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#C7FF3D' }} />
-                      <span style={{ fontSize: 13, color: '#DDFF7A', flex: 1, minWidth: 220 }}>Gambar ini papan menu? Baca item dan harga terus dari gambar — anda semak sebelum jana.</span>
+                      <span style={{ fontSize: 13, color: '#DDFF7A', flex: 1, minWidth: 220 }}>{tx.menuBoardAsk}</span>
                       <button
                         type="button"
                         className="cr-btn"
                         disabled={readingMenuIdx !== null}
                         onClick={() => readMenuFromImage(photoIdx)}
                         style={{ background: '#C7FF3D', color: '#05050C', height: 34, padding: '0 12px', fontSize: 12 }}
-                      >{readingMenuIdx !== null ? 'Membaca…' : 'Baca menu dari gambar'}</button>
+                      >{readingMenuIdx !== null ? tx.reading : tx.readMenuFromPhoto}</button>
                     </div>
                   )
                 })()}
@@ -2940,20 +3122,20 @@ export default function CreatePage() {
                 {menuPasteOpen && (
                   <div className="float-in" style={{ marginTop: 10, padding: 12, background: '#0F0F1A', border: '1px solid rgba(199,255,61,.2)', borderRadius: 12 }}>
                     <div style={{ fontSize: 12, color: '#B8B8C8', marginBottom: 8 }}>
-                      Tampal senarai menu anda — satu item setiap baris atau asingkan dengan &quot;|&quot;. Tulis nama seksyen diikuti &quot;:&quot; untuk mengumpulkan, contoh:
-                      <code style={{ display: 'block', marginTop: 6, fontSize: 11, color: '#86869A', whiteSpace: 'pre-wrap' }}>{'Set Ayam: Set A – Ayam Gepuk 12.50 | Set B – Ayam Gepuk Tauhu Tempe 13.50\nMinuman: Teh O Ice 3.00 | Limau Ice 3.50'}</code>
+                      {tx.menuPasteHelp}
+                      <code style={{ display: 'block', marginTop: 6, fontSize: 11, color: '#86869A', whiteSpace: 'pre-wrap' }}>{tx.menuPasteExample}</code>
                     </div>
                     <textarea
                       className="cr-input"
                       value={menuPasteText}
                       onChange={(e) => setMenuPasteText(e.target.value)}
                       rows={6}
-                      placeholder="Set Ayam: Set A – Ayam Gepuk 12.50 | Set B – Ayam Gepuk Tauhu Tempe 13.50"
+                      placeholder={tx.menuPastePlaceholder}
                       style={{ width: '100%', minHeight: 120, padding: 10, fontSize: 13, fontFamily: "'Geist Mono', monospace", resize: 'vertical' }}
                     />
                     <div style={{ display: 'flex', gap: 8, marginTop: 8, justifyContent: 'flex-end' }}>
-                      <button type="button" className="cr-btn cr-btn-ghost" onClick={() => { setMenuPasteOpen(false); setMenuPasteText('') }}>Batal</button>
-                      <button type="button" className="cr-btn" onClick={importMenuPaste} style={{ background: '#C7FF3D', color: '#05050C' }}>Tambah item dari senarai</button>
+                      <button type="button" className="cr-btn cr-btn-ghost" onClick={() => { setMenuPasteOpen(false); setMenuPasteText('') }}>{tx.cancel}</button>
+                      <button type="button" className="cr-btn" onClick={importMenuPaste} style={{ background: '#C7FF3D', color: '#05050C' }}>{tx.addItemsFromList}</button>
                     </div>
                   </div>
                 )}
@@ -2963,7 +3145,7 @@ export default function CreatePage() {
                     onClick={() => setMenuPasteOpen(true)}
                     style={{ marginTop: 10, width: '100%', padding: 10, background: 'transparent', border: '1px dashed rgba(255,255,255,.12)', borderRadius: 12, color: '#B8B8C8', fontSize: 12, cursor: 'pointer', fontFamily: "'Geist', 'Inter', -apple-system, sans-serif" }}
                   >
-                    Tampal senarai menu (banyak item sekali gus)
+                    {tx.pasteMenuList}
                   </button>
                 )}
                 <button
@@ -2974,14 +3156,14 @@ export default function CreatePage() {
                   onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.borderColor = 'rgba(199,255,61,.25)'; }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14"/></svg>
-                  Add item
+                  {tx.addItem}
                 </button>
 
                 {(() => {
                   const filled = uploadedImages.gallery.filter(g => g.name || g.price || g.url).length
                   return filled > 0 ? (
                     <div className="num" style={{ marginTop: 10, fontSize: 11, color: '#5A5A6E', textAlign: 'center' }}>
-                      {filled} item{filled === 1 ? '' : 's'} added
+                      {tx.itemsAdded(filled)}
                     </div>
                   ) : null
                 })()}
@@ -2989,7 +3171,7 @@ export default function CreatePage() {
                 {imageChoice === 'upload' && uploadedImages.gallery.filter(g => g.url).length === 0 && !uploadedImages.hero && (
                   <div className="banner-accent float-in" style={{ marginTop: 14, marginBottom: 0, background: 'linear-gradient(90deg, rgba(255,176,32,.06), transparent)', border: '1px solid rgba(255,176,32,.22)' }}>
                     <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#FFB020' }} />
-                    <span style={{ fontSize: 13, color: '#FFB020' }}>Anda belum muat naik gambar. Drop hero image di atas atau pilih pilihan lain.</span>
+                    <span style={{ fontSize: 13, color: '#FFB020' }}>{tx.noPhotosYet}</span>
                   </div>
                 )}
               </div>
@@ -2999,10 +3181,10 @@ export default function CreatePage() {
             <section id="cr-step-features" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ marginBottom: 20 }}>
                 <div className="section-num" style={{ marginBottom: 10 }}>
-                  <span className="dot" />04 — FEATURES YANG ANDA NAK
+                  <span className="dot" />{tx.secFeaturesEyebrow}
                 </div>
-                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Features yang anda nak</h2>
-                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Pilih mana yang relevant. Boleh tukar/tambah selepas generate.</p>
+                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secFeaturesTitle}</h2>
+                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secFeaturesBody}</p>
               </div>
               <div className="features-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 12 }}>
                 {(() => {
@@ -3013,12 +3195,12 @@ export default function CreatePage() {
                     </svg>
                   )
                   const features = [
-                    { key: 'whatsapp' as const,        label: 'WhatsApp Order',  sub: 'Pesanan terus ke WhatsApp', Icon: WhatsAppIcon, color: '#25D366' },
-                    { key: 'googleMap' as const,       label: 'Google Maps',     sub: 'Lokasi & arah ke kedai',     Icon: MapPin,       color: '#4F3DFF' },
-                    { key: 'deliverySystem' as const,  label: 'Delivery',        sub: 'Penghantaran sendiri',       Icon: Truck,        color: '#FFB020' },
-                    { key: 'contactForm' as const,     label: 'Borang Tempahan', sub: 'Booking / reservation',      Icon: FileText,     color: '#3FB8FF' },
-                    { key: 'socialMedia' as const,     label: 'Social Media',    sub: 'IG, FB, TikTok feed',        Icon: Share2,       color: '#FF5A5F' },
-                    { key: 'priceList' as const,       label: 'Senarai Harga',   sub: 'Menu / katalog harga',       Icon: ListChecks,   color: '#C7FF3D' },
+                    { key: 'whatsapp' as const,        label: tx.featWhatsapp,  sub: tx.featWhatsappSub, Icon: WhatsAppIcon, color: '#25D366' },
+                    { key: 'googleMap' as const,       label: 'Google Maps',     sub: tx.featMapSub,     Icon: MapPin,       color: '#4F3DFF' },
+                    { key: 'deliverySystem' as const,  label: tx.featDelivery,        sub: tx.featDeliverySub,       Icon: Truck,        color: '#FFB020' },
+                    { key: 'contactForm' as const,     label: tx.featBooking, sub: tx.featBookingSub,      Icon: FileText,     color: '#3FB8FF' },
+                    { key: 'socialMedia' as const,     label: tx.featSocial,    sub: tx.featSocialSub,        Icon: Share2,       color: '#FF5A5F' },
+                    { key: 'priceList' as const,       label: tx.featPrices,   sub: tx.featPricesSub,       Icon: ListChecks,   color: '#C7FF3D' },
                   ]
                   return features.map(f => {
                     const on = selectedFeatures[f.key]
@@ -3050,47 +3232,24 @@ export default function CreatePage() {
               </div>
             </section>
 
-            {/* WhatsApp expand */}
-            {selectedFeatures.whatsapp && (
-              <div className="cr-sub-card float-in">
-                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>💬 WhatsApp</div>
-                <div>
-                  <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Nombor WhatsApp</label>
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    autoComplete="binaapp-no-autofill"
-                    name="binaapp_whatsapp"
-                    placeholder="cth: 012-345 6789"
-                    className="cr-input"
-                    value={whatsappNumber}
-                    onChange={(e) => setWhatsappNumber(e.target.value)}
-                  />
-                  <div style={{ fontSize: 11, color: '#5A5A6E', marginTop: 6, lineHeight: 1.4 }}>
-                    Tanpa nombor, butang WhatsApp tidak akan dipaparkan langsung — lebih baik tiada butang daripada butang yang pergi ke nombor orang lain.
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Google Map expand */}
             {selectedFeatures.googleMap && (
               <div className="cr-sub-card float-in">
                 <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>📍 Google Map</div>
                 <div>
-                  <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Alamat Penuh</label>
+                  <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.fullAddress}</label>
                   <input
                     type="text"
                     autoComplete="binaapp-no-autofill"
                     name="binaapp_business_address"
-                    placeholder="cth: 123, Jalan Sultan, Shah Alam, Selangor"
+                    placeholder={tx.fullAddressPlaceholder}
                     className="cr-input"
                     value={fullAddress}
                     onChange={(e) => setFullAddress(e.target.value)}
                   />
                   {addressLocalityConflict && (
                     <div role="alert" style={{ fontSize: 12, color: '#FFB020', marginTop: 8, lineHeight: 1.45 }}>
-                      ⚠️ Alamat ini sebut <b>{addressLocalityConflict.address}</b>, tetapi cerita kedai anda sebut <b>{addressLocalityConflict.story}</b>. Pastikan alamat ini betul — ia akan dipaparkan pada peta, footer dan Google.
+                      {tx.addrConflictA}{' '}<b>{addressLocalityConflict.address}</b>{tx.addrConflictB}{' '}<b>{addressLocalityConflict.story}</b>{tx.addrConflictC}
                     </div>
                   )}
                 </div>
@@ -3100,11 +3259,11 @@ export default function CreatePage() {
             {/* Social Media expand */}
             {selectedFeatures.socialMedia && (
               <div className="cr-sub-card float-in">
-                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>📱 Social Media</div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>{tx.socialTitle}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <input type="text" placeholder="Instagram: @username" className="cr-input" value={instagram} onChange={(e) => setInstagram(e.target.value)} />
-                  <input type="text" placeholder="Facebook: page name or URL" className="cr-input" value={facebook} onChange={(e) => setFacebook(e.target.value)} />
-                  <input type="text" placeholder="TikTok: @username" className="cr-input" value={tiktok} onChange={(e) => setTiktok(e.target.value)} />
+                  <input type="text" placeholder={tx.igPlaceholder} className="cr-input" value={instagram} onChange={(e) => setInstagram(e.target.value)} />
+                  <input type="text" placeholder={tx.fbPlaceholder} className="cr-input" value={facebook} onChange={(e) => setFacebook(e.target.value)} />
+                  <input type="text" placeholder={tx.ttPlaceholder} className="cr-input" value={tiktok} onChange={(e) => setTiktok(e.target.value)} />
                 </div>
               </div>
             )}
@@ -3112,29 +3271,29 @@ export default function CreatePage() {
             {/* Promotion + testimonials: optional, shown word for word */}
             <div className="cr-sub-card float-in">
               <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 4 }}>
-                ⭐ Promosi &amp; testimoni <span style={{ fontSize: 12, fontWeight: 400, color: '#86869A' }}>(pilihan)</span>
+                {tx.promoTitle}{' '}<span style={{ fontSize: 12, fontWeight: 400, color: '#86869A' }}>{tx.optionalParen}</span>
               </div>
               <div style={{ fontSize: 12, color: '#86869A', lineHeight: 1.45, marginBottom: 12 }}>
-                Dipaparkan tepat seperti yang anda taip. Biarkan kosong jika tiada — kami tidak akan mereka promosi atau testimoni.
+                {tx.promoNote}
               </div>
-              <label htmlFor="binaapp-promo-text" style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Promosi semasa</label>
+              <label htmlFor="binaapp-promo-text" style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.promoCurrent}</label>
               <input
                 id="binaapp-promo-text"
                 type="text"
                 className="cr-input"
-                placeholder="cth: Beli 2 set, percuma 1 air setiap Jumaat"
+                placeholder={tx.promoPlaceholder}
                 maxLength={PROMO_MAX_TEXT}
                 value={promoText}
                 onChange={(e) => setPromoText(e.target.value.slice(0, PROMO_MAX_TEXT))}
               />
-              <div style={{ fontSize: 12, color: '#86869A', margin: '14px 0 6px' }}>Testimoni pelanggan</div>
+              <div style={{ fontSize: 12, color: '#86869A', margin: '14px 0 6px' }}>{tx.testimonials}</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {testimonialRows.map((row, i) => (
                   <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid rgba(255,255,255,.08)', borderRadius: 12 }}>
                     <textarea
                       className="cr-input"
-                      aria-label={`Testimoni ${i + 1}`}
-                      placeholder="Apa kata pelanggan anda? cth: Sambal dia memang padu, mesti repeat."
+                      aria-label={tx.testimonialN(i + 1)}
+                      placeholder={tx.testimonialPlaceholder}
                       rows={2}
                       maxLength={TESTIMONIAL_MAX_TEXT}
                       value={row.text}
@@ -3145,8 +3304,8 @@ export default function CreatePage() {
                       <input
                         type="text"
                         className="cr-input"
-                        aria-label={`Nama pelanggan ${i + 1}`}
-                        placeholder="Nama pelanggan (cth: Kak Ana)"
+                        aria-label={tx.customerNameN(i + 1)}
+                        placeholder={tx.customerNamePlaceholder}
                         maxLength={TESTIMONIAL_MAX_NAME}
                         value={row.name}
                         onChange={(e) => updateTestimonialRow(i, { name: e.target.value.slice(0, TESTIMONIAL_MAX_NAME) })}
@@ -3154,17 +3313,17 @@ export default function CreatePage() {
                       />
                       <select
                         className="cr-input"
-                        aria-label={`Bintang ${i + 1}`}
+                        aria-label={tx.starsN(i + 1)}
                         value={row.rating}
                         onChange={(e) => updateTestimonialRow(i, { rating: e.target.value })}
                         style={{ flex: '0 0 auto', width: 'auto' }}
                       >
-                        <option value="">Tiada bintang</option>
-                        <option value="5">5 bintang</option>
-                        <option value="4">4 bintang</option>
-                        <option value="3">3 bintang</option>
-                        <option value="2">2 bintang</option>
-                        <option value="1">1 bintang</option>
+                        <option value="">{tx.noStars}</option>
+                        <option value="5">{tx.stars5}</option>
+                        <option value="4">{tx.stars4}</option>
+                        <option value="3">{tx.stars3}</option>
+                        <option value="2">{tx.stars2}</option>
+                        <option value="1">{tx.stars1}</option>
                       </select>
                       <button
                         type="button"
@@ -3172,7 +3331,7 @@ export default function CreatePage() {
                         onClick={() => setTestimonialRows(rows => rows.filter((_, j) => j !== i))}
                         style={{ padding: '8px 12px', fontSize: 12, background: 'rgba(255,255,255,.06)', color: '#F5F5FA' }}
                       >
-                        Buang
+                        {tx.remove}
                       </button>
                     </div>
                   </div>
@@ -3184,7 +3343,7 @@ export default function CreatePage() {
                     onClick={() => setTestimonialRows(rows => [...rows, emptyTestimonialRow()])}
                     style={{ alignSelf: 'flex-start', padding: '8px 14px', fontSize: 13, background: 'rgba(255,255,255,.06)', color: '#F5F5FA' }}
                   >
-                    + Tambah testimoni
+                    {tx.addTestimonial}
                   </button>
                 )}
               </div>
@@ -3193,19 +3352,19 @@ export default function CreatePage() {
             {/* Delivery Settings expand */}
             {selectedFeatures.deliverySystem && (
               <div className="cr-sub-card float-in">
-                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>🛵 Tetapan Delivery</div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', marginBottom: 10 }}>{tx.deliverySettings}</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Caj Delivery (RM)</label>
+                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.deliveryFee}</label>
                     <input type="number" placeholder="5.00" step="0.50" className="cr-input" value={fulfillment.deliveryFee} onChange={(e) => setFulfillment({...fulfillment, deliveryFee: e.target.value})} />
                   </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Min. Order (RM)</label>
+                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.minOrder}</label>
                     <input type="number" placeholder="20.00" step="1" className="cr-input" value={fulfillment.minOrder} onChange={(e) => setFulfillment({...fulfillment, minOrder: e.target.value})} />
                   </div>
                   <div style={{ gridColumn: 'span 2' }}>
-                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Kawasan Delivery</label>
-                    <input type="text" placeholder="Shah Alam, Klang, Subang" className="cr-input" value={fulfillment.deliveryArea} onChange={(e) => setFulfillment({...fulfillment, deliveryArea: e.target.value})} />
+                    <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.deliveryArea}</label>
+                    <input type="text" placeholder={tx.deliveryAreaPlaceholder} className="cr-input" value={fulfillment.deliveryArea} onChange={(e) => setFulfillment({...fulfillment, deliveryArea: e.target.value})} />
                   </div>
                 </div>
 
@@ -3216,16 +3375,16 @@ export default function CreatePage() {
                     <span className="cr-check-box" />
                     <span style={{ fontSize: 18 }}>🏪</span>
                     <div style={{ flex: 1 }}>
-                      <span style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', display: 'block' }}>Self Pickup</span>
-                      <span style={{ fontSize: 12, color: '#5A5A6E', display: 'block' }}>Pelanggan ambil di kedai</span>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA', display: 'block' }}>{tx.selfPickup}</span>
+                      <span style={{ fontSize: 12, color: '#5A5A6E', display: 'block' }}>{tx.selfPickupSub}</span>
                     </div>
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#34D399' }}>FREE</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#34D399' }}>{tx.free}</span>
                   </label>
 
                   {fulfillment.pickup && (
                     <div style={{ marginTop: 10, marginLeft: 32 }}>
-                      <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>Alamat Pickup</label>
-                      <input type="text" autoComplete="binaapp-no-autofill" name="binaapp_pickup_address" placeholder="No. 123, Jalan ABC, Shah Alam" className="cr-input" value={fulfillment.pickupAddress} onChange={(e) => setFulfillment({...fulfillment, pickupAddress: e.target.value})} />
+                      <label style={{ display: 'block', fontSize: 12, color: '#86869A', marginBottom: 6 }}>{tx.pickupAddress}</label>
+                      <input type="text" autoComplete="binaapp-no-autofill" name="binaapp_pickup_address" placeholder={tx.pickupAddressPlaceholder} className="cr-input" value={fulfillment.pickupAddress} onChange={(e) => setFulfillment({...fulfillment, pickupAddress: e.target.value})} />
                     </div>
                   )}
                 </div>
@@ -3236,10 +3395,10 @@ export default function CreatePage() {
             <section id="cr-step-bayaran" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ marginBottom: 20 }}>
                 <div className="section-num" style={{ marginBottom: 10 }}>
-                  <span className="dot" />05 — CARA TERIMA BAYARAN
+                  <span className="dot" />{tx.secPayEyebrow}
                 </div>
-                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Cara terima bayaran</h2>
-                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Pilih method pembayaran. ToyyibPay &amp; QR boleh setup lepas generate.</p>
+                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secPayTitle}</h2>
+                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secPayBody}</p>
               </div>
               <div className="payment-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 {(() => {
@@ -3259,8 +3418,8 @@ export default function CreatePage() {
                     </svg>
                   )
                   const methods = [
-                    { id: 'cod' as const, l: 'Cash on Delivery', s: 'Customer bayar masa terima · simple', Icon: CashIcon, recommended: false },
-                    { id: 'qr'  as const, l: 'QR / Online Payment', s: 'DuitNow QR · ToyyibPay · Stripe', Icon: QRIcon, recommended: true },
+                    { id: 'cod' as const, l: tx.payCod, s: tx.payCodSub, Icon: CashIcon, recommended: false },
+                    { id: 'qr'  as const, l: tx.payQr, s: tx.payQrSub, Icon: QRIcon, recommended: true },
                   ]
                   return methods.map(p => {
                     const on = paymentMethods[p.id]
@@ -3271,8 +3430,8 @@ export default function CreatePage() {
                         aria-checked={on}
                         tabIndex={0}
                         className={'opt ' + (on ? 'selected' : '')}
-                        onClick={() => setPaymentMethods({ ...paymentMethods, [p.id]: !on })}
-                        onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setPaymentMethods({ ...paymentMethods, [p.id]: !on }); } }}
+                        onClick={() => togglePaymentMethod(p.id)}
+                        onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePaymentMethod(p.id); } }}
                         style={{ padding: 18, display: 'flex', gap: 14, alignItems: 'center' }}
                       >
                         <div style={{ width: 44, height: 44, borderRadius: 10, background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#B8B8C8', flexShrink: 0 }}>
@@ -3281,7 +3440,7 @@ export default function CreatePage() {
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <div style={{ fontSize: 15, fontWeight: 600, color: '#F5F5FA' }}>{p.l}</div>
-                            {p.recommended && <span className="pill pill-volt" style={{ padding: '2px 7px', fontSize: 9 }}>POPULAR</span>}
+                            {p.recommended && <span className="pill pill-volt" style={{ padding: '2px 7px', fontSize: 9 }}>{tx.popular}</span>}
                           </div>
                           <div style={{ fontSize: 12, color: '#86869A', marginTop: 3 }}>{p.s}</div>
                         </div>
@@ -3297,29 +3456,29 @@ export default function CreatePage() {
               {/* QR Upload (expand when QR enabled) */}
               {paymentMethods.qr && (
                 <div className="cr-sub-card float-in" style={{ marginTop: 14 }}>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8', marginBottom: 10 }}>Muat Naik QR Pembayaran Anda</div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8', marginBottom: 10 }}>{tx.qrUploadTitle}</div>
                   <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                     <div style={{ width: 120, height: 120, border: '2px dashed rgba(255,255,255,.12)', borderRadius: 14, background: 'rgba(255,255,255,.02)', flexShrink: 0, overflow: 'hidden' }}>
                       <label style={{ cursor: 'pointer', width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                         <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleQRUpload} />
                         {paymentQRPreview ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={paymentQRPreview} alt="Payment QR" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4, borderRadius: 12 }} />
+                          <img src={paymentQRPreview} alt={tx.qrAlt} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4, borderRadius: 12 }} />
                         ) : (
                           <>
                             <span style={{ fontSize: 28, marginBottom: 4 }}>📷</span>
-                            <span style={{ fontSize: 11, color: '#5A5A6E' }}>Upload QR</span>
+                            <span style={{ fontSize: 11, color: '#5A5A6E' }}>{tx.qrUpload}</span>
                           </>
                         )}
                       </label>
                     </div>
                     <div style={{ flex: 1, minWidth: 200, fontSize: 13, color: '#86869A' }}>
-                      <div style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8', marginBottom: 8 }}>Cara mendapatkan QR:</div>
+                      <div style={{ fontSize: 13, fontWeight: 500, color: '#B8B8C8', marginBottom: 8 }}>{tx.qrHowTitle}</div>
                       <ol style={{ listStyleType: 'decimal', paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <li>Buka app bank / TNG / DuitNow</li>
-                        <li>Pergi ke &quot;Receive Money&quot; atau &quot;My QR&quot;</li>
-                        <li>Screenshot QR code anda</li>
-                        <li>Upload di sini</li>
+                        <li>{tx.qrHow1}</li>
+                        <li>{tx.qrHow2}</li>
+                        <li>{tx.qrHow3}</li>
+                        <li>{tx.qrHow4}</li>
                       </ol>
                     </div>
                   </div>
@@ -3331,14 +3490,14 @@ export default function CreatePage() {
             <section id="cr-step-rupa" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ marginBottom: 20 }}>
                 <div className="section-num" style={{ marginBottom: 10 }}>
-                  <span className="dot" />06 — BAHASA &amp; TEMA <span className="cr-optional">Pilihan</span>
+                  <span className="dot" />{tx.secLookEyebrow}{' '}<span className="cr-optional">{tx.optionalPill}</span>
                 </div>
-                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Bahasa &amp; tema</h2>
-                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Pilihan asas — boleh tukar bila-bila masa selepas generate.</p>
+                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secLookTitle}</h2>
+                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secLookBody}</p>
               </div>
               <div className="basics-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 <div className="cr-card cr-card-hairline" style={{ padding: 18, minWidth: 0 }}>
-                  <div className="eyebrow" style={{ marginBottom: 12 }}>Bahasa website</div>
+                  <div className="eyebrow" style={{ marginBottom: 12 }}>{tx.siteLanguage}</div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <div
                       className={'opt ' + (language === 'ms' ? 'selected' : '')}
@@ -3346,7 +3505,7 @@ export default function CreatePage() {
                       style={{ flex: 1, padding: '12px 10px', minWidth: 0 }}
                     >
                       <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA', lineHeight: 1.2, wordBreak: 'break-word' }}>Bahasa Malaysia</div>
-                      <div style={{ fontSize: 11, color: '#86869A', marginTop: 3 }}>Default</div>
+                      <div style={{ fontSize: 11, color: '#86869A', marginTop: 3 }}>{tx.langDefault}</div>
                     </div>
                     <div
                       className={'opt ' + (language === 'en' ? 'selected' : '')}
@@ -3354,12 +3513,12 @@ export default function CreatePage() {
                       style={{ flex: 1, padding: '12px 10px', minWidth: 0 }}
                     >
                       <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA', lineHeight: 1.2, wordBreak: 'break-word' }}>English</div>
-                      <div style={{ fontSize: 11, color: '#86869A', marginTop: 3 }}>For tourists</div>
+                      <div style={{ fontSize: 11, color: '#86869A', marginTop: 3 }}>{tx.langTourists}</div>
                     </div>
                   </div>
                 </div>
                 <div className="cr-card cr-card-hairline" style={{ padding: 18, minWidth: 0 }}>
-                  <div className="eyebrow" style={{ marginBottom: 12 }}>Color theme</div>
+                  <div className="eyebrow" style={{ marginBottom: 12 }}>{tx.colorTheme}</div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <div
                       className={'opt ' + (colorMode === 'light' ? 'selected' : '')}
@@ -3368,8 +3527,8 @@ export default function CreatePage() {
                     >
                       <div style={{ height: 48, background: 'linear-gradient(135deg,#F7F7FA,#EEEEF3)', borderRadius: '13px 13px 0 0' }} />
                       <div style={{ padding: '10px 10px' }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA' }}>Cerah</div>
-                        <div style={{ fontSize: 11, color: '#86869A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Light · putih</div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA' }}>{tx.themeLight}</div>
+                        <div style={{ fontSize: 11, color: '#86869A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{tx.themeLightSub}</div>
                       </div>
                     </div>
                     <div
@@ -3379,8 +3538,8 @@ export default function CreatePage() {
                     >
                       <div style={{ height: 48, background: 'linear-gradient(135deg,#1F1F2A,#0B0B15)', borderRadius: '13px 13px 0 0' }} />
                       <div style={{ padding: '10px 10px' }}>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA' }}>Gelap</div>
-                        <div style={{ fontSize: 11, color: '#86869A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Dark · premium</div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA' }}>{tx.themeDark}</div>
+                        <div style={{ fontSize: 11, color: '#86869A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{tx.themeDarkSub}</div>
                       </div>
                     </div>
                   </div>
@@ -3388,17 +3547,17 @@ export default function CreatePage() {
                 {/* Design style — explicit personality pick. "Auto" lets the
                     design system choose; Doodle is the fun hand-drawn look. */}
                 <div className="cr-card cr-card-hairline" style={{ padding: 18, minWidth: 0, gridColumn: '1 / -1' }}>
-                  <div className="eyebrow" style={{ marginBottom: 12 }}>Gaya design</div>
+                  <div className="eyebrow" style={{ marginBottom: 12 }}>{tx.designStyle}</div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {([
-                      { key: null, label: 'Auto', hint: 'Ikut bisnes anda' },
-                      { key: 'studio', label: '✦ Studio Premium', hint: 'Gaya agensi · tipografi besar · animasi · 3D' },
-                      { key: 'doodle', label: '✏️ Doodle Kartun', hint: 'Lukisan tangan · gambar kartun' },
-                      { key: 'elegant', label: 'Mewah', hint: 'Premium · elegan' },
-                      { key: 'minimal', label: 'Minimalis', hint: 'Bersih · ringkas' },
-                      { key: 'playful', label: 'Ceria', hint: 'Lembut · mesra' },
-                      { key: 'bold', label: 'Berani', hint: 'Kontras · impak' },
-                      { key: 'classic', label: 'Klasik', hint: 'Warisan · hangat' },
+                      { key: null, label: tx.styleAuto, hint: tx.styleAutoSub },
+                      { key: 'studio', label: tx.styleStudio, hint: tx.styleStudioSub },
+                      { key: 'doodle', label: tx.styleDoodle, hint: tx.styleDoodleSub },
+                      { key: 'elegant', label: tx.styleLuxury, hint: tx.styleLuxurySub },
+                      { key: 'minimal', label: tx.styleMinimal, hint: tx.styleMinimalSub },
+                      { key: 'playful', label: tx.stylePlayful, hint: tx.stylePlayfulSub },
+                      { key: 'bold', label: tx.styleBold, hint: tx.styleBoldSub },
+                      { key: 'classic', label: tx.styleClassic, hint: tx.styleClassicSub },
                     ] as { key: string | null; label: string; hint: string }[]).map((opt) => (
                       <div
                         key={opt.key ?? 'auto'}
@@ -3417,12 +3576,12 @@ export default function CreatePage() {
                 <div className="cr-card cr-card-hairline" style={{ padding: 18, minWidth: 0, gridColumn: '1 / -1' }} data-testid="design-brief-card">
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
                     <div>
-                      <div className="eyebrow" style={{ marginBottom: 4 }}>Arahan untuk designer AI</div>
+                      <div className="eyebrow" style={{ marginBottom: 4 }}>{tx.briefTitle}</div>
                       <div style={{ fontSize: 12, color: '#86869A', lineHeight: 1.5, maxWidth: 520 }}>
-                        Cakap macam anda brief seorang designer: rupa, warna, mood, rujukan, section yang anda nak. AI akan reka concept ikut arahan ni dulu, baru bina website.
+                        {tx.briefBody}
                       </div>
                     </div>
-                    <div className="cr-freedom" style={{ display: 'flex', gap: 6, flexShrink: 0 }} role="radiogroup" aria-label="Kebebasan designer AI">
+                    <div className="cr-freedom" style={{ display: 'flex', gap: 6, flexShrink: 0 }} role="radiogroup" aria-label={tx.briefFreedomLabel}>
                       {FREEDOM_OPTIONS.map((opt) => (
                         <div
                           key={opt.key}
@@ -3434,8 +3593,8 @@ export default function CreatePage() {
                           onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setDesignFreedom(opt.key) } }}
                           style={{ padding: '10px 12px', minWidth: 0, cursor: 'pointer' }}
                         >
-                          <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA', lineHeight: 1.2 }}>{opt.label}</div>
-                          <div className="cr-freedom-hint" style={{ fontSize: 11, color: '#86869A', marginTop: 3, whiteSpace: 'nowrap' }}>{opt.hint}</div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: '#F5F5FA', lineHeight: 1.2 }}>{tx.freedom[opt.key].label}</div>
+                          <div className="cr-freedom-hint" style={{ fontSize: 11, color: '#86869A', marginTop: 3, whiteSpace: 'nowrap' }}>{tx.freedom[opt.key].hint}</div>
                         </div>
                       ))}
                     </div>
@@ -3444,13 +3603,9 @@ export default function CreatePage() {
                     <textarea
                       value={designBrief}
                       data-testid="design-brief"
-                      aria-label="Arahan design untuk AI"
+                      aria-label={tx.briefInputLabel}
                       onChange={(e) => setDesignBrief(e.target.value.slice(0, DESIGN_BRIEF_MAX))}
-                      placeholder={
-                        language === 'ms'
-                          ? 'Contoh: Saya nak website gelap dan mewah macam hotel butik, satu aksen emas, heading serif besar. Letak menu sebagai senarai panjang bukan kad. Ada section "Kenapa pilih kami" dengan 3 poin.'
-                          : 'Example: I want a dark, luxurious site like a boutique hotel — one gold accent, big serif headings. Show the menu as a long list, not cards. Add a "Why choose us" section with 3 points.'
-                      }
+                      placeholder={tx.briefPlaceholder}
                       rows={4}
                       style={{
                         width: '100%',
@@ -3471,7 +3626,7 @@ export default function CreatePage() {
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-                    <span className="eyebrow" style={{ marginRight: 4 }}>Contoh:</span>
+                    <span className="eyebrow" style={{ marginRight: 4 }}>{tx.exampleColon}</span>
                     {BRIEF_EXAMPLES[language === 'ms' ? 'ms' : 'en'].map((ex) => (
                       <button
                         key={ex.id}
@@ -3486,7 +3641,7 @@ export default function CreatePage() {
                   </div>
                   {designFreedom === 'guided' && (
                     <div style={{ fontSize: 11, color: '#86869A', marginTop: 10, lineHeight: 1.5 }}>
-                      Mod ikut sistem: layout, hero dan warna ikut sistem design BinaApp. Arahan anda tetap dihantar kepada AI sebagai keutamaan tertinggi.
+                      {tx.briefGuidedNote}
                     </div>
                   )}
                 </div>
@@ -3497,20 +3652,20 @@ export default function CreatePage() {
             <section id="cr-step-hero" className="cr-sec" style={{ marginBottom: 32 }}>
               <div style={{ marginBottom: 20 }}>
                 <div className="section-num" style={{ marginBottom: 10 }}>
-                  <span className="dot" />07 — HERO IMAGE <span className="cr-optional">Pilihan</span>
+                  <span className="dot" />{tx.secHeroEyebrow}{' '}<span className="cr-optional">{tx.optionalPill}</span>
                 </div>
-                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>Hero image</h2>
-                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>Image utama untuk header website. Optional — AI boleh suggest dari brief anda.</p>
+                <h2 style={{ fontSize: 28, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA', lineHeight: 1.1 }}>{tx.secHeroTitle}</h2>
+                <p style={{ color: '#86869A', fontSize: 14, margin: '8px 0 0', maxWidth: 540, lineHeight: 1.5 }}>{tx.secHeroBody}</p>
               </div>
               <div className="cr-card cr-card-hairline" style={{ padding: 12, marginBottom: 12, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div
                   onClick={() => document.getElementById('v3-logo-upload')?.click()}
-                  title="Logo kedai"
+                  title={tx.shopLogo}
                   style={{ width: 56, height: 56, borderRadius: 12, border: logoUrl ? '1px solid rgba(255,255,255,.12)' : '1.5px dashed rgba(255,255,255,.14)', background: logoUrl ? '#fff' : 'rgba(255,255,255,.02)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', overflow: 'hidden', flexShrink: 0, position: 'relative' }}
                 >
                   {logoUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={logoUrl} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4 }} />
+                    <img src={logoUrl} alt={tx.logoAlt} style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4 }} />
                   ) : (
                     <Upload size={16} color="#86869A" />
                   )}
@@ -3522,11 +3677,11 @@ export default function CreatePage() {
                   <input id="v3-logo-upload" type="file" accept="image/png,image/jpeg,image/jpg,image/webp" onClick={guardUploadClick} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLogoFile(f); e.target.value = '' }} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
                 </div>
                 <div style={{ flex: 1, minWidth: 160 }}>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: '#F5F5FA' }}>Logo kedai <span style={{ color: '#5A5A6E', fontWeight: 400 }}>(optional)</span></div>
-                  <div style={{ fontSize: 11, color: '#86869A', marginTop: 2 }}>Dipaparkan di header, footer dan sebagai favicon. PNG dengan latar lutsinar paling sesuai.</div>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: '#F5F5FA' }}>{tx.shopLogo}{' '}<span style={{ color: '#5A5A6E', fontWeight: 400 }}>{tx.optionalParen}</span></div>
+                  <div style={{ fontSize: 11, color: '#86869A', marginTop: 2 }}>{tx.logoNote}</div>
                 </div>
                 {logoUrl && (
-                  <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setLogoUrl('')} style={{ height: 32, padding: '0 10px', fontSize: 12 }}>Buang</button>
+                  <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setLogoUrl('')} style={{ height: 32, padding: '0 10px', fontSize: 12 }}>{tx.remove}</button>
                 )}
               </div>
               <div className="cr-card cr-card-hairline" style={{ padding: 16, display: 'flex', gap: 14, alignItems: 'stretch', flexWrap: 'wrap' }}>
@@ -3540,22 +3695,22 @@ export default function CreatePage() {
                   {(uploadedImages.hero || heroPreview) ? (
                     <>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={heroPreview || uploadedImages.hero || ''} alt="Hero" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <img src={heroPreview || uploadedImages.hero || ''} alt={tx.heroAlt} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
                       {uploadingHero && (
                         <div style={{ position: 'absolute', inset: 0, background: 'rgba(5,5,12,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                           <div style={{ width: 18, height: 18, border: '2px solid rgba(255,255,255,.25)', borderTopColor: '#C7FF3D', borderRadius: '50%', animation: 'spin .8s linear infinite' }} />
-                          <span style={{ fontSize: 12, color: '#F5F5FA' }}>Memuat naik…</span>
+                          <span style={{ fontSize: 12, color: '#F5F5FA' }}>{tx.uploading}</span>
                         </div>
                       )}
                       {uploadedImages.hero && !uploadingHero && (
                         <span className="pill pill-volt" style={{ position: 'absolute', bottom: 8, left: 8, padding: '2px 8px', fontSize: 9 }}>
-                          <span className="led" /> UPLOADED
+                          <span className="led" /> {tx.uploaded}
                         </span>
                       )}
                       <button
                         onClick={(e) => { e.stopPropagation(); removeHero(); }}
                         type="button"
-                        aria-label="Buang gambar"
+                        aria-label={tx.removePhoto}
                         style={{ position: 'absolute', top: 8, right: 8, width: 26, height: 26, borderRadius: '50%', background: 'rgba(5,5,12,.7)', border: '1px solid rgba(255,255,255,.15)', color: '#F5F5FA', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }}
                       >
                         ✕
@@ -3567,8 +3722,8 @@ export default function CreatePage() {
                         <Upload size={18} />
                       </div>
                       <div style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: 13, color: '#F5F5FA', fontWeight: 500 }}>Drop image atau <span style={{ color: '#BAB0FF' }}>browse</span></div>
-                        <div style={{ fontSize: 11, color: '#5A5A6E', marginTop: 4 }}>PNG, JPG, WebP · max 8MB</div>
+                        <div style={{ fontSize: 13, color: '#F5F5FA', fontWeight: 500 }}>{tx.dropPhotoOr}{' '}<span style={{ color: '#BAB0FF' }}>{tx.browse}</span></div>
+                        <div style={{ fontSize: 11, color: '#5A5A6E', marginTop: 4 }}>{tx.photoFormats}</div>
                       </div>
                     </>
                   )}
@@ -3585,22 +3740,8 @@ export default function CreatePage() {
                       <Sparkles size={14} />
                     </div>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>Generate AI</div>
-                      <div style={{ fontSize: 11, color: '#86869A' }}>Premium · 1 credit</div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toast('Stock library — coming soon')}
-                    className="cr-btn cr-btn-ghost"
-                    style={{ justifyContent: 'flex-start', height: 52, gap: 10, padding: '0 12px', textAlign: 'left' }}
-                  >
-                    <div style={{ width: 30, height: 30, borderRadius: 8, background: 'rgba(255,255,255,.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#86869A', flexShrink: 0 }}>
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>
-                    </div>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 500 }}>Stock library</div>
-                      <div style={{ fontSize: 11, color: '#86869A' }}>2,400+ free</div>
+                      <div style={{ fontSize: 13, fontWeight: 500 }}>{tx.heroAi}</div>
+                      <div style={{ fontSize: 11, color: '#86869A' }}>{tx.heroAiSub}</div>
                     </div>
                   </button>
                 </div>
@@ -3608,10 +3749,10 @@ export default function CreatePage() {
 
               {heroPosterWarning && uploadedImages.hero && (
                 <div data-testid="hero-poster-warning" style={{ marginTop: 10, padding: '12px 14px', background: 'rgba(255,176,32,.06)', border: '1px solid rgba(255,176,32,.3)', borderRadius: 12, fontSize: 12, color: '#FFB020', lineHeight: 1.5 }}>
-                  <div style={{ marginBottom: 8 }}>{heroPosterWarning}</div>
+                  <div style={{ marginBottom: 8 }}>{heroPosterWarning === 'text' ? tx.posterTextHeavy : tx.posterPortrait}</div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button type="button" className="chip" onClick={moveHeroToMenuBoard} style={{ borderColor: 'rgba(255,176,32,.35)', background: 'rgba(255,176,32,.08)', color: '#FFB020' }}>Guna sebagai papan menu</button>
-                    <button type="button" className="chip" onClick={() => setHeroPosterWarning(null)} style={{ color: '#B8B8C8' }}>Kekalkan sebagai hero</button>
+                    <button type="button" className="chip" onClick={moveHeroToMenuBoard} style={{ borderColor: 'rgba(255,176,32,.35)', background: 'rgba(255,176,32,.08)', color: '#FFB020' }}>{tx.useAsMenuBoard}</button>
+                    <button type="button" className="chip" onClick={() => setHeroPosterWarning(null)} style={{ color: '#B8B8C8' }}>{tx.keepAsHero}</button>
                   </div>
                 </div>
               )}
@@ -3629,9 +3770,9 @@ export default function CreatePage() {
               <div className="cr-card cr-card-hairline" style={{ padding: 16, marginTop: 14 }} data-testid="hero-image-prompt-card">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
                   <span style={{ fontSize: 14, fontWeight: 600, color: '#F5F5FA' }}>
-                    {uploadedImages.hero ? 'Terangkan gambar hero anda' : 'Gambar hero yang anda mahu'}
+                    {uploadedImages.hero ? tx.heroPromptLabel : tx.heroPromptTitle}
                   </span>
-                  <span style={{ fontSize: 11, color: '#5A5A6E' }}>(pilihan)</span>
+                  <span style={{ fontSize: 11, color: '#5A5A6E' }}>{tx.optionalParen}</span>
                 </div>
                 <input
                   type="text"
@@ -3640,16 +3781,16 @@ export default function CreatePage() {
                   onChange={(e) => setHeroImagePrompt(e.target.value.slice(0, 400))}
                   placeholder={
                     uploadedImages.hero
-                      ? 'cth. bahagian depan restoran nasi kandar waktu malam, papan tanda neon kuning, meja luar'
-                      : 'cth. interior salon rambut mewah gelap, cahaya emas suam, kerusi styling kosong, sinematik'
+                      ? tx.heroPromptPhUploaded
+                      : tx.heroPromptPhEmpty
                   }
-                  aria-label={uploadedImages.hero ? 'Terangkan gambar hero anda (pilihan)' : 'Gambar hero yang anda mahu (pilihan)'}
+                  aria-label={uploadedImages.hero ? tx.heroPromptAriaUploaded : tx.heroPromptAriaEmpty}
                   maxLength={400}
                 />
                 <div style={{ fontSize: 11, color: '#5A5A6E', marginTop: 6, lineHeight: 1.5 }}>
                   {uploadedImages.hero
-                    ? 'Gambar anda kekal sebagai hero. Penerangan ini digunakan untuk video latar supaya adegan video sepadan dengan gambar anda.'
-                    : 'Biar kosong dan AI akan bina prompt dari jenis perniagaan anda. Kalau diisi, inilah yang dijana — bukan tekaan sistem.'}
+                    ? tx.heroPromptNoteUploaded
+                    : tx.heroPromptNoteEmpty}
                 </div>
               </div>
 
@@ -3660,18 +3801,18 @@ export default function CreatePage() {
                     <div style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(79,61,255,.1)', border: '1px solid rgba(107,92,255,.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, flexShrink: 0 }}>🎬</div>
                     <div style={{ flex: '1 1 200px', minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontSize: 14, fontWeight: 600, color: '#F5F5FA' }}>Video latar hero</span>
-                        <span className="pill pill-volt" style={{ padding: '2px 8px', fontSize: 9 }}><span className="led" /> BARU</span>
+                        <span style={{ fontSize: 14, fontWeight: 600, color: '#F5F5FA' }}>{tx.videoTitle}</span>
+                        <span className="pill pill-volt" style={{ padding: '2px 8px', fontSize: 9 }}><span className="led" /> {tx.newBadge}</span>
                       </div>
                       <div style={{ fontSize: 12, color: '#86869A', marginTop: 3, lineHeight: 1.45 }}>
-                        AI jana klip {heroVideoOptions.duration_seconds} saat yang bergerak perlahan di belakang header — tanpa bunyi, diulang tanpa henti. Dijana selepas anda <strong style={{ color: '#BAB0FF', fontWeight: 600 }}>Publish</strong> (~1–2 minit).
+                        {tx.videoDescA}{' '}{heroVideoOptions.duration_seconds} {tx.videoDescB}{' '}<strong style={{ color: '#BAB0FF', fontWeight: 600 }}>{tx.publishWord}</strong> {tx.videoDescC}
                         {heroVideoAccess && !heroVideoAccess.free && (
                           <span style={{ display: 'block', marginTop: 4, color: heroVideoAccess.allowed ? '#C7FF3D' : '#FFB86B' }}>
-                            RM{heroVideoAccess.price_rm.toFixed(0)} setiap klip · Baki kredit anda: {heroVideoAccess.credits}
+                            RM{heroVideoAccess.price_rm.toFixed(0)} {tx.videoPerClip}{' '}{heroVideoAccess.credits}
                             {!heroVideoAccess.allowed &&
                               (heroVideoAccess.requires_upgrade
-                                ? ' — naik taraf ke Starter (RM5/bulan) untuk terbit dan beli kredit.'
-                                : ' — beli kredit di Editor selepas publish.')}
+                                ? tx.videoNeedUpgrade
+                                : tx.videoBuyInEditor)}
                           </span>
                         )}
                       </div>
@@ -3680,7 +3821,7 @@ export default function CreatePage() {
                       type="button"
                       role="switch"
                       aria-checked={heroVideoWanted}
-                      aria-label="Tambah video latar hero"
+                      aria-label={tx.videoAddLabel}
                       onClick={() => setHeroVideoWantedRemembered(!heroVideoWanted)}
                       style={{ width: 46, height: 26, borderRadius: 13, border: '1px solid rgba(255,255,255,.14)', background: heroVideoWanted ? 'linear-gradient(180deg, #DDFF7A, #C7FF3D)' : 'rgba(255,255,255,.06)', position: 'relative', cursor: 'pointer', flexShrink: 0, transition: 'background 180ms', padding: 0 }}
                     >
@@ -3712,12 +3853,12 @@ export default function CreatePage() {
                         className="cr-input"
                         value={heroVideoPrompt}
                         onChange={(e) => setHeroVideoPrompt(e.target.value.slice(0, 200))}
-                        placeholder="Pilihan: apa yang bergerak dalam video? cth. kopi dituang perlahan, asap sate, kain dilipat"
-                        aria-label="Adegan video latar (pilihan)"
+                        placeholder={tx.videoScenePlaceholder}
+                        aria-label={tx.videoSceneLabel}
                         maxLength={200}
                       />
                       <div style={{ fontSize: 11, color: '#5A5A6E' }}>
-                        Ini menerangkan <strong style={{ color: '#BAB0FF', fontWeight: 600 }}>pergerakan</strong> sahaja &mdash; adegan video diambil daripada gambar hero anda dan penerangannya di atas, jadi video dan gambar sepadan. Tanpa teks atau logo dalam klip. Boleh ubah atau buang bila-bila masa di Editor.
+                        {tx.videoMotionA}{' '}<strong style={{ color: '#BAB0FF', fontWeight: 600 }}>{tx.videoMotionB}</strong> {tx.videoMotionC}
                       </div>
                     </div>
                   )}
@@ -3725,45 +3866,18 @@ export default function CreatePage() {
               )}
             </section>
 
-            {error && (
+            {/* The same button again, for a merchant who has scrolled all the way down here. */}
+            {error && !loading && (
               <div className="banner-accent" style={{ background: 'linear-gradient(90deg, rgba(239,68,68,.06), transparent)', border: '1px solid rgba(239,68,68,.22)' }}>
                 <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#EF4444' }} />
                 <span style={{ fontSize: 13, color: '#FCA5A5' }}>{error}</span>
               </div>
             )}
-
-            {/* Ready-to-bina CTA (mirrors design's pep card; doubles as mobile-only generate path when rail is collapsed at <1100px) */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16, padding: 24, background: 'linear-gradient(135deg, rgba(79,61,255,.12), rgba(199,255,61,.04))', border: '1px solid rgba(107,92,255,.25)', borderRadius: 18, marginTop: 16, flexWrap: 'wrap' }}>
-              <div className="ai-pulse" style={{ width: 48, height: 48, borderRadius: 12, background: 'linear-gradient(135deg, #C7FF3D, #6B5CFF)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 30px rgba(199,255,61,.4)', color: '#05050C', flexShrink: 0 }}>
-                <Sparkles size={22} strokeWidth={2} />
-              </div>
-              <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-                <div style={{ fontSize: 17, fontWeight: 600, letterSpacing: '-0.015em', color: '#F5F5FA' }}>Ready to bina?</div>
-                <div style={{ fontSize: 13, color: '#86869A', marginTop: 2 }}>
-                  {!businessName.trim()
-                    ? 'Isi nama kedai dulu — website tak boleh dijana tanpa nama.'
-                    : 'AI dah ada cukup info — tekan untuk generate.'}
-                </div>
-              </div>
-              <button
-                onClick={handleGenerate}
-                disabled={loading || description.length < 10 || !businessName.trim() || isAtLimit}
-                className="cr-gen-btn cr-pulse-glow"
-                style={{ width: 'auto', height: 48, padding: '0 20px', fontSize: 15, marginTop: 0, flexShrink: 0 }}
-              >
-                {loading ? (
-                  <>
-                    <div style={{ width: 16, height: 16, border: '2px solid rgba(5,5,12,.3)', borderTopColor: '#05050C', borderRadius: '50%', animation: 'spin .6s linear infinite' }} />
-                    Generating…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={15} /> Generate
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-7 7 7-7 7" /></svg>
-                  </>
-                )}
-              </button>
+            <button type="button" onClick={handleGenerate} disabled={loading} className="cr-gen-btn" data-testid="generate-button-advanced" style={{ marginTop: 16, minHeight: 56, fontSize: 17 }}>
+              <Sparkles size={18} /> {loading ? tx.generating : tx.generate}
+            </button>
             </div>
+            )}
 
             {loading && (
               <div style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(5,5,12,.92)', backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflowY: 'auto' }}>
@@ -3775,236 +3889,30 @@ export default function CreatePage() {
                   <div className="cr-card cr-card-hairline" style={{ padding: 40, maxWidth: 560, width: '100%', position: 'relative', zIndex: 1 }}>
                     <div style={{ textAlign: 'center' }}>
                       <div style={{ width: 64, height: 64, borderRadius: '50%', background: 'rgba(239,68,68,.1)', border: '1px solid rgba(239,68,68,.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px', fontSize: 28 }}>❌</div>
-                      <h3 style={{ fontSize: 22, fontWeight: 700, color: '#F5F5FA', margin: '0 0 8px' }}>Penjanaan Gagal</h3>
-                      <p style={{ fontSize: 14, color: '#86869A', margin: '0 0 20px' }}>Website anda tidak dapat dijana kali ini. Sila cuba lagi — maklumat anda masih tersimpan.</p>
+                      <h3 style={{ fontSize: 22, fontWeight: 700, color: '#F5F5FA', margin: '0 0 8px' }}>{tx.buildFailedTitle}</h3>
+                      <p style={{ fontSize: 14, color: '#86869A', margin: '0 0 20px' }}>{tx.buildFailedBody}</p>
                       <div style={{ padding: 14, background: 'rgba(239,68,68,.06)', border: '1px solid rgba(239,68,68,.2)', borderRadius: 12, marginBottom: 24, textAlign: 'left' }}>
                         <p style={{ fontSize: 13, color: '#FCA5A5', margin: 0 }}>{error}</p>
                       </div>
                       <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-                        <button onClick={() => { clearPendingGeneration(); setLoading(false); setError(''); setProgress(0); }} className="cr-btn-ghost cr-btn">Batal</button>
-                        <button onClick={() => { setError(''); setProgress(0); handleGenerate(); }} className="cr-btn" style={{ background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}>Cuba Lagi</button>
+                        <button onClick={() => { clearPendingGeneration(); setLoading(false); setError(''); setProgress(0); }} className="cr-btn-ghost cr-btn">{tx.buildCancel}</button>
+                        <button onClick={() => { setError(''); setProgress(0); handleGenerate(); }} className="cr-btn" style={{ background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}>{tx.buildRetry}</button>
                       </div>
                     </div>
                   </div>
                 ) : (
-                  <LiveBuildStudio
+                  <BuildProgress
+                    tx={tx}
                     progress={progress}
+                    kind={buildKind}
+                    startedAt={buildStartedAt}
+                    businessName={businessName}
                     jobId={currentJobId}
                     staleWarning={staleWarning}
-                    businessHint={description}
                   />
                 )}
               </div>
             )}
-          </div>
-
-          {/* ── AI Preview Rail (V3) ── */}
-          <aside className="cr-rail">
-            {(() => {
-              const featureCount = (
-                (selectedFeatures.whatsapp ? 1 : 0) +
-                (selectedFeatures.googleMap ? 1 : 0) +
-                (selectedFeatures.deliverySystem ? 1 : 0) +
-                (selectedFeatures.contactForm ? 1 : 0) +
-                (selectedFeatures.socialMedia ? 1 : 0) +
-                (selectedFeatures.priceList ? 1 : 0)
-              )
-              const filledMenuCount = uploadedImages.gallery.filter(g => g.name || g.price || g.url).length
-              const bizLabels: Record<typeof businessType, string> = {
-                auto: 'AI auto-detect',
-                food: 'Restoran',
-                clothing: 'Pakaian',
-                salon: 'Salon',
-                services: 'Servis',
-                bakery: 'Bakeri',
-                general: 'Lain-lain',
-              }
-              const completeness = Math.min(100, Math.round(
-                (description.length >= 200 ? 30 : (description.length / 200) * 30) +
-                (businessType !== 'auto' ? 15 : 0) +
-                (filledMenuCount >= 1 ? 20 : 0) +
-                (featureCount * 5) +
-                ((paymentMethods.cod || paymentMethods.qr) ? 10 : 0) +
-                10 // language always selected
-              ))
-              const subdomainPlaceholder = siteHost(subdomain || 'kedai-anda', siteDomain)
-              const previewTitle = (description.split(/[\.,]/)[0] || '').trim().slice(0, 30) || 'Kedai anda'
-              return (
-                <>
-                  {/* AI Preview Pane */}
-                  <div className="cr-card cr-card-hairline" style={{ padding: 0, overflow: 'hidden' }}>
-                    <div style={{ padding: '14px 16px', borderBottom: '1px solid rgba(255,255,255,.05)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <div style={{ position: 'relative', width: 22, height: 22 }}>
-                          <div className="ai-pulse" style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: 'radial-gradient(circle, rgba(199,255,61,.4), transparent 70%)' }} />
-                          <div style={{ position: 'absolute', inset: 4, borderRadius: '50%', background: 'linear-gradient(135deg, #C7FF3D, #4F3DFF)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <Sparkles size={9} stroke="#05050C" />
-                          </div>
-                        </div>
-                        <span className="eyebrow" style={{ color: '#F5F5FA', letterSpacing: '.12em' }}>AI Preview</span>
-                      </div>
-                      <span className="num" style={{ fontSize: 11, color: '#5A5A6E' }}>v0.1 draft</span>
-                    </div>
-
-                    {/* Mini browser preview */}
-                    <div style={{ background: '#05050C', padding: 14 }}>
-                      <div style={{ background: '#0F0F1A', border: '1px solid rgba(255,255,255,.06)', borderRadius: 10, overflow: 'hidden' }}>
-                        <div style={{ height: 22, background: '#16161F', display: 'flex', alignItems: 'center', padding: '0 10px', gap: 4, borderBottom: '1px solid rgba(255,255,255,.04)' }}>
-                          <div style={{ width: 6, height: 6, borderRadius: 50, background: '#FF5A5F' }} />
-                          <div style={{ width: 6, height: 6, borderRadius: 50, background: '#FFB020' }} />
-                          <div style={{ width: 6, height: 6, borderRadius: 50, background: '#22C08F' }} />
-                          <div className="num" style={{ marginLeft: 'auto', fontSize: 9, color: '#5A5A6E', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 }}>{subdomainPlaceholder}</div>
-                        </div>
-                        <div style={{ padding: 14, minHeight: 140, position: 'relative' }}>
-                          {description.length < 50 ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, opacity: .5 }}>
-                              <div className="shimmer" style={{ height: 14, borderRadius: 4, background: 'rgba(255,255,255,.04)' }} />
-                              <div className="shimmer" style={{ height: 8, borderRadius: 4, width: '60%', background: 'rgba(255,255,255,.04)' }} />
-                              <div style={{ height: 60, borderRadius: 6, background: 'rgba(255,255,255,.03)', marginTop: 6 }} />
-                              <div style={{ display: 'flex', gap: 4 }}>
-                                <div style={{ flex: 1, height: 22, borderRadius: 4, background: 'rgba(255,255,255,.03)' }} />
-                                <div style={{ flex: 1, height: 22, borderRadius: 4, background: 'rgba(255,255,255,.03)' }} />
-                              </div>
-                              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 6, color: '#5A5A6E', fontSize: 11 }}>
-                                <Sparkles size={16} />
-                                <div>Cerita pasal kedai untuk preview</div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} className="float-in">
-                              <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: '-0.02em', color: '#F5F5FA' }}>
-                                {previewTitle}
-                              </div>
-                              <div style={{ fontSize: 9, color: '#86869A', lineHeight: 1.4 }}>{description.slice(0, 80)}…</div>
-                              <div style={{ height: 50, borderRadius: 6, marginTop: 4, background: colorMode === 'light' ? 'linear-gradient(135deg,#EEEEF3,#DEDEE6)' : 'linear-gradient(135deg, rgba(79,61,255,.3), rgba(199,255,61,.15))', position: 'relative', overflow: 'hidden' }}>
-                                <div className="dotgrid" style={{ position: 'absolute', inset: 0, opacity: .3 }} />
-                              </div>
-                              <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                                {(['whatsapp', 'googleMap', 'deliverySystem', 'priceList'] as const).filter(k => selectedFeatures[k]).slice(0, 4).map(k => (
-                                  <div key={k} style={{ flex: 1, height: 18, borderRadius: 4, background: 'rgba(255,255,255,.05)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    <div style={{ width: 8, height: 2, borderRadius: 1, background: '#86869A' }} />
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Field summary */}
-                    <div style={{ padding: '4px 4px 14px' }}>
-                      {([
-                        { l: 'Business',    v: bizLabels[businessType] },
-                        { l: 'Language',    v: language === 'ms' ? 'Bahasa Malaysia' : 'English' },
-                        { l: 'Theme',       v: colorMode === 'light' ? 'Light' : 'Dark' },
-                        { l: 'Designer',    v: freedomLabel(designFreedom) },
-                        { l: 'Brief',       v: designBrief.trim() ? `${designBrief.trim().length} aksara` : '—' },
-                        { l: 'Menu items',  v: `${filledMenuCount} ${filledMenuCount === 1 ? 'item' : 'items'}` },
-                        { l: 'Features',    v: `${featureCount} aktif` },
-                        { l: 'Payment',     v: paymentMethods.cod && paymentMethods.qr ? 'COD + QR' : paymentMethods.qr ? 'QR / Online' : paymentMethods.cod ? 'COD' : '—' },
-                      ]).map((f, i) => (
-                        <div key={f.l} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 14px', fontSize: 12, borderTop: i === 0 ? '1px solid rgba(255,255,255,.04)' : 'none' }}>
-                          <span style={{ color: '#86869A' }}>{f.l}</span>
-                          <span style={{ color: '#F5F5FA', fontFamily: "'Geist Mono', monospace", fontSize: 11 }}>{f.v}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Brief completeness */}
-                  <div className="cr-card" style={{ padding: 16 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                      <span className="eyebrow">Brief completeness</span>
-                      <span className="num" style={{ fontSize: 13, color: completeness > 70 ? '#C7FF3D' : completeness > 40 ? '#FFB020' : '#5A5A6E', fontWeight: 600 }}>{completeness}%</span>
-                    </div>
-                    <div style={{ height: 4, background: 'rgba(255,255,255,.05)', borderRadius: 999, overflow: 'hidden' }}>
-                      <div style={{ height: '100%', width: `${completeness}%`, background: completeness > 70 ? 'linear-gradient(90deg, #4F3DFF, #C7FF3D)' : '#5A5A6E', transition: 'all 400ms cubic-bezier(.25,1,.5,1)' }} />
-                    </div>
-                  </div>
-
-                  {/* Generate */}
-                  <button
-                    type="button"
-                    className={'cr-gen-btn ' + (completeness > 50 && !loading ? 'cr-pulse-glow' : '')}
-                    onClick={handleGenerate}
-                    disabled={loading || description.length < 10 || !businessName.trim() || isAtLimit}
-                    style={{ height: 60, fontSize: 16, padding: 0, borderRadius: 16, marginTop: 0 }}
-                  >
-                    {loading ? (
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                        <span style={{ width: 16, height: 16, borderRadius: '50%', border: '2px solid rgba(5,5,12,.3)', borderTopColor: '#05050C', animation: 'orbit 800ms linear infinite' }} />
-                        Generating…
-                      </span>
-                    ) : (
-                      <>
-                        <Sparkles size={16} /> Generate website
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-7 7 7-7 7" /></svg>
-                      </>
-                    )}
-                  </button>
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: 12, fontSize: 11, color: '#5A5A6E', flexWrap: 'wrap' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 1 1 8 0v4"/></svg>
-                      Secure
-                    </span>
-                    <span>·</span>
-                    <span>Generates in ~60s</span>
-                    <span>·</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Sparkles size={11} stroke="#C7FF3D" /> Claude
-                    </span>
-                  </div>
-                </>
-              )
-            })()}
-          </aside>
-
-          {/* Mobile generate bar — the rail is hidden under 1100px, so the
-              button and what still blocks it stay in reach while scrolling. */}
-          <div className="cr-mobilebar" data-testid="mobile-generate-bar">
-            <button
-              type="button"
-              className="cr-mobilebar-hint"
-              disabled={generateHint.ready || !generateHint.focusId}
-              onClick={() => {
-                scrollToStep('cerita')
-                const id = generateHint.focusId
-                if (id) setTimeout(() => document.getElementById(id)?.focus({ preventScroll: true }), 350)
-              }}
-            >
-              <span className={'cr-ring' + (generateHint.ready ? ' ready' : '')} aria-hidden="true">
-                <svg width="38" height="38" viewBox="0 0 38 38">
-                  <circle cx="19" cy="19" r="16" fill="none" stroke="rgba(255,255,255,.08)" strokeWidth="3" />
-                  <circle
-                    cx="19" cy="19" r="16" fill="none" strokeWidth="3" strokeLinecap="round"
-                    stroke={generateHint.ready ? '#C7FF3D' : '#FFB020'}
-                    strokeDasharray={2 * Math.PI * 16}
-                    strokeDashoffset={2 * Math.PI * 16 * (1 - doneCount / CREATE_STEPS.length)}
-                    transform="rotate(-90 19 19)"
-                    style={{ transition: 'stroke-dashoffset 500ms cubic-bezier(.25,1,.5,1), stroke 300ms' }}
-                  />
-                </svg>
-                <span key={doneCount} className="cr-ring-num">{doneCount}</span>
-              </span>
-              <span style={{ minWidth: 0 }}>
-                <span className="cr-mobilebar-text">{generateHint.text}</span>
-                <span className="cr-mobilebar-sub">
-                  {doneCount === CREATE_STEPS.length ? 'Semua langkah lengkap 🎉' : `${doneCount} / ${CREATE_STEPS.length} langkah diisi`}
-                </span>
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={handleGenerate}
-              disabled={loading || description.length < 10 || !businessName.trim() || isAtLimit}
-              className={'cr-gen-btn' + (generateHint.ready && !loading ? ' cr-ready-nudge' : '')}
-              style={{ width: 'auto', height: 46, padding: '0 18px', fontSize: 15, marginTop: 0, flexShrink: 0 }}
-            >
-              <Sparkles size={15} /> {loading ? 'Generating…' : 'Generate'}
-            </button>
-          </div>
-
           </div>
         ) : styleVariations.length > 0 && !selectedStyle ? (
           <div style={{ maxWidth: 1200, margin: '0 auto' }}>
@@ -4015,11 +3923,11 @@ export default function CreatePage() {
                 <Check size={16} style={{ color: '#C7FF3D' }} />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>3 Design Variations Generated!</div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{tx.variationsReady(styleVariations.length)}</div>
                 <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>
-                  Template: <span style={{ fontWeight: 600 }}>{templateUsed}</span> · Features: <span style={{ fontWeight: 600 }}>{detectedFeatures.join(', ')}</span>
+                  {tx.templateLabel}{' '}<span style={{ fontWeight: 600 }}>{templateUsed}</span> {tx.featuresLabel}{' '}<span style={{ fontWeight: 600 }}>{detectedFeatures.join(', ')}</span>
                 </div>
-                <div style={{ fontSize: 12, color: '#86869A', marginTop: 4 }}>Click on any design below to view and customize it</div>
+                <div style={{ fontSize: 12, color: '#86869A', marginTop: 4 }}>{tx.variationsHint}</div>
               </div>
             </div>
 
@@ -4028,21 +3936,21 @@ export default function CreatePage() {
               className="cr-btn cr-btn-ghost"
               style={{ marginBottom: 24 }}
             >
-              Create Another
+              {tx.createAnother}
             </button>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 32 }}>
               {styleVariations.map((variation, idx) => {
                 const styleInfo: Record<string, { name: string; icon: string; gradient: string; description: string }> = {
-                  modern: { name: 'Modern', icon: '🎨', gradient: 'linear-gradient(135deg, #6B5CFF, #4F3DFF)', description: 'Vibrant gradients, glassmorphism, contemporary design' },
-                  minimal: { name: 'Minimal', icon: '✨', gradient: 'linear-gradient(135deg, #5A5A6E, #3A3A4A)', description: 'Clean, simple, elegant with lots of white space' },
-                  bold: { name: 'Bold', icon: '⚡', gradient: 'linear-gradient(135deg, #F97316, #EF4444)', description: 'High contrast, dramatic, attention-grabbing' },
+                  modern: { name: tx.styleModern, icon: '🎨', gradient: 'linear-gradient(135deg, #6B5CFF, #4F3DFF)', description: tx.styleModernDesc },
+                  minimal: { name: tx.styleMinimal, icon: '✨', gradient: 'linear-gradient(135deg, #5A5A6E, #3A3A4A)', description: tx.styleMinimalDesc },
+                  bold: { name: tx.styleBold, icon: '⚡', gradient: 'linear-gradient(135deg, #F97316, #EF4444)', description: tx.styleBoldDesc },
                 };
                 const info = styleInfo[variation.style] || {
                   name: variation.name || variation.style,
                   icon: '🎯',
                   gradient: 'linear-gradient(135deg, #6B5CFF, #4F3DFF)',
-                  description: variation.description || 'Custom style',
+                  description: variation.description || tx.styleCustom,
                 };
 
                 return (
@@ -4066,18 +3974,18 @@ export default function CreatePage() {
                         <iframe
                           srcDoc={variation.html}
                           style={{ width: '100%', height: '100%', border: 0, pointerEvents: 'none' }}
-                          title={`${info.name} Preview`}
+                          title={`${tx.previewTitle} — ${info.name}`}
                           sandbox="allow-same-origin"
                         />
                       ) : (
                         <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5A5A6E', fontSize: 13 }}>
-                          No preview available
+                          {tx.noPreview}
                         </div>
                       )}
                       {/* Hover overlay */}
                       <div className="cr-var-overlay">
                         <span className="cr-btn" style={{ background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 8px 24px rgba(79,61,255,.4)' }}>
-                          <Eye size={16} /> View Full Design
+                          <Eye size={16} /> {tx.viewFullDesign}
                         </span>
                       </div>
                     </div>
@@ -4085,7 +3993,7 @@ export default function CreatePage() {
                     {/* Footer */}
                     <div style={{ padding: '12px 20px', borderTop: '1px solid rgba(255,255,255,.04)', textAlign: 'center' }}>
                       <span style={{ fontSize: 12, color: '#5A5A6E' }}>
-                        {variation.html ? `Click to view (${Math.round(variation.html.length / 1024)}KB)` : 'No content'}
+                        {variation.html ? tx.tapToView(Math.round(variation.html.length / 1024)) : tx.noContent}
                       </span>
                     </div>
                   </div>
@@ -4102,16 +4010,16 @@ export default function CreatePage() {
                 <Check size={16} style={{ color: '#C7FF3D' }} />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>Website Generated Successfully!</div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: '#F5F5FA' }}>{tx.siteReadyTitle}</div>
                 <div style={{ fontSize: 12, color: '#86869A', marginTop: 2 }}>
-                  Template: <span style={{ fontWeight: 600 }}>{templateUsed}</span> · Features: <span style={{ fontWeight: 600 }}>{detectedFeatures.join(', ')}</span>
-                  {selectedStyle && <> · Style: <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{selectedStyle}</span></>}
+                  {tx.templateLabel}{' '}<span style={{ fontWeight: 600 }}>{templateUsed}</span> {tx.featuresLabel}{' '}<span style={{ fontWeight: 600 }}>{detectedFeatures.join(', ')}</span>
+                  {selectedStyle && <> {tx.styleLabel}{' '}<span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{selectedStyle}</span></>}
                 </div>
                 {heroVideoJob && !publishedUrl && (
                   <div data-testid="hero-video-prepared" style={{ fontSize: 12, marginTop: 6, color: heroVideoJob.status === 'ready' ? '#C7FF3D' : '#BAB0FF' }}>
                     {heroVideoJob.status === 'ready'
-                      ? '🎬 Video latar hero sedia — akan dipasang serentak semasa anda terbitkan.'
-                      : `🎬 Video latar hero sedang dijana bersama laman${heroVideoJob.elapsed_seconds ? ` (${heroVideoJob.elapsed_seconds}s)` : ''}… Anda boleh terbitkan bila-bila masa; ia dipasang secara automatik.`}
+                      ? tx.videoReadyForPublish
+                      : tx.videoWithBuild(heroVideoJob.elapsed_seconds)}
                   </div>
                 )}
               </div>
@@ -4120,24 +4028,24 @@ export default function CreatePage() {
             {/* Published URL bar */}
             {publishedUrl && (
               <div className="cr-card cr-card-hairline float-in" style={{ padding: '20px 24px', marginBottom: 20 }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: '#C7FF3D', marginBottom: 8 }}>Website Published!</div>
-                <div style={{ fontSize: 13, color: '#86869A', marginBottom: 12 }}>Your website is now live at:</div>
+                <div style={{ fontSize: 14, fontWeight: 600, color: '#C7FF3D', marginBottom: 8 }}>{tx.publishedTitle}</div>
+                <div style={{ fontSize: 13, color: '#86869A', marginBottom: 12 }}>{tx.publishedLiveAt}</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input type="text" value={publishedUrl} readOnly className="cr-input" style={{ flex: 1 }} />
                   <a href={publishedUrl} target="_blank" rel="noopener noreferrer" className="cr-btn" style={{ background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', textDecoration: 'none', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}>
-                    <Eye size={14} /> View Live
+                    <Eye size={14} /> {tx.viewLive}
                   </a>
                 </div>
                 {heroVideoOptions && !heroVideoJob && !heroVideoError && (!heroVideoWanted || (heroVideoAccess && !heroVideoAccess.allowed)) && (
                   <div data-testid="hero-video-nudge" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,.08)', fontSize: 13, color: '#86869A', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span>
                       {heroVideoWanted
-                        ? `🎬 Video latar memerlukan 1 kredit (RM${heroVideoAccess?.price_rm?.toFixed(0) ?? '5'}).`
-                        : '🎬 Tiada video latar hero dipilih untuk laman ini.'}
+                        ? tx.videoNeedsCreditRm(heroVideoAccess?.price_rm?.toFixed(0) ?? '5')
+                        : tx.videoNone}
                     </span>
                     {heroVideoWebsiteId.current ? (
                       <a href={`/editor/${heroVideoWebsiteId.current}`} style={{ color: '#BAB0FF', fontWeight: 600, textDecoration: 'none' }}>
-                        {heroVideoWanted ? 'Beli & jana di Editor →' : 'Tambah di Editor →'}
+                        {heroVideoWanted ? tx.videoBuyEditor : tx.videoAddEditor}
                       </a>
                     ) : null}
                   </div>
@@ -4147,21 +4055,21 @@ export default function CreatePage() {
                     {heroVideoError ? (
                       <>
                         <span style={{ color: '#FF7A7A' }}>🎬 {heroVideoError}</span>
-                        <button type="button" onClick={retryHeroVideo} className="cr-btn cr-btn-ghost" style={{ height: 30, padding: '0 10px', fontSize: 12 }}>Cuba lagi</button>
+                        <button type="button" onClick={retryHeroVideo} className="cr-btn cr-btn-ghost" style={{ height: 30, padding: '0 10px', fontSize: 12 }}>{tx.retryLower}</button>
                       </>
                     ) : isHeroVideoJobActive(heroVideoJob) ? (
                       <>
                         <div style={{ width: 14, height: 14, border: '2px solid rgba(255,255,255,.25)', borderTopColor: '#C7FF3D', borderRadius: '50%', animation: 'spin .8s linear infinite', flexShrink: 0 }} />
                         <span style={{ color: '#F5F5FA' }}>
-                          {heroVideoJob?.status === 'storing' ? 'Video siap — sedang dipasang ke header…' : 'Video latar hero sedang dijana…'}
+                          {heroVideoJob?.status === 'storing' ? tx.videoStoring : tx.videoMaking}
                         </span>
                         <span style={{ color: '#86869A', fontSize: 12 }}>
-                          {heroVideoJob?.elapsed_seconds ? `${heroVideoJob.elapsed_seconds}s · ` : ''}biasanya 1–2 minit. Jangan tutup tab ini.
+                          {heroVideoJob?.elapsed_seconds ? `${heroVideoJob.elapsed_seconds}s · ` : ''}{tx.videoUsually}
                         </span>
                       </>
                     ) : heroVideoJob?.status === 'completed' ? (
                       <span style={{ color: '#C7FF3D' }}>
-                        ✅ Video latar hero dipasang{heroVideoJob.live_site_updated ? ' — laman langsung dikemas kini. Jika laman sudah dibuka di tab lain, muat semula tab itu.' : '. Laman langsung akan dikemas kini sebentar lagi.'}
+                        {tx.videoInstalledTick}{heroVideoJob.live_site_updated ? tx.videoLiveUpdated : tx.videoLiveSoon}
                       </span>
                     ) : null}
                   </div>
@@ -4172,30 +4080,30 @@ export default function CreatePage() {
             {/* Action buttons */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 24 }}>
               {selectedStyle && styleVariations.length > 0 && (
-                <button onClick={handleBackToVariations} className="cr-btn cr-btn-ghost">← Back to Variations</button>
+                <button onClick={handleBackToVariations} className="cr-btn cr-btn-ghost">{tx.backToDesigns}</button>
               )}
-              <button onClick={() => setPreviewMode(previewMode === 'single' ? 'multi' : 'single')} className="cr-btn cr-btn-ghost" title={previewMode === 'single' ? 'View on all devices' : 'View single device'}>
-                <Layout size={14} /> {previewMode === 'single' ? 'Multi-Device' : 'Single Device'}
+              <button onClick={() => setPreviewMode(previewMode === 'single' ? 'multi' : 'single')} className="cr-btn cr-btn-ghost" title={previewMode === 'single' ? tx.viewAllDevices : tx.viewOneDevice}>
+                <Layout size={14} /> {previewMode === 'single' ? tx.multiDevice : tx.singleDevice}
               </button>
-              <button onClick={handleDownload} className="cr-btn cr-btn-ghost"><Download size={14} /> Download HTML</button>
+              <button onClick={handleDownload} className="cr-btn cr-btn-ghost"><Download size={14} /> {tx.downloadHtml}</button>
               <button onClick={handleCopyHtml} className="cr-btn cr-btn-ghost">
-                {copied ? <><Check size={14} /> Copied!</> : <><Copy size={14} /> Copy HTML</>}
+                {copied ? <><Check size={14} /> {tx.copied}</> : <><Copy size={14} /> {tx.copyHtml}</>}
               </button>
               <button onClick={() => { if (!projectName.trim()) setProjectName(businessName.trim()); setPreviewSeen(false); setShowPublishModal(true) }} className="cr-btn" style={{ background: 'linear-gradient(180deg, #DDFF7A, #C7FF3D)', color: '#05050C', boxShadow: '0 0 0 1px rgba(199,255,61,.5), 0 8px 24px rgba(199,255,61,.25)' }}>
-                <Upload size={14} /> Publish Website
+                <Upload size={14} /> {tx.publishWebsite}
               </button>
 
               {/* Share dropdown — click-toggled (touch) + hover (pointer devices) */}
               <div ref={shareMenuRef} style={{ position: 'relative' }} className={`group cr-share-group${shareMenuOpen ? ' open' : ''}`}>
                 <div style={{ display: 'flex' }}>
-                  <button onClick={handleShare} className="cr-btn cr-btn-ghost" style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}><Share2 size={14} /> Share</button>
+                  <button onClick={handleShare} className="cr-btn cr-btn-ghost" style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}><Share2 size={14} /> {tx.share}</button>
                   <button
                     onClick={() => setShareMenuOpen((v) => !v)}
                     className="cr-btn cr-btn-ghost"
                     style={{ borderTopLeftRadius: 0, borderBottomLeftRadius: 0, paddingLeft: 8, paddingRight: 8, marginLeft: -1 }}
                     aria-haspopup="menu"
                     aria-expanded={shareMenuOpen}
-                    aria-label="Buka menu share"
+                    aria-label={tx.openShareMenu}
                   >
                     <ChevronDown size={14} style={{ transform: shareMenuOpen ? 'rotate(180deg)' : undefined, transition: 'transform 180ms' }} />
                   </button>
@@ -4208,18 +4116,20 @@ export default function CreatePage() {
                 </div>
               </div>
 
-              <button onClick={() => { clearPendingGeneration(); setGeneratedHtml(''); setStyleVariations([]); setSelectedStyle(null); setError(''); setPublishedUrl(''); setHeroVideoJob(null); setHeroVideoError(null); rememberPreparedHeroVideoJob(null); resetMerchantInputs() }} className="cr-btn cr-btn-ghost">Create Another</button>
+              <button onClick={() => { clearPendingGeneration(); setGeneratedHtml(''); setStyleVariations([]); setSelectedStyle(null); setError(''); setPublishedUrl(''); setHeroVideoJob(null); setHeroVideoError(null); rememberPreparedHeroVideoJob(null); resetMerchantInputs() }} className="cr-btn cr-btn-ghost">{tx.createAnother}</button>
             </div>
 
             {previewMode === 'single' ? (
               <DevicePreview
                 htmlContent={generatedHtml}
-                title={selectedStyle ? `Preview - ${selectedStyle.toUpperCase()} Style` : "Preview"}
+                title={selectedStyle ? tx.previewStyleTitle(selectedStyle.toUpperCase()) : tx.previewTitle}
+                labels={deviceLabels}
               />
             ) : (
               <MultiDevicePreview
                 htmlContent={generatedHtml}
-                title={selectedStyle ? `Multi-Device Preview - ${selectedStyle.toUpperCase()} Style` : "Multi-Device Preview"}
+                title={selectedStyle ? tx.multiPreviewStyleTitle(selectedStyle.toUpperCase()) : tx.multiPreviewTitle}
+                labels={deviceLabels}
               />
             )}
           </div>
@@ -4238,12 +4148,12 @@ export default function CreatePage() {
           : 'edit'
 
         const stateMeta: Record<PubState, { l: string; desc: string }> = {
-          preview:     { l: 'Semak pratonton telefon', desc: 'Inilah rupa laman anda pada telefon pelanggan. Pastikan semuanya elok sebelum terbit.' },
-          edit:        { l: 'Choose your subdomain',  desc: 'Pilih address website anda. Boleh tukar nanti via custom domain.' },
-          available:   { l: 'Subdomain available',    desc: 'Bagus pilihan! Tekan publish untuk go live.' },
-          taken:       { l: 'Already taken',          desc: 'Subdomain ni dah ada orang ambik. Try yang lain.' },
-          publishing:  { l: 'Publishing your site',   desc: 'Tunggu sat — biasanya 8–12 saat.' },
-          success:     { l: 'Live!',                  desc: 'Website anda dah go live. Share link untuk dapat orders.' },
+          preview:     { l: tx.pubPreviewTitle, desc: tx.pubPreviewSub },
+          edit:        { l: tx.pubEditTitle,  desc: tx.pubEditSub },
+          available:   { l: tx.pubAvailableTitle,    desc: tx.pubAvailableSub },
+          taken:       { l: tx.pubTakenTitle,          desc: tx.pubTakenSub },
+          publishing:  { l: tx.pubPublishingTitle,   desc: tx.pubPublishingSub },
+          success:     { l: tx.pubLiveTitle,                  desc: tx.pubLiveSub },
         }
         const meta = stateMeta[pubState]
 
@@ -4252,7 +4162,7 @@ export default function CreatePage() {
           const base = subdomain.replace(/[^a-z0-9]/g, '') || 'kedai'
           return [`${base}-sa`, `${base}-mamak`, `${base}98`]
             .map(s => s.slice(0, 30))
-            .filter(s => !validateSubdomain(s))
+            .filter(s => !validateSubdomain(s, tx))
         })()
 
         const closeModal = () => {
@@ -4267,14 +4177,14 @@ export default function CreatePage() {
         // Format first, then the live check: a slug another merchant owns is
         // "taken" here, not a 409 after the merchant pressed publish.
         const handleCheckAvailability = async () => {
-          const v = validateSubdomain(subdomain)
+          const v = validateSubdomain(subdomain, tx)
           if (v) { setSubdomainError(v); setPubChecked(true); return }
           setCheckingSubdomain(true)
           try {
             const res = await fetch(`${API_BASE_URL}/api/subdomain/check/${encodeURIComponent(subdomain)}`)
             const data = await res.json().catch(() => ({}))
             if (res.ok && data && data.available === false && !data.error) {
-              setSubdomainError('Subdomain ni dah ada orang ambik. Cuba yang lain.')
+              setSubdomainError(tx.pubTakenSub)
             } else {
               setSubdomainError(null)
             }
@@ -4288,8 +4198,8 @@ export default function CreatePage() {
 
         const copyLiveUrl = () => {
           navigator.clipboard.writeText(publishedUrl).then(
-            () => { setCopied(true); setTimeout(() => setCopied(false), 1800); toast.success('URL copied') },
-            () => toast.error('Copy failed')
+            () => { setCopied(true); setTimeout(() => setCopied(false), 1800); toast.success(tx.urlCopied) },
+            () => toast.error(tx.copyFailed)
           )
         }
 
@@ -4297,7 +4207,7 @@ export default function CreatePage() {
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(5,5,12,.7)', backdropFilter: 'blur(16px)', WebkitBackdropFilter: 'blur(16px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110, padding: 24 }} onClick={closeModal}>
             <div className="float-in" onClick={(e) => e.stopPropagation()} style={{ width: 520, maxWidth: '100%', maxHeight: '90vh', overflow: 'auto', background: '#0F0F1A', border: '1px solid rgba(255,255,255,.08)', borderRadius: 22, boxShadow: '0 40px 100px rgba(0,0,0,.6), 0 0 0 1px rgba(107,92,255,.15), 0 0 80px rgba(79,61,255,.15)', position: 'relative' }}>
               <div style={{ padding: 28, position: 'relative' }}>
-                <button onClick={closeModal} className="cr-btn-icon" aria-label="Close" style={{ position: 'absolute', top: 16, right: 16, width: 32, height: 32 }}>
+                <button onClick={closeModal} className="cr-btn-icon" aria-label={tx.close} style={{ position: 'absolute', top: 16, right: 16, width: 32, height: 32 }}>
                   <XIcon size={14} />
                 </button>
 
@@ -4321,7 +4231,7 @@ export default function CreatePage() {
                     </div>
                   )}
                   <div>
-                    <div className="eyebrow" style={{ color: pubState === 'success' ? '#C7FF3D' : pubState === 'taken' ? '#FF8A8E' : '#BAB0FF', marginBottom: 4 }}>STEP 04 · PUBLISH</div>
+                    <div className="eyebrow" style={{ color: pubState === 'success' ? '#C7FF3D' : pubState === 'taken' ? '#FF8A8E' : '#BAB0FF', marginBottom: 4 }}>{tx.pubEyebrow}</div>
                     <h3 style={{ fontSize: 22, fontWeight: 700, letterSpacing: '-0.025em', margin: 0, color: '#F5F5FA' }}>{meta.l}</h3>
                   </div>
                 </div>
@@ -4334,9 +4244,9 @@ export default function CreatePage() {
                     <div style={{ borderRadius: 14, border: '1px solid rgba(255,255,255,.08)', background: '#16161F', overflow: 'auto', maxHeight: 420, display: 'flex', justifyContent: 'center' }}>
                       {gatePreview?.url ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={gatePreview.url} alt="Pratonton laman pada telefon" style={{ width: 300, height: 'auto', display: 'block' }} />
+                        <img src={gatePreview.url} alt={tx.pubPreviewAlt} style={{ width: 300, height: 'auto', display: 'block' }} />
                       ) : (
-                        <iframe title="Pratonton telefon" srcDoc={generatedHtml} sandbox="allow-same-origin" style={{ width: 390, height: 700, border: 0, background: '#fff', transform: 'scale(.77)', transformOrigin: 'top center', pointerEvents: 'none' }} />
+                        <iframe title={tx.pubPreviewFrame} srcDoc={generatedHtml} sandbox="allow-same-origin" style={{ width: 390, height: 700, border: 0, background: '#fff', transform: 'scale(.77)', transformOrigin: 'top center', pointerEvents: 'none' }} />
                       )}
                     </div>
                     <div data-testid="publish-preview-gate" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 10, fontSize: 12, lineHeight: 1.5, background: gatePreview?.passed === false ? 'rgba(255,90,95,.06)' : 'rgba(199,255,61,.05)', border: `1px solid ${gatePreview?.passed === false ? 'rgba(255,90,95,.25)' : 'rgba(199,255,61,.2)'}`, color: gatePreview?.passed === false ? '#FF8A8E' : '#DDFF7A' }}>
@@ -4349,17 +4259,17 @@ export default function CreatePage() {
                 {pubState !== 'success' && pubState !== 'publishing' && pubState !== 'preview' && (
                   <>
                     <div style={{ marginBottom: 14 }}>
-                      <label className="eyebrow" style={{ display: 'block', color: '#B8B8C8', letterSpacing: '.1em', fontSize: 11, marginBottom: 8 }}>Project name</label>
+                      <label className="eyebrow" style={{ display: 'block', color: '#B8B8C8', letterSpacing: '.1em', fontSize: 11, marginBottom: 8 }}>{tx.projectName}</label>
                       <input
                         type="text"
                         value={projectName}
                         onChange={(e) => setProjectName(e.target.value)}
-                        placeholder="My Restaurant"
+                        placeholder={tx.projectNamePlaceholder}
                         className="cr-input"
                       />
                     </div>
                     <div>
-                      <label className="eyebrow" style={{ display: 'block', color: '#B8B8C8', letterSpacing: '.1em', fontSize: 11, marginBottom: 8 }}>Subdomain</label>
+                      <label className="eyebrow" style={{ display: 'block', color: '#B8B8C8', letterSpacing: '.1em', fontSize: 11, marginBottom: 8 }}>{tx.subdomain}</label>
                       <div style={{ display: 'flex', alignItems: 'stretch', background: '#16161F', border: `1px solid ${pubState === 'taken' ? 'rgba(255,90,95,.5)' : pubState === 'available' ? 'rgba(199,255,61,.4)' : 'rgba(255,255,255,.08)'}`, borderRadius: 12, overflow: 'hidden', boxShadow: pubState === 'taken' ? '0 0 0 4px rgba(255,90,95,.12)' : pubState === 'available' ? '0 0 0 4px rgba(199,255,61,.12)' : 'none', transition: 'all 200ms' }}>
                         <input
                           value={subdomain}
@@ -4367,15 +4277,15 @@ export default function CreatePage() {
                             const value = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')
                             setSubdomainTouched(true)
                             setSubdomain(value)
-                            setSubdomainError(validateSubdomain(value))
+                            setSubdomainError(validateSubdomain(value, tx))
                             setPubChecked(false)
                           }}
-                          placeholder="kedai-yassir"
+                          placeholder={tx.subdomainPlaceholder}
                           style={{ flex: 1, background: 'transparent', border: 0, padding: '14px 14px', color: '#F5F5FA', fontFamily: "'Geist Mono', monospace", fontSize: 15, outline: 'none' }}
                         />
                         {HAS_DOMAIN_CHOICE ? (
                           <select
-                            aria-label="Domain"
+                            aria-label={tx.domain}
                             value={siteDomain}
                             onChange={(e) => setSiteDomain(e.target.value as SiteDomain)}
                             style={{ display: 'flex', alignItems: 'center', padding: '0 12px', border: 0, borderLeft: '1px solid rgba(255,255,255,.04)', background: 'transparent', color: '#B8B8C8', fontFamily: "'Geist Mono', monospace", fontSize: 14, outline: 'none', cursor: 'pointer' }}
@@ -4390,7 +4300,7 @@ export default function CreatePage() {
                       </div>
                       {pubState === 'taken' && (
                         <div style={{ marginTop: 10, padding: 12, background: 'rgba(255,90,95,.06)', border: '1px solid rgba(255,90,95,.2)', borderRadius: 10, fontSize: 13, color: '#FF8A8E' }}>
-                          <div style={{ marginBottom: 6, fontWeight: 500 }}>{subdomainError || 'Try these instead:'}</div>
+                          <div style={{ marginBottom: 6, fontWeight: 500 }}>{subdomainError || tx.trySuggestions}</div>
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             {suggestions.slice(0, 3).map(s => (
                               <button
@@ -4406,12 +4316,12 @@ export default function CreatePage() {
                       )}
                       {pubState === 'available' && (
                         <div style={{ marginTop: 10, padding: '10px 12px', background: 'rgba(199,255,61,.05)', border: '1px solid rgba(199,255,61,.2)', borderRadius: 10, fontSize: 13, color: '#DDFF7A', display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <Check size={14} strokeWidth={2.5} /> Available! Press publish to go live.
+                          <Check size={14} strokeWidth={2.5} /> {tx.pubAvailableInline}
                         </div>
                       )}
                       {pubState === 'edit' && (
                         <p style={{ fontSize: 12, color: '#5A5A6E', marginTop: 8 }}>
-                          Only lowercase letters, numbers, and hyphens · 3-30 characters
+                          {tx.subdomainRules}
                         </p>
                       )}
                       {(() => {
@@ -4425,9 +4335,9 @@ export default function CreatePage() {
                             <button
                               type="button"
                               className="chip"
-                              onClick={() => { setSubdomain(mismatch.suggestion); setSubdomainError(validateSubdomain(mismatch.suggestion)); setPubChecked(false) }}
+                              onClick={() => { setSubdomain(mismatch.suggestion); setSubdomainError(validateSubdomain(mismatch.suggestion, tx)); setPubChecked(false) }}
                               style={{ borderColor: 'rgba(255,176,32,.3)', background: 'rgba(255,176,32,.06)', color: '#FFB020', fontFamily: "'Geist Mono', monospace", fontSize: 12 }}
-                            >Guna {mismatch.suggestion}</button>
+                            >{tx.use}{' '}{mismatch.suggestion}</button>
                           </div>
                         ) : null
                       })()}
@@ -4435,15 +4345,13 @@ export default function CreatePage() {
                   </>
                 )}
 
-                {/* Publishing — shimmer bar */}
+                {/* Publishing — a moving bar, no percentage: the publish is one
+                    request and reports no progress, so none is shown. */}
                 {pubState === 'publishing' && (
                   <div style={{ padding: '20px 0' }}>
-                    <div className="num" style={{ fontSize: 13, color: '#86869A', marginBottom: 10, display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Provisioning DNS · SSL · CDN</span>
-                      <span style={{ color: '#C7FF3D' }}>72%</span>
-                    </div>
+                    <div style={{ fontSize: 13, color: '#86869A', marginBottom: 10 }}>{tx.pubPublishingBar}</div>
                     <div style={{ height: 4, background: 'rgba(255,255,255,.05)', borderRadius: 999, overflow: 'hidden' }}>
-                      <div className="shimmer" style={{ height: '100%', width: '72%', background: 'linear-gradient(90deg, #4F3DFF, #C7FF3D)', boxShadow: '0 0 12px #C7FF3D' }} />
+                      <div className="shimmer" style={{ height: '100%', width: '100%', background: 'linear-gradient(90deg, #4F3DFF, #C7FF3D)', boxShadow: '0 0 12px #C7FF3D' }} />
                     </div>
                   </div>
                 )}
@@ -4453,16 +4361,16 @@ export default function CreatePage() {
                   <div>
                     <div style={{ padding: 16, background: 'rgba(199,255,61,.05)', border: '1px solid rgba(199,255,61,.2)', borderRadius: 12, marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                       <div style={{ minWidth: 0 }}>
-                        <div className="eyebrow" style={{ color: '#C7FF3D' }}>YOUR LIVE URL</div>
+                        <div className="eyebrow" style={{ color: '#C7FF3D' }}>{tx.yourLiveUrl}</div>
                         <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: 14, color: '#F5F5FA', marginTop: 4, wordBreak: 'break-all' }}>{publishedUrl}</div>
                       </div>
                       <button type="button" className="cr-btn cr-btn-ghost" onClick={copyLiveUrl} style={{ padding: '8px 12px' }}>
-                        {copied ? <><Check size={13} /> Copied</> : <><Copy size={13} /> Copy</>}
+                        {copied ? <><Check size={13} /> {tx.copiedShort}</> : <><Copy size={13} /> {tx.copy}</>}
                       </button>
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button type="button" className="cr-btn cr-btn-ghost" onClick={() => handleShareSocial('whatsapp')} style={{ flex: '1 1 140px' }}>
-                        <Share2 size={14} /> Share WhatsApp
+                        <Share2 size={14} /> {tx.shareWhatsapp}
                       </button>
                       <button
                         type="button"
@@ -4471,12 +4379,12 @@ export default function CreatePage() {
                         style={{ flex: '1 1 140px' }}
                       >
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v3M14 21h3M21 17v4"/></svg>
-                        QR code
+                        {tx.qrCode}
                       </button>
                     </div>
                     {/* Click-to-install PWA — shown only when installable */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, padding: '12px 16px', background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.08)', borderRadius: 12 }}>
-                      <span style={{ fontSize: 13, color: '#86869A' }}>Urus order & delivery terus dari phone</span>
+                      <span style={{ fontSize: 13, color: '#86869A' }}>{tx.installNote}</span>
                       <InstallAppButton appName="BinaApp" />
                     </div>
                   </div>
@@ -4489,10 +4397,10 @@ export default function CreatePage() {
                   <div className="banner-accent" style={{ marginTop: 16, marginBottom: 0, background: 'linear-gradient(90deg, rgba(245,158,11,.08), transparent)', border: '1px solid rgba(245,158,11,.28)' }}>
                     <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 3, background: '#F59E0B' }} />
                     <div style={{ fontSize: 13, color: '#FCD34D', lineHeight: 1.5 }}>
-                      <strong>{siteHost(subdomainConflict.subdomain, siteDomain)}</strong> sudah digunakan oleh laman
-                      {' '}<strong>{subdomainConflict.existingName || 'yang sedia ada'}</strong>.
+                      <strong>{siteHost(subdomainConflict.subdomain, siteDomain)}</strong> {tx.conflictUsedBy}
+                      {' '}<strong>{subdomainConflict.existingName || tx.conflictExisting}</strong>.
                       <div style={{ marginTop: 4, color: '#E5B769' }}>
-                        Menggantikannya akan memadam laman itu terus. Pilih subdomain lain jika anda mahu kedua-duanya kekal.
+                        {tx.conflictWarn}
                       </div>
                     </div>
                   </div>
@@ -4510,7 +4418,7 @@ export default function CreatePage() {
                 <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
                   {pubState === 'preview' && (
                     <>
-                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }}>Semak semula</button>
+                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }}>{tx.checkAgain}</button>
                       <button
                         type="button"
                         className="cr-btn"
@@ -4518,13 +4426,13 @@ export default function CreatePage() {
                         onClick={() => setPreviewSeen(true)}
                         style={{ flex: 1, background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}
                       >
-                        Nampak OK — teruskan
+                        {tx.looksOk}
                       </button>
                     </>
                   )}
                   {pubState === 'edit' && (
                     <>
-                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }} disabled={publishing}>Cancel</button>
+                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }} disabled={publishing}>{tx.cancel}</button>
                       <button
                         type="button"
                         className="cr-btn"
@@ -4532,7 +4440,7 @@ export default function CreatePage() {
                         disabled={!subdomain || !projectName || checkingSubdomain}
                         style={{ flex: 1, background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)', opacity: !subdomain || !projectName ? .35 : 1, cursor: !subdomain || !projectName ? 'not-allowed' : 'pointer' }}
                       >
-                        {checkingSubdomain ? 'Menyemak…' : 'Check availability'}
+                        {checkingSubdomain ? tx.checking : tx.checkAvailability}
                       </button>
                     </>
                   )}
@@ -4545,7 +4453,7 @@ export default function CreatePage() {
                         disabled={publishing}
                         style={{ flex: 1, background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}
                       >
-                        Pilih subdomain lain
+                        {tx.chooseOtherSub}
                       </button>
                       <button
                         type="button"
@@ -4554,13 +4462,13 @@ export default function CreatePage() {
                         disabled={publishing}
                         style={{ flex: 1, color: '#FCA5A5', borderColor: 'rgba(239,68,68,.35)' }}
                       >
-                        Ganti laman itu
+                        {tx.replaceThatSite}
                       </button>
                     </>
                   )}
                   {pubState === 'available' && !subdomainConflict && (
                     <>
-                      <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setPubChecked(false)} style={{ flex: 1 }} disabled={publishing}>Edit</button>
+                      <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setPubChecked(false)} style={{ flex: 1 }} disabled={publishing}>{tx.edit}</button>
                       <button
                         type="button"
                         className="cr-btn"
@@ -4568,7 +4476,7 @@ export default function CreatePage() {
                         disabled={publishing || !subdomain || !projectName || !!subdomainError}
                         style={{ flex: 1, background: 'linear-gradient(180deg, #DDFF7A, #C7FF3D)', color: '#05050C', boxShadow: '0 0 0 1px rgba(199,255,61,.5), 0 8px 24px rgba(199,255,61,.25)' }}
                       >
-                        <Globe size={14} /> Publish now
+                        <Globe size={14} /> {tx.publishNow}
                       </button>
                     </>
                   )}
@@ -4579,19 +4487,19 @@ export default function CreatePage() {
                       onClick={() => { setPubChecked(false); }}
                       style={{ flex: 1, background: 'linear-gradient(180deg, #6B5CFF, #4F3DFF)', color: '#fff', boxShadow: '0 0 0 1px rgba(107,92,255,.5), 0 8px 24px rgba(79,61,255,.35)' }}
                     >
-                      Try another
+                      {tx.tryAnother}
                     </button>
                   )}
                   {pubState === 'success' && (
                     <>
-                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }}>Close</button>
+                      <button type="button" className="cr-btn cr-btn-ghost" onClick={closeModal} style={{ flex: 1 }}>{tx.close}</button>
                       <button
                         type="button"
                         className="cr-btn"
                         onClick={() => router.push('/dashboard')}
                         style={{ flex: 1, background: 'linear-gradient(180deg, #DDFF7A, #C7FF3D)', color: '#05050C', boxShadow: '0 0 0 1px rgba(199,255,61,.5), 0 8px 24px rgba(199,255,61,.25)' }}
                       >
-                        Open dashboard
+                        {tx.openDashboard}
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-6-7 7 7-7 7" /></svg>
                       </button>
                     </>
@@ -4622,9 +4530,9 @@ export default function CreatePage() {
       {showLocationModal && locationConflicts.length > 0 && (
         <div role="dialog" aria-modal="true" aria-labelledby="cr-loc-title" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(5,5,12,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div className="cr-card" style={{ width: '100%', maxWidth: 520, padding: 24 }}>
-            <div id="cr-loc-title" style={{ fontSize: 16, fontWeight: 600, color: '#F5F5FA', marginBottom: 6 }}>Lokasi tak sepadan</div>
+            <div id="cr-loc-title" style={{ fontSize: 16, fontWeight: 600, color: '#F5F5FA', marginBottom: 6 }}>{tx.locTitle}</div>
             <div style={{ fontSize: 13, color: '#86869A', marginBottom: 16 }}>
-              Website tak boleh sebut dua tempat berbeza. Pilih yang betul — kami akan betulkan cerita atau alamat mengikut pilihan anda.
+              {tx.locBody}
             </div>
             {locationConflicts.map((c) => (
               <div key={c.kind} style={{ marginBottom: 14 }}>
@@ -4641,7 +4549,7 @@ export default function CreatePage() {
                       void handleGenerate({ skipListening: false, locationResolution: next })
                     }}
                   >
-                    {c.story} (ikut cerita)
+                    {c.story} {tx.locFromStory}
                   </button>
                   <button
                     type="button"
@@ -4653,13 +4561,13 @@ export default function CreatePage() {
                       void handleGenerate({ skipListening: false, locationResolution: next })
                     }}
                   >
-                    {c.address} (ikut alamat)
+                    {c.address} {tx.locFromAddress}
                   </button>
                 </div>
               </div>
             ))}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setShowLocationModal(false)}>Batal — saya betulkan sendiri</button>
+              <button type="button" className="cr-btn cr-btn-ghost" onClick={() => setShowLocationModal(false)}>{tx.locCancel}</button>
             </div>
           </div>
         </div>
@@ -4669,9 +4577,9 @@ export default function CreatePage() {
       {showListening && (
         <div role="dialog" aria-modal="true" aria-labelledby="cr-listen-title" style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(5,5,12,.72)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
           <div className="cr-card" style={{ width: '100%', maxWidth: 560, padding: 24 }}>
-            <div id="cr-listen-title" style={{ fontSize: 16, fontWeight: 600, color: '#F5F5FA', marginBottom: 6 }}>Designer AI nak tanya sikit dulu</div>
+            <div id="cr-listen-title" style={{ fontSize: 16, fontWeight: 600, color: '#F5F5FA', marginBottom: 6 }}>{tx.listenTitle}</div>
             <div style={{ fontSize: 13, color: '#86869A', marginBottom: 16 }}>
-              Cerita anda masih pendek. Jawab yang anda boleh — fakta ini sahaja yang akan muncul di website. Yang kosong tidak akan direka-reka.
+              {tx.listenBody}
             </div>
             {listenQuestions.map((q, i) => (
               <label key={i} style={{ display: 'block', marginBottom: 12 }}>
@@ -4687,7 +4595,7 @@ export default function CreatePage() {
             ))}
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 8 }}>
               <button type="button" className="cr-btn cr-btn-ghost" onClick={() => { setShowListening(false); void handleGenerate({ skipListening: true }); }}>
-                Teruskan tanpa jawab
+                {tx.listenSkip}
               </button>
               <button
                 type="button"
@@ -4704,7 +4612,7 @@ export default function CreatePage() {
                   void handleGenerate({ skipListening: true, descriptionOverride: merged })
                 }}
               >
-                Teruskan
+                {tx.continue}
               </button>
             </div>
           </div>

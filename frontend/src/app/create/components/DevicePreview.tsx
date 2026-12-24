@@ -11,6 +11,30 @@ import { Monitor, Tablet, Smartphone, RotateCw } from 'lucide-react'
 interface DevicePreviewProps {
   htmlContent: string
   title?: string
+  /** The create page's words for this component (lib/createText.ts). */
+  labels?: DevicePreviewLabels
+}
+
+export interface DevicePreviewLabels {
+  mobile: string
+  tablet: string
+  desktop: string
+  rotate: string
+  frameTitle: string
+  viewing: (device: string) => string
+  scrollHint: string
+  allDevices: string
+}
+
+const DEFAULT_LABELS: DevicePreviewLabels = {
+  mobile: 'Telefon',
+  tablet: 'Tablet',
+  desktop: 'Komputer',
+  rotate: 'Pusing',
+  frameTitle: 'Pratonton laman',
+  viewing: (device) => `Paparan ${device}`,
+  scrollHint: 'Tatal untuk melihat seluruh laman',
+  allDevices: 'Paparan pada semua peranti',
 }
 
 type DeviceType = 'mobile' | 'tablet' | 'desktop'
@@ -52,7 +76,7 @@ const DEVICE_CONFIGS: Record<DeviceType, DeviceConfig> = {
   }
 }
 
-export default function DevicePreview({ htmlContent, title = "Preview" }: DevicePreviewProps) {
+export default function DevicePreview({ htmlContent, title = "Pratonton", labels = DEFAULT_LABELS }: DevicePreviewProps) {
   const [device, setDevice] = useState<DeviceType>('desktop')
   const [orientation, setOrientation] = useState<Orientation>('portrait')
 
@@ -95,10 +119,10 @@ export default function DevicePreview({ htmlContent, title = "Preview" }: Device
                     color: isActive ? '#F5F5FA' : '#86869A',
                     boxShadow: isActive ? '0 0 12px rgba(79,61,255,.2), inset 0 1px 0 rgba(255,255,255,.04)' : 'none',
                   }}
-                  title={DEVICE_CONFIGS[deviceType].name}
+                  title={labels[deviceType]}
                 >
                   <DeviceIcon size={14} />
-                  <span className="hidden sm:inline">{DEVICE_CONFIGS[deviceType].name}</span>
+                  <span className="hidden sm:inline">{labels[deviceType]}</span>
                 </button>
               )
             })}
@@ -108,10 +132,10 @@ export default function DevicePreview({ htmlContent, title = "Preview" }: Device
               <button
                 onClick={toggleOrientation}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', borderRadius: 10, border: 0, cursor: 'pointer', background: 'rgba(255,255,255,.04)', color: '#86869A', fontSize: 13, fontFamily: "'Geist', sans-serif", transition: 'all 180ms' }}
-                title={`Rotate to ${orientation === 'portrait' ? 'landscape' : 'portrait'}`}
+                title={labels.rotate}
               >
                 <RotateCw size={14} />
-                <span className="hidden sm:inline">Rotate</span>
+                <span className="hidden sm:inline">{labels.rotate}</span>
               </button>
             )}
           </div>
@@ -143,7 +167,7 @@ export default function DevicePreview({ htmlContent, title = "Preview" }: Device
               <iframe
                 srcDoc={htmlContent}
                 style={{ width: width, height: height, border: 0, transform: 'scale(1)', transformOrigin: 'top left' }}
-                title="Device Preview"
+                title={labels.frameTitle}
                 sandbox="allow-same-origin allow-scripts allow-forms"
               />
             </div>
@@ -158,7 +182,7 @@ export default function DevicePreview({ htmlContent, title = "Preview" }: Device
             <iframe
               srcDoc={htmlContent}
               style={{ width: '100%', height: '100%', border: 0 }}
-              title="Desktop Preview"
+              title={labels.frameTitle}
               sandbox="allow-same-origin allow-scripts allow-forms"
             />
           </div>
@@ -169,11 +193,10 @@ export default function DevicePreview({ htmlContent, title = "Preview" }: Device
       <div style={{ background: '#0A0A14', padding: '12px 20px', borderTop: '1px solid rgba(255,255,255,.04)' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
           <span style={{ color: '#86869A' }}>
-            Viewing in <strong style={{ color: '#F5F5FA', textTransform: 'capitalize' }}>{device}</strong> mode
-            {canRotate && ` (${orientation})`}
+            {labels.viewing(labels[device])}
           </span>
           <span style={{ color: '#5A5A6E' }}>
-            Scroll to see full website
+            {labels.scrollHint}
           </span>
         </div>
       </div>
