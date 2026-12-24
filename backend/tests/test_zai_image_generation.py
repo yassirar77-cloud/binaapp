@@ -1079,3 +1079,23 @@ class TestAutofillMissingImages:
         assert image_urls == {}
         # Downstream has_images decision: no URLs → no-photo typography branch.
         assert autofill_service._ordered_prompt_image_urls(image_urls) == []
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limited_submit_waits_for_its_turn(zai_env, cloudinary_upload, monkeypatch):
+    """A boutique's seven photos were sent together; Z.ai answered 429 to
+    four of them, and after two retries (11s) those items went out without
+    a photo. The submit now keeps trying for about a minute."""
+    waits = ai_service_module.ZAI_IMAGE_RETRY_BACKOFF_SECONDS
+    assert len(waits) >= 5 and sum(waits) >= 60
+    monkeypatch.setenv("ZAI_IMAGE_ASYNC", "true")
+    monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_POLL_SECONDS", 0.0)
+    monkeypatch.setattr(ai_service_module, "ZAI_IMAGE_RETRY_BACKOFF_SECONDS", (0.0,) * len(waits))
+    fake = make_fake_async_client(
+        post_responses=[RATE_LIMIT_RESPONSE] * 4 + [ASYNC_SUBMITTED],
+        get_responses=[ASYNC_SUCCESS, FakeResponse(content=b"png-bytes")],
+    )
+    monkeypatch.setattr(ai_service_module.httpx, "AsyncClient", fake)
+    url = await AIService()._generate_image_zai("plain square hijab headscarf")
+    assert url == "https://res.cloudinary.com/demo/binaapp/generated.png"
+    assert len(fake.post_calls) == 5  # four refusals, then admitted

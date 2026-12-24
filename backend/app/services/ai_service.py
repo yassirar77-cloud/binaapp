@@ -4,6 +4,7 @@ Ensures real images and real content - NO placeholders allowed
 """
 
 import os
+import random
 import httpx
 import uuid
 import asyncio
@@ -152,7 +153,11 @@ ZAI_IMAGE_TIMEOUT_SECONDS = float(os.getenv("ZAI_IMAGE_TIMEOUT_SECONDS", "120"))
 # at a time. Requests are spaced by a small delay, 429s are retried with the
 # backoff below, and a build's Z.ai image time is bounded by the phase
 # budget — once spent, remaining images use the stock fallback.
-ZAI_IMAGE_RETRY_BACKOFF_SECONDS = (3.0, 8.0)  # waits before 429 retries (max 2)
+# Five waits, 66s in all. Two (11s) gave up on an image long before the one
+# ahead of it had finished: a boutique's seven photos were sent together,
+# Z.ai answered 429 to four of them, and those four items went out without
+# a photo while the build still had most of its image budget left.
+ZAI_IMAGE_RETRY_BACKOFF_SECONDS = (3.0, 8.0, 15.0, 20.0, 20.0)  # waits before 429 retries
 
 # Browser-like User-Agent for downloading the generated image from
 # mfile.z.ai — the CDN can filter/404 requests from default HTTP-client UAs
@@ -2408,7 +2413,9 @@ Format: Just the image description, no explanations."""
                 logger.warning(
                     f"🎨 Z.ai async image rate-limited (429) — retry {attempt + 1}/{len(backoffs)} in {backoffs[attempt]:.0f}s"
                 )
-                await asyncio.sleep(backoffs[attempt])
+                # A little apart, so the images that were refused together
+                # do not all come back in the same instant.
+                await asyncio.sleep(backoffs[attempt] * (0.8 + 0.2 * random.random()))
         if resp.status_code == 429:
             logger.error(f"🎨 Z.ai async image rate limit persisted — giving up: {resp.text[:200]}")
             return "failed", None
