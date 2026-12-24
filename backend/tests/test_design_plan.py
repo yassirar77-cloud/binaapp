@@ -316,3 +316,27 @@ def test_completeness_and_listening_questions():
     assert questions and any("hidangan" in q for q in questions)
     full = _brief(hours="10am-10pm", design_brief="Cerah")
     assert brief_completeness(full) >= 40
+
+
+def test_a_custom_direction_gets_the_look_it_names_not_its_anchors():
+    """A custom plan "built around the thread studio look" was built as
+    block: the anchor (the first candidate, there for the fields a custom
+    plan leaves out) is a library direction with a look of its own, and
+    that look won over the one the plan named."""
+    from app.services.sections.theme import variant_for
+
+    brief = _brief(freedom="designer", style="studio", vertical="clothing")
+    candidates = candidates_for(brief)
+    anchor_look = dd.look_of(candidates[0].key)
+    named = "thread" if anchor_look != "thread" else "orbit"
+    plan = parse_plan(_raw(direction="Kain Pagi", layout={"align": "left", "tone": "quiet", "surface": named}), brief, candidates)
+    assert plan.custom and plan.layout["surface"] == named
+    # ... and the page is drawn in it.
+    assert variant_for(plan.direction, "studio", plan.layout["surface"]) == named
+    # Names no look (or one that does not exist): the anchor's stands.
+    assert parse_plan(_raw(direction="Kain Pagi"), brief, candidates).layout["surface"] == anchor_look
+    unknown = parse_plan(_raw(direction="Kain Pagi", layout={"surface": "velvet"}), brief, candidates)
+    assert unknown.layout["surface"] == anchor_look
+    # A library direction keeps its own look whatever surface the plan names.
+    library = parse_plan(_raw(direction=candidates[0].key, layout={"surface": named}), brief, candidates)
+    assert not library.custom and library.layout["surface"] == anchor_look

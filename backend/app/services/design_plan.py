@@ -505,7 +505,7 @@ def build_plan_prompt(
     else:
         constraints.append("- Gaya design: Auto — pick freely among the candidates for the closest fit.")
     constraints.append(
-        "- Designer bebas: you MAY propose a custom direction outside the list when none fits; name it and give it a full palette/type/hero/signature."
+        "- Designer bebas: you MAY propose a custom direction outside the list when none fits; name it and give it a full palette/type/hero/signature; the look it is built on goes in layout.surface, which decides how the page is drawn."
         if brief.custom_direction_allowed else
         "- Ikut sistem: choose ONLY from the candidate list; keep the BinaApp house section order."
     )
@@ -791,7 +791,9 @@ LAYOUT_TONE = ("bold", "quiet")
 LAYOUT_SURFACE = ("soft", "outline", "editorial") + dd.LOOKS
 
 
-def _validate_layout(raw: Any, direction: dd.Direction, brief: PlanBrief, layout_notes: str, adjustments: List[str]) -> Dict[str, str]:
+def _validate_layout(
+    raw: Any, direction: dd.Direction, brief: PlanBrief, layout_notes: str, adjustments: List[str], custom: bool = False,
+) -> Dict[str, str]:
     """The three layout choices, each from a closed list. Anything missing
     or unknown falls back to what the direction itself implies, so a plan
     always carries a complete, renderable ``layout``."""
@@ -808,7 +810,12 @@ def _validate_layout(raw: Any, direction: dd.Direction, brief: PlanBrief, layout
         return value
 
     style = brief.style
-    surface = variant_for(direction.key, style, pick("surface", LAYOUT_SURFACE))
+    wanted = pick("surface", LAYOUT_SURFACE)
+    # A custom direction is not its anchor (the first candidate, there for
+    # the fields it leaves out): the look it names is the look it gets. A
+    # custom plan "built around the thread look" was built as block, the
+    # anchor's look.
+    surface = variant_for("" if custom and wanted else direction.key, style, wanted)
     align = align_for(surface, pick("align", LAYOUT_ALIGN), layout_notes or direction.layout_notes)
     tone = tone_for(surface, pick("tone", LAYOUT_TONE), style)
     return {"align": align, "tone": tone, "surface": surface}
@@ -931,7 +938,7 @@ def _plan_from_dict(
     if brief.theme_note:
         notes.append(brief.theme_note)
     quotes = _validate_brief_quotes(data.get("brief_quotes"), why, brief.design_brief, adjustments)
-    page_layout = _validate_layout(data.get("layout"), anchor, brief, layout, adjustments)
+    page_layout = _validate_layout(data.get("layout"), anchor, brief, layout, adjustments, custom=custom)
     return DesignPlan(
         direction=key,
         direction_name=name,
