@@ -43,8 +43,11 @@ const DEFAULT_LABELS = {
  * high-risk vendor calls at a glance.
  */
 export function LegalAIVendorTable({ rows, labels: l = DEFAULT_LABELS }: Props) {
+  // `relative` keeps the screen-reader labels inside the cells within this
+  // scrolling box. Without it they sat outside it and the whole privacy
+  // policy page scrolled sideways on a phone.
   return (
-    <div className="my-6 -mx-4 sm:mx-0 overflow-x-auto rounded-xl border border-ink-200 bg-white">
+    <div className="relative my-6 -mx-4 sm:mx-0 overflow-x-auto rounded-xl border border-ink-200 bg-white">
       <table className="min-w-full text-sm">
         <caption className="sr-only">{l.caption}</caption>
         <thead className="bg-ink-050 text-ink-700">
