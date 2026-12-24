@@ -340,7 +340,8 @@ async def start_website_generation(
     ] = None,
     language: Annotated[Literal["ms", "en"], Field(description="Site language: 'ms' Bahasa Malaysia, 'en' English")] = "ms",
     whatsapp_number: Annotated[Optional[str], Field(
-        max_length=30, description="The business's WhatsApp number, e.g. '60123456789'. Omit for no WhatsApp button.",
+        max_length=30, description="The business's WhatsApp number, e.g. '60123456789'. Omit when the merchant "
+                                   "gave none: with no number here or in the brief there is no WhatsApp button.",
     )] = None,
     subdomain: Annotated[Optional[str], Field(
         max_length=63,
@@ -391,6 +392,7 @@ async def start_website_generation(
     """Start generating a website draft from the brief. Uses the merchant's plan quota, so confirm
     with them first. Returns a job_id immediately; the draft takes a few minutes. Poll
     get_generation_status with the job_id. Nothing is public until publish_website is called."""
+    from app.services.story_contacts import whatsapp_from_story
     caller = _caller(ctx)
     items = [item.model_dump(exclude_none=True) for item in (menu_items or [])]
     social = social_media.model_dump(exclude_none=True) if social_media else None
@@ -423,7 +425,9 @@ async def start_website_generation(
         "design_style": design_style,
         "design_brief": design_brief,
         "features": {
-            "whatsapp": bool(whatsapp_number),
+            # A number the brief itself gives ("WhatsApp 012-…") is the
+            # merchant's too: the worker reads it when this field is empty.
+            "whatsapp": bool(whatsapp_number) or bool(whatsapp_from_story(description)),
             "googleMap": bool(address),
             "deliverySystem": False,
             "contactForm": False,

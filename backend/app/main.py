@@ -2098,6 +2098,18 @@ async def run_generation_task(
         if not _wa_raw and isinstance(delivery, dict):
             _wa_raw = delivery.get("phone")
         wa_digits = normalize_my_phone_digits(_wa_raw)
+        # The fields were left empty but the story gives the details
+        # ("Contact via WhatsApp 011-… or email …"): the page closed on
+        # "Email me to book" over no email, no number and no button.
+        from app.services.story_contacts import email_from_story, whatsapp_from_story
+        if whatsapp_enabled and not wa_digits:
+            wa_digits = whatsapp_from_story(description)
+            if wa_digits:
+                _wa_raw = wa_digits
+                logger.info("📱 WhatsApp number read from the story (the field was empty)")
+        story_email = email_from_story(description)
+        if story_email:
+            logger.info("✉️ Contact email read from the story")
         if whatsapp_enabled and not wa_digits:
             logger.warning(
                 "📵 WhatsApp requested but no usable number supplied "
@@ -2189,7 +2201,7 @@ async def run_generation_task(
             # is set, so the model was reading the address out of the prose.
             location_address=(address or "").strip(),
             include_ecommerce=False,
-            contact_email=None,
+            contact_email=story_email or None,
             # If user chose "none", do not pass any uploaded images through.
             uploaded_images=(images if (images and normalized_image_choice != "none") else []),
             color_mode=color_mode,
