@@ -121,7 +121,11 @@ def test_a_fishmongers_items_are_drawn_as_the_raw_goods():
     fish = next(s for s in isub.SUBJECTS if s.key == "fishmonger")
     kembung = isub.lock_prompt("item", fish, item="Ikan Kembung", context="kedai ikan segar")
     assert kembung.startswith("Indian mackerel, fresh whole raw fish") and "Kembung" not in kembung
-    assert "raw whole prawns" in isub.lock_prompt("item", fish, item="Udang Harimau")
+    prawns = isub.lock_prompt("item", fish, item="Udang Harimau")
+    assert "raw whole prawns" in prawns
+    # The colour is stated: "raw prawns" alone came back orange, the colour
+    # of a boiled prawn (kedaijer, 25 Dec 2026).
+    assert "grey-green" in prawns and "not orange" in prawns and "not pink" in prawns
     assert "raw whole squid" in isub.lock_prompt("item", fish, item="Sotong")
     assert "raw whole crabs" in isub.lock_prompt("item", fish, item="Ketam Bunga")
     # The second attempt is another picture, not the first one reworded.
@@ -200,7 +204,7 @@ async def test_the_fish_shop_build_asks_for_raw_fish_and_nothing_invented(servic
     # Hero + the four items that can be shown. "Set A" (x2), "Biasa",
     # "Special" and "Lain-lain" are not sent to the image model at all.
     assert made == 5 and len(prompts) == 5
-    assert prompts[0].startswith("fresh whole raw fish, prawns and squid laid out on crushed ice")
+    assert prompts[0].startswith("fresh whole raw fish, grey-green raw prawns and squid laid out on crushed ice")
     for prompt in prompts:
         assert "uncooked" in prompt and not COOKED_WORDS.search(prompt), prompt
         assert not re.search(r"\b(set a|biasa|special|lain-lain)\b", prompt, re.IGNORECASE), prompt

@@ -278,9 +278,85 @@ class HoursInfo:
         return {"is_24h": self.is_24h, "text": self.text, "source": self.source}
 
 
+# The merchant's own opening-hours sentence, read from the story.
+#
+# The create form has no hours field, so the story is the only place a
+# merchant can say when the shop is open, and the page showed hours only
+# from the field: "Buka setiap hari 7 pagi hingga 2 petang, tutup hari
+# Isnin" was on no page built from the form (kedaijer, 25 Dec 2026). The
+# sentence is copied, never interpreted: no time is converted, no day is
+# worked out. When the story is not plainly one statement of hours, nothing
+# is shown, as before.
+_MERIDIAN = r"(?:a\.?m\.?|p\.?m\.?|pagi|tengah\s?hari|petang|malam)"
+_CLOCK = rf"\d{{1,2}}(?:[:.]\d{{2}})?\s*{_MERIDIAN}|\d{{1,2}}[:.]\d{{2}}"
+_CLOCK_START = rf"(?:{_CLOCK}|\d{{1,2}})"
+_STORY_RANGE_RE = re.compile(
+    rf"(?<![\w.:]){_CLOCK_START}\s*(?:-|–|—|hingga|sampai|sehingga|ke|to|until|till)\s*(?:{_CLOCK})(?![\w:])",
+    re.IGNORECASE,
+)
+_OPEN_WORD_RE = re.compile(
+    r"\b(?:waktu\s+(?:operasi|perniagaan|buka)|masa\s+operasi|opening\s+hours|business\s+hours|operating\s+hours"
+    r"|(?:kami\s+|kedai\s+)?(?:di)?buka|beroperasi|(?:we\s+are\s+|we\s+)?open)\b[\s:]*(?:kami\s*[:\-]?\s*)?",
+    re.IGNORECASE,
+)
+#: What may follow the hours in the same sentence and still be about hours.
+_HOURS_TAIL_RE = re.compile(
+    r"\b(?:tutup|closed?|kecuali|except|cuti|rehat|setiap\s+hari|every\s*day|daily|hari|isnin|selasa|rabu|khamis|jumaat"
+    r"|sabtu|ahad|mon|tue|wed|thu|fri|sat|sun|public\s+holidays?|cuti\s+umum)",
+    re.IGNORECASE,
+)
+#: What may stand between the opening word and the first clock time: days
+#: and joining words only. "Buka cawangan kedua di Bangi ..." is not hours.
+_HOURS_LEAD_RE = re.compile(
+    r"(?:(?:dari|daripada|from|pada|at|on|jam|pukul|setiap|every|hari(?:-hari)?|day|daily|hingga|sampai|to|dan|and"
+    r"|isnin|selasa|rabu|khamis|jumaat|sabtu|ahad|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?s?"
+    r"|[-–—&,:])\s*)*",
+    re.IGNORECASE,
+)
+_STORY_HOURS_MAX = 90
+
+
+def hours_from_story(story: Optional[str]) -> Optional[str]:
+    """The opening hours as the merchant wrote them, or None.
+
+    Returns text only when exactly one sentence of the story has an opening
+    word ("buka", "waktu operasi", "open") followed by a clock range. Two
+    such sentences (weekday and weekend hours, say) are not merged or
+    chosen between: nothing is returned."""
+    found: List[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+|[\n\r]+|\s+[•·|]\s+", story or ""):
+        rest, span = "", None
+        for opener in _OPEN_WORD_RE.finditer(sentence):
+            rest = sentence[opener.end():].strip().rstrip(".!?").strip()
+            span = _STORY_RANGE_RE.search(rest)
+            if span and _HOURS_LEAD_RE.fullmatch(rest[:span.start()]):
+                break
+            span = None
+        if not span:
+            continue
+        # The merchant's words are kept as written, joining words included:
+        # the sentence is cut where it stops being about hours.
+        end = span.end()
+        pieces = re.split(r"(\s*[,;]\s*|\s+dan\s+|\s+and\s+)", rest[end:])
+        for i in range(0, len(pieces), 2):
+            clause = pieces[i].strip()
+            if clause and (not _HOURS_TAIL_RE.match(clause) or re.search(r"\bRM\s?\d", clause, re.IGNORECASE)):
+                break
+            end += len(pieces[i]) + (len(pieces[i + 1]) if i + 1 < len(pieces) else 0)
+        kept = rest[:end].strip().rstrip(",;").strip()
+        kept = re.sub(r"\s+(?:dan|and)$", "", kept, flags=re.IGNORECASE)
+        text = re.sub(r"^(?:(?:dari|daripada|from|pada|at|jam|pukul)\s+)+", "", kept, flags=re.IGNORECASE).strip()
+        if text:
+            found.append(text[0].upper() + text[1:])
+    if len(found) != 1 or len(found[0]) > _STORY_HOURS_MAX:
+        return None
+    return found[0]
+
+
 def normalize_hours(structured: Optional[str], story: Optional[str] = None, language: str = "ms") -> HoursInfo:
-    """The one hours value the page may show. A structured field wins; the
-    story can only contribute an explicit 24-hour claim."""
+    """The one hours value the page may show. A structured field wins. From
+    the story come an explicit 24-hour claim, or else the merchant's own
+    hours sentence when there is exactly one (``hours_from_story``)."""
     ms = not str(language or "ms").lower().startswith("en")
     label_24 = "Buka 24 jam" if ms else "Open 24 hours"
     structured = (structured or "").strip()
@@ -290,6 +366,9 @@ def normalize_hours(structured: Optional[str], story: Optional[str] = None, lang
         return HoursInfo(False, structured, "structured")
     if hours_are_24h(story):
         return HoursInfo(True, label_24, "story")
+    written = hours_from_story(story)
+    if written:
+        return HoursInfo(False, written, "story")
     return HoursInfo(False, None, "none")
 
 

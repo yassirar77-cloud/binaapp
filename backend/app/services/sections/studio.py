@@ -117,6 +117,16 @@ def has_wordmark(variant: str) -> bool:
     return is_studio(variant) and variant not in _NO_WORDMARK_LOOKS
 
 
+#: Looks whose framed hero photo is much taller than the hero's own 16:9
+#: crop, with the frame's shape. The photo is cropped to it (see
+#: ``image_intelligence.recrop``) so the subject stays in the frame.
+_HERO_FRAMES = {"slab": "3:4"}
+
+
+def hero_frame(variant: str) -> str:
+    return _HERO_FRAMES.get(str(variant or ""), "")
+
+
 def scripts_for(variant: str) -> str:
     """The scripts a studio look ends the page with: the studio script, and
     for the looks drawn in depth the one that feeds them the pointer and the
