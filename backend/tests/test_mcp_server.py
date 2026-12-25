@@ -36,6 +36,9 @@ DRAFT_ROW_ID = "da0afe91-f9ae-4eaa-ae84-ebd5b1118eab"
 # Harness
 # ---------------------------------------------------------------------------
 
+DRAFT_SITE_ID = "1f9e6b1f-bb83-4913-a6ce-c4abc11c9142"
+
+
 def _fake_api() -> FastAPI:
     """Stand-ins for the dashboard endpoints the tools call. Each records
     what it was sent and who the Bearer token says is asking."""
@@ -61,8 +64,14 @@ def _fake_api() -> FastAPI:
     @api.get("/api/v1/websites/{website_id}")
     async def get_site(website_id: str, request: Request):
         _record(request)
+        if website_id == DRAFT_SITE_ID:  # as the dashboard endpoint answers for a draft row
+            return {"id": website_id, "user_id": "user-1", "business_name": "Kedai Ikan Ujian Jeti",
+                    "html_content": "<html>" + "x" * 5000 + "</html>", "status": "draft",
+                    "subdomain": f"draft-{website_id}", "full_url": f"https://draft-{website_id}.binaapp.my",
+                    "site_domain": "binaapp.my", "published_at": None}
         return {"id": website_id, "user_id": "user-1", "business_name": "Kedai Kak Yah",
-                "html_content": "<html>" + "x" * 5000 + "</html>", "status": "published"}
+                "html_content": "<html>" + "x" * 5000 + "</html>", "status": "published",
+                "subdomain": "kedaikakyah", "full_url": "https://kedaikakyah.binaapp.my"}
 
     @api.post("/api/generate/start")
     async def start(request: Request):
@@ -502,6 +511,21 @@ class TestTools:
         site = mcp.tool("get_website", {"website_id": "site-1"})["website"]
         assert site["has_html"] is True
         assert "html_content" not in site and "user_id" not in site
+
+    def test_get_website_gives_a_draft_no_address(self, mcp):
+        # Live, 25 Dec 2026: a draft came back with
+        # full_url "https://draft-<id>.binaapp.my", which answers 404. A
+        # draft is not public; "draft-<id>" is only the row's placeholder.
+        site = mcp.tool("get_website", {"website_id": DRAFT_SITE_ID})["website"]
+        assert site["status"] == "draft"
+        assert site["full_url"] is None and site["subdomain"] is None
+        assert "draft-" not in str({k: v for k, v in site.items() if k != "publish_page_url"})
+        assert site["publish_page_url"] == f"https://www.binaapp.my/my-projects?publish={DRAFT_SITE_ID}"
+
+    def test_get_website_keeps_a_live_site_s_address(self, mcp):
+        site = mcp.tool("get_website", {"website_id": "site-1"})["website"]
+        assert site["full_url"] == "https://kedaikakyah.binaapp.my" and site["subdomain"] == "kedaikakyah"
+        assert "publish_page_url" not in site
 
     def test_start_generation_sends_the_create_page_body(self, mcp):
         result = mcp.tool("start_website_generation", {

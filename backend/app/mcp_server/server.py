@@ -252,7 +252,8 @@ async def get_website(
     website_id: Annotated[str, Field(description="Website id from list_websites")],
 ) -> Dict[str, Any]:
     """Details of one of the merchant's websites: name, URL, status, the brief it was generated
-    from and how many times it has been generated. The page HTML itself is not returned."""
+    from and how many times it has been generated. The page HTML itself is not returned. A draft
+    is not public and has no URL: it comes with a publish_page_url instead."""
     result = await backend.call(_caller(ctx), "GET", f"/api/v1/websites/{website_id}")
     if not result.ok:
         return result.failure()
@@ -260,6 +261,12 @@ async def get_website(
     html = site.pop("html_content", None)
     site.pop("user_id", None)
     site["has_html"] = bool(html)
+    # A draft's "draft-<id>" is a placeholder, not an address: nothing is
+    # served there. Give the page where the merchant can publish it instead.
+    if str(site.get("subdomain") or "").startswith("draft-"):
+        site["subdomain"] = None
+        site["full_url"] = None
+        site["publish_page_url"] = publish_page_url(str(site.get("id") or website_id))
     return {"ok": True, "website": site}
 
 
