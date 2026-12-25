@@ -2295,6 +2295,15 @@ async def update_website(
 
         logger.info(f"✅ Website updated: {website_id}")
 
+        # A price changed on the page must also change in the order cart,
+        # which reads the menu rows and not the page.
+        try:
+            from app.core.supabase import get_supabase_client
+            from app.services.menu_price_sync import sync_rows_from_page
+            sync_rows_from_page(get_supabase_client(), website_id, html_content)
+        except Exception as _sync_err:
+            logger.warning(f"🍽️ menu sync not run: {_sync_err}")
+
         # The merchant's own edit: measured in the background, never
         # changed, the operator told when it is broken.
         try:
