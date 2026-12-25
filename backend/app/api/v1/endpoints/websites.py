@@ -2317,24 +2317,76 @@ def _normalize_wa_digits(raw: str) -> str:
     return digits
 
 
+def _page_whatsapp_digits(html: str) -> str:
+    """The number the page's WhatsApp links point at now: the one most of
+    them use. Almost no row has its number in the `whatsapp_number` column
+    (179 of 181 published sites had none), so the page itself is the only
+    place the old number can be read from."""
+    found = [
+        _normalize_wa_digits(d)
+        for d in re.findall(r'(?:wa\.me/|[?&]phone=)\+?(\d{9,15})', html or "")
+    ]
+    if not found:
+        return ""
+    return max(set(found), key=found.count)
+
+
+# What a page puts between the digits of a number it shows: "017-611 9872".
+_PHONE_SEP = r"[ \-.\u00a0]?"
+
+
+def _swap_shown_number(html: str, old_digits: str, new_digits: str) -> str:
+    """Replace the old Malaysian number wherever the page shows or dials it,
+    in whatever form: "017-611 9872", "0176119872", "+60 17-611 9872",
+    tel:+60176119872. Only this one number is matched, digit for digit, so a
+    landline the merchant also gave is left alone."""
+    from app.services.contact_links import display_phone
+
+    national = old_digits[2:]
+    if not (old_digits.startswith("60") and new_digits.startswith("60") and len(national) >= 8):
+        return html
+    pattern = re.compile(
+        r"(?<![\d/=])(\+?60|0)" + _PHONE_SEP + _PHONE_SEP.join(re.escape(c) for c in national) + r"(?!\d)"
+    )
+
+    def swap(m: "re.Match") -> str:
+        text = m.group(0)
+        if text.startswith("+"):
+            return "+" + new_digits
+        if text.startswith("6"):
+            return new_digits
+        if re.search(r"\D", text):
+            return display_phone(new_digits)
+        return "0" + new_digits[2:]
+
+    return pattern.sub(swap, html)
+
+
 def _apply_whatsapp_number(html: str, new_digits: str, old_digits: str = "") -> str:
-    """Point every WhatsApp deep-link in `html` at `new_digits`.
+    """Point every WhatsApp deep-link in `html` at `new_digits`, and change
+    the number the page shows and dials with it.
 
     Pure, targeted string transform — NO AI, NO network. Rewrites wa.me and
-    api.whatsapp.com deep-links (preserving any ?text= suffix) and, when the old
-    number is known and long enough that a substring collision is implausible,
-    swaps it verbatim (display text / tel: links).
+    api.whatsapp.com deep-links (preserving any ?text= suffix), then swaps
+    the old number wherever else it stands (display text, tel: links, the
+    search-engine data). The old number is the stored one and, because that
+    column is nearly always empty, the one the page's own links used.
     """
     if not html:
         return html
+    olds = {d for d in (old_digits, _page_whatsapp_digits(html)) if d and d != new_digits}
     # wa.me/<digits> (optionally with a leading + / country prefix). \d+ stops at
     # the '?' so a "?text=..." prefill suffix is preserved.
     html = re.sub(r'(wa\.me/)\+?\d+', lambda m: m.group(1) + new_digits, html)
     # api.whatsapp.com/send?phone=<digits>  and  ...&phone=<digits>
     html = re.sub(r'([?&]phone=)\+?\d+', lambda m: m.group(1) + new_digits, html)
-    # Old number appearing verbatim elsewhere (display text, tel: links).
-    if old_digits and len(old_digits) >= 7 and old_digits != new_digits:
-        html = html.replace(old_digits, new_digits)
+    for old in sorted(olds):
+        # Long enough that a substring collision is implausible.
+        if len(old) < 7:
+            continue
+        # The whole number, never digits inside a longer one (an image version).
+        html = re.sub(r"(?<!\d)" + re.escape(old) + r"(?!\d)", new_digits, html)
+        html = _swap_shown_number(html, old, new_digits)
     return html
 
 
