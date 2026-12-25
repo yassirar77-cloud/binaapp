@@ -37,8 +37,7 @@ const features: Record<string, string[]> = {
     '1 website',
     '20 menu items',
     'Imej AI percuma',
-    'Butang pesanan WhatsApp',
-    '1 delivery zone + troli pesanan'
+    'Butang pesanan WhatsApp'
   ],
   basic: [
     '5 websites',

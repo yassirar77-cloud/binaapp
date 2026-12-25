@@ -304,7 +304,7 @@ export const SEO_PAGES: SeoPage[] = [
         // it appears only when Delivery was switched on for the site, and
         // its orders are saved to the Pesanan dashboard.
         title: 'Troli untuk pesanan Delivery',
-        body: 'Hidupkan ciri Delivery semasa membina website dan tetapkan zon penghantaran di papan pemuka. Pelanggan kemudian memilih beberapa item dalam troli, jumlah dikira secara automatik, dan pesanan masuk ke halaman Pesanan anda, bukan ke WhatsApp.',
+        body: 'Dengan pelan Bisnes, hidupkan ciri Delivery semasa membina website dan tetapkan zon penghantaran di papan pemuka. Pelanggan kemudian memilih beberapa item dalam troli, jumlah dikira secara automatik, dan pesanan masuk ke halaman Pesanan anda, bukan ke WhatsApp.',
       },
       {
         title: 'QR "imbas untuk pesan"',
@@ -331,7 +331,7 @@ export const SEO_PAGES: SeoPage[] = [
       },
       {
         q: 'Bagaimana dengan penghantaran?',
-        a: 'Pelan Permulaan merangkumi satu zon penghantaran dengan troli pesanan apabila ciri Delivery dihidupkan. Pelan Bisnes (RM 49 sebulan) memberi zon tanpa had, rider anda sendiri dan penjejakan GPS.',
+        a: 'Pada pelan Permulaan, pelanggan memesan melalui WhatsApp. Butang Pesan Delivery dengan troli pesanan datang dengan pelan Bisnes (RM 49 sebulan), bersama zon penghantaran, rider anda sendiri dan penjejakan GPS.',
       },
     ],
   },
