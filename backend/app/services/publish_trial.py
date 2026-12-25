@@ -98,6 +98,23 @@ def trial_summary(row: Optional[Dict[str, Any]], now: Optional[datetime] = None)
     }
 
 
+#: A second email ("we fixed it") goes only to someone whose offer is still
+#: unused, and not within this many days of the last email to them.
+FOLLOW_UP_GAP_DAYS = 2
+
+
+def follow_up_allowed(row: Optional[Dict[str, Any]], now: Optional[datetime] = None) -> bool:
+    """True when the "we fixed it" email may go to this trial's owner: the
+    offer is open and unused (a lapsed one is renewed by the send), and
+    they were not emailed in the last FOLLOW_UP_GAP_DAYS. Someone whose
+    trial is running or over is left alone."""
+    now = now or _now()
+    if trial_state(row, now) not in ("offered", "lapsed"):
+        return False
+    emailed_at = _parse((row or {}).get("emailed_at"))
+    return emailed_at is None or now - emailed_at >= timedelta(days=FOLLOW_UP_GAP_DAYS)
+
+
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
@@ -171,6 +188,22 @@ async def grant_publish_trial(user_id: str, granted_by: Optional[str], days: int
     if not row:
         raise RuntimeError("grant not readable after insert")
     return row
+
+
+async def renew_publish_trial_offer(user_id: str) -> Optional[Dict[str, Any]]:
+    """Give an unused offer a fresh OFFER_VALID_DAYS from now, so the date in
+    a follow-up email is a real one. A trial that has started is not
+    touched. Returns the row as it now stands."""
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.patch(
+            _TABLE_URL,
+            headers={**_headers(), "Prefer": "return=minimal"},
+            params={"user_id": f"eq.{user_id}", "started_at": "is.null"},
+            json={"offer_expires_at": _iso(_now() + timedelta(days=OFFER_VALID_DAYS))},
+        )
+    if resp.status_code not in (200, 204):
+        raise RuntimeError(f"renew failed: {resp.status_code} {resp.text[:200]}")
+    return await get_publish_trial(user_id)
 
 
 async def mark_trial_emailed(user_id: str, error: Optional[str] = None) -> None:
@@ -273,6 +306,84 @@ def build_trial_email(name: Optional[str], has_draft: bool) -> Tuple[str, str, s
         f"{TRIAL_DAYS} hari bermula pada hari anda terbitkan laman web. Selepas itu, teruskan dengan "
         f"pelan Starter hanya RM5/bulan. Tawaran ini sah selama {OFFER_VALID_DAYS} hari.\n\n"
         "Ada soalan? Balas sahaja emel ini.\n\nSalam,\nPasukan BinaApp\n"
+    )
+    return subject, html, text
+
+
+# ---------------------------------------------------------------------------
+# Follow-up ("we fixed it")
+# ---------------------------------------------------------------------------
+
+def build_fixed_email(
+    name: Optional[str], has_draft: bool, trial_days: Optional[int] = None, offer_ends: Optional[datetime] = None
+) -> Tuple[str, str, str]:
+    """(subject, html, text) in Bahasa Malaysia, for someone who signed up,
+    was offered the trial and built or published nothing.
+
+    17-20 Dec 2026: seventeen people signed up and none started a build.
+    The create page was seven sections long and its Generate button stayed
+    grey, with no word of why, until two fields were filled; the offer
+    email of 22 Dec sent them back to that same page. The page was
+    rebuilt on 24 Dec. This says so, and that the offer still stands.
+
+    It says only what is true of the product: no build time, and the
+    number of free days and the last day of the offer are the row's own.
+    """
+    raw_first = (name or "").strip().split(" ")[0] if (name or "").strip() else ""
+    first = escape(raw_first)
+    hello = f"Hai {first}," if first else "Hai,"
+    hello_text = f"Hai {raw_first}," if raw_first else "Hai,"
+    days = int(trial_days or TRIAL_DAYS)
+    if has_draft:
+        link = f"{_site_url()}/my-projects"
+        action = "Terbitkan laman web anda"
+        step = "Draf laman web anda masih ada. Buka <b>Projek Saya</b> dan tekan <b>Terbitkan ke subdomain</b>."
+        step_text = "Draf laman web anda masih ada. Buka Projek Saya dan tekan Terbitkan ke subdomain."
+    else:
+        link = f"{_site_url()}/create"
+        action = "Bina laman web saya"
+        step = ("Sekarang anda hanya isi tiga perkara: <b>nama kedai</b>, <b>cerita ringkas kedai</b> dan "
+                "<b>nombor WhatsApp</b>. Kemudian tekan satu butang.")
+        step_text = ("Sekarang anda hanya isi tiga perkara: nama kedai, cerita ringkas kedai dan "
+                     "nombor WhatsApp. Kemudian tekan satu butang.")
+    until = f" Tawaran ini sah hingga {_date_ms(offer_ends)}." if offer_ends else ""
+    subject = "Maaf atas masalah teknikal. Kami sudah baiki, dan laman web percuma anda masih menunggu"
+    html = f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="margin:0;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#1f2937;line-height:1.6">
+  <div style="max-width:560px;margin:0 auto;padding:24px 16px">
+    <div style="background:#ea580c;color:#fff;padding:20px 24px;border-radius:12px 12px 0 0">
+      <div style="font-size:20px;font-weight:bold">Kami sudah baiki. Jom cuba sekali lagi</div>
+    </div>
+    <div style="background:#fff;padding:24px;border-radius:0 0 12px 12px">
+      <p>{hello}</p>
+      <p>Terima kasih kerana mendaftar dengan BinaApp. Kami minta maaf: semasa anda mendaftar,
+      halaman untuk membina laman web kami ada masalah teknikal dan sukar digunakan.</p>
+      <p><b>Kami sudah baiki.</b> {step}</p>
+      <p>Sebagai tanda maaf, akaun anda dibuka untuk <b>satu laman web percuma</b>: bina, kemudian
+      terbitkan di alamat sendiri (contoh: <i>kedaianda.binaapp.my</i>) selama
+      <b>{days} hari tanpa bayaran</b>.</p>
+      <p style="text-align:center;margin:28px 0">
+        <a href="{link}" style="background:#16a34a;color:#fff;text-decoration:none;padding:14px 28px;border-radius:8px;font-weight:bold;display:inline-block">{action}</a>
+      </p>
+      <p style="color:#6b7280;font-size:14px">{days} hari bermula pada hari anda terbitkan laman web.
+      Selepas itu, teruskan dengan pelan Permulaan RM5/bulan jika mahu laman web anda kekal live.{until}</p>
+      <p>Masih ada masalah? Balas sahaja emel ini dan beritahu kami.</p>
+      <p>Salam,<br>Pasukan BinaApp</p>
+    </div>
+  </div>
+</body></html>"""
+    text = (
+        f"{hello_text}\n\n"
+        "Terima kasih kerana mendaftar dengan BinaApp. Kami minta maaf: semasa anda mendaftar, halaman "
+        "untuk membina laman web kami ada masalah teknikal dan sukar digunakan.\n\n"
+        f"Kami sudah baiki. {step_text}\n\n"
+        "Sebagai tanda maaf, akaun anda dibuka untuk satu laman web percuma: bina, kemudian terbitkan "
+        f"di alamat sendiri (contoh: kedaianda.binaapp.my) selama {days} hari tanpa bayaran.\n\n"
+        f"{action}: {link}\n\n"
+        f"{days} hari bermula pada hari anda terbitkan laman web. Selepas itu, teruskan dengan pelan "
+        f"Permulaan RM5/bulan jika mahu laman web anda kekal live.{until}\n\n"
+        "Masih ada masalah? Balas sahaja emel ini dan beritahu kami.\n\nSalam,\nPasukan BinaApp\n"
     )
     return subject, html, text
 

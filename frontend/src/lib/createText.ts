@@ -248,7 +248,9 @@ const ms = {
   featWhatsappSub: 'Pesanan terus ke WhatsApp',
   featMapSub: 'Lokasi dan arah ke kedai',
   featDelivery: 'Penghantaran',
-  featDeliverySub: 'Penghantaran sendiri',
+  // The "Pesan Delivery" button is served only on the plans sold with
+  // delivery (backend: can_use_delivery), so the switch says which.
+  featDeliverySub: 'Untuk pelan Bisnes (RM49/bulan)',
   featBooking: 'Borang tempahan',
   featBookingSub: 'Tempahan atau janji temu',
   featSocial: 'Media sosial',
@@ -728,7 +730,7 @@ const en: CreateText = {
   featWhatsappSub: 'Orders go straight to WhatsApp',
   featMapSub: 'Location and directions to the shop',
   featDelivery: 'Delivery',
-  featDeliverySub: 'Your own delivery',
+  featDeliverySub: 'For the Bisnes plan (RM49/month)',
   featBooking: 'Booking form',
   featBookingSub: 'Bookings or reservations',
   featSocial: 'Social media',

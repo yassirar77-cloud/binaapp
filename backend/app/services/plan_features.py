@@ -27,11 +27,9 @@ _SVC_HEADERS = {
 }
 
 
-async def get_plan_features(user_id: str) -> Optional[Dict[str, Any]]:
-    """
-    Return the user's active subscription_plans.features dict, or None on
-    error. The dict may be empty for legacy plans that haven't been backfilled.
-    """
+async def _active_plan(user_id: str) -> Optional[Dict[str, Any]]:
+    """The user's active subscription as ``{"tier", "plan_name", "features"}``,
+    or None when they have none or the lookup failed."""
     try:
         url = f"{settings.SUPABASE_URL}/rest/v1/subscriptions"
         # A plan that has just run out is in its grace period: the merchant
@@ -56,10 +54,91 @@ async def get_plan_features(user_id: str) -> Optional[Dict[str, Any]]:
         if not rows:
             return None
         sp = rows[0].get("subscription_plans") or {}
-        return sp.get("features") or {}
+        return {
+            "tier": rows[0].get("tier"),
+            "plan_name": sp.get("plan_name"),
+            "features": sp.get("features") or {},
+        }
     except Exception as e:
         logger.error(f"[plan_features] lookup failed for {user_id}: {e}")
         return None
+
+
+async def get_plan_features(user_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Return the user's active subscription_plans.features dict, or None on
+    error. The dict may be empty for legacy plans that haven't been backfilled.
+    """
+    plan = await _active_plan(user_id)
+    return None if plan is None else plan["features"]
+
+
+#: The plans sold with the delivery ordering system: Bisnes (RM49, "pro"),
+#: and Asas (RM29, "basic"), no longer sold but still honoured for those who
+#: have it. Permulaan (RM5, "starter") is sold with WhatsApp ordering only.
+DELIVERY_PLANS = ("pro", "basic")
+#: A plan row may say so itself in its features; that wins over the names.
+DELIVERY_FEATURE_KEY = "can_use_delivery"
+
+
+def plan_includes_delivery(plan: Optional[Dict[str, Any]]) -> bool:
+    """Whether a plan (as ``_active_plan`` returns it) has delivery ordering."""
+    if not plan:
+        return False
+    features = plan.get("features") or {}
+    if DELIVERY_FEATURE_KEY in features:
+        return bool(features[DELIVERY_FEATURE_KEY])
+    name = str(plan.get("plan_name") or plan.get("tier") or "").strip().lower()
+    return name in DELIVERY_PLANS
+
+
+async def can_use_delivery(user_id: str) -> bool:
+    """
+    True if the user's plan includes the delivery ordering system, which
+    puts the "Pesan Delivery" button on their site. Admin (founder)
+    accounts always pass. Fails closed, as the publish gate does.
+
+    Live test, 25 Dec 2026 (nasi-lemak-mak-jah): a new RM5 account switched
+    delivery on in the create form and its site got the button. That plan
+    has no riders and no order dashboard, the site had no delivery zone, and
+    every customer who tapped the button was refused at checkout.
+    """
+    if await _is_admin_user(user_id):
+        return True
+    return plan_includes_delivery(await _active_plan(user_id))
+
+
+#: Sites that had a working delivery zone before delivery became a Bisnes
+#: feature keep their button, whatever the owner's plan: nobody loses
+#: something that was working for them. Malaysia time.
+DELIVERY_KEPT_FOR_ZONES_BEFORE = "2026-12-26T00:00:00+08:00"
+
+
+async def site_keeps_delivery(website_id: str) -> bool:
+    """True if this site had an active delivery zone before the cut-off
+    (DELIVERY_KEPT_FOR_ZONES_BEFORE). Fails closed."""
+    if not website_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/delivery_zones",
+                headers=_SVC_HEADERS,
+                params={
+                    "website_id": f"eq.{website_id}",
+                    "active": "is.true",
+                    "created_at": f"lt.{DELIVERY_KEPT_FOR_ZONES_BEFORE}",
+                    "select": "id",
+                    "limit": "1",
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning(f"[plan_features] zone lookup non-200 for {website_id}: {resp.status_code}")
+            return False
+        return bool(resp.json())
+    except Exception as e:
+        logger.warning(f"[plan_features] zone lookup failed for {website_id}: {e}")
+        return False
 
 
 async def _is_admin_user(user_id: str) -> bool:

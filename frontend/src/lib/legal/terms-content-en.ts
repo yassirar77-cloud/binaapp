@@ -5,7 +5,9 @@
  * authoritative version. In case of any conflict, BM prevails — see
  * section 24 (`prevailingLanguage`).
  *
- * Effective: 21 October 2026. Supersedes v3.0 (21 May 2026), v2.0
+ * v3.2 effective 1 February 2027 (the Starter plan no longer lists a
+ * delivery zone; announced 25 December 2026, 30 days' notice under section
+ * 22). Supersedes v3.1 (21 October 2026), v3.0 (21 May 2026), v2.0
  * (31 January 2025) and v1.0.
  *
  * This file reuses the `TermsOfService` type and all sub-types from
@@ -20,9 +22,9 @@
 import type { TermsOfService } from './terms-content-bm';
 
 export const termsEN: TermsOfService = {
-  version: '3.1',
-  effectiveDate: '21 October 2026',
-  lastUpdated: '3 December 2026',
+  version: '3.2',
+  effectiveDate: '1 February 2027',
+  lastUpdated: '25 December 2026',
   estimatedReadingMinutes: 49,
 
   executiveSummary: {
@@ -272,7 +274,8 @@ When the quota reaches the limit, the related feature will be **blocked**. You h
             '20 menu items (per website)',
             '3 AI hero images / month',
             '10 AI menu images / month',
-            '1 delivery zone',
+            'Ordering through the WhatsApp button',
+            'Delivery system (the "Pesan Delivery" button and order cart) not included: Pro plan only',
             '0 rider slots (addon required)',
             'Email support (48-72 hour response during business hours)',
           ],
@@ -1577,15 +1580,24 @@ This acceptance remains in force until your account is terminated or the Terms a
 
 Each version update is listed with version number, date, and a summary of material changes. Minor changes such as grammar corrections or text clarifications are not listed individually.
 
-**Current version:** v3.1 (effective 21 October 2026)
+**Current version:** v3.2 (effective 1 February 2027; announced 25 December 2026). Until 1 February 2027, v3.1 continues to apply to subscribers who subscribed before 25 December 2026.
 
-**Previous version:** v3.0 (21 May 2026)
+**Previous versions:** v3.1 (21 October 2026), v3.0 (21 May 2026)
 
 **Previous versions can be requested** by contacting admin@binaapp.my if you wish to review earlier versions.`,
     },
   ],
 
   changelog: [
+    {
+      version: '3.2',
+      date: '1 February 2027',
+      changes: [
+        'MATERIAL — The Starter plan (RM 5/month) no longer lists "1 delivery zone". Orders on the Starter plan are placed through the WhatsApp button; the delivery system (the "Pesan Delivery" button, order cart, riders and GPS tracking) is provided in the Pro plan (section 4);',
+        'A website that had an active delivery zone before 26 December 2026 keeps its "Pesan Delivery" button for as long as its subscription is active;',
+        'Announced on 25 December 2026 with 30 days\' notice under section 22. Existing subscribers may cancel their subscription without penalty before 1 February 2027.',
+      ],
+    },
     {
       version: '3.1',
       date: '21 October 2026',
