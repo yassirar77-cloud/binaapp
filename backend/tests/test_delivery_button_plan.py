@@ -111,7 +111,7 @@ def test_wants_delivery_reads_the_saved_page():
 
 # --- the whole serving path -------------------------------------------------------
 
-def _serve(page, allowed):
+def _serve(page, allowed, kept=False):
     mw._website_lookup_cache.clear()
     row = {"id": WEBSITE_ID, "user_id": OWNER, "name": "Nasi Lemak Mak Jah"}
 
@@ -128,6 +128,7 @@ def _serve(page, allowed):
          patch.object(mw, "_check_website_lock", AsyncMock(return_value=False)), \
          patch.object(mw, "can_publish_subdomain", AsyncMock(return_value=True)), \
          patch.object(mw, "can_use_delivery", plan_check), \
+         patch.object(mw, "site_keeps_delivery", AsyncMock(return_value=kept)), \
          patch.object(mw, "_fetch_html_from_storage", AsyncMock(return_value=page)):
         resp = asyncio.run(mw.subdomain_middleware(request, call_next))
     return resp.body.decode("utf-8"), plan_check
@@ -150,3 +151,60 @@ def test_a_site_without_delivery_costs_no_plan_lookup():
     body, plan_check = _serve(PLAIN, allowed=False)
     assert BUTTON not in body
     plan_check.assert_not_awaited()
+
+
+# --- sites whose delivery was already working ---------------------------------------
+
+def test_a_site_that_already_had_a_zone_keeps_its_button():
+    body, _ = _serve(WITH_DELIVERY, allowed=False, kept=True)
+    assert body.count(BUTTON) == 1 and "Pesan Delivery" in body
+
+
+class _Zones:
+    def __init__(self, status, rows):
+        self.status_code, self._rows, self.params = status, rows, None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get(self, url, **kwargs):
+        assert url.endswith("/rest/v1/delivery_zones")
+        self.params = kwargs["params"]
+        return self
+
+    def json(self):
+        return self._rows
+
+
+def _kept(status=200, rows=()):
+    client = _Zones(status, list(rows))
+    with patch.object(plan_features.httpx, "AsyncClient", lambda **kw: client):
+        return asyncio.run(plan_features.site_keeps_delivery(WEBSITE_ID)), client
+
+
+def test_an_active_zone_from_before_the_change_keeps_delivery():
+    kept, client = _kept(rows=[{"id": "z1"}])
+    assert kept is True
+    assert client.params["website_id"] == f"eq.{WEBSITE_ID}"
+    assert client.params["active"] == "is.true"
+    assert client.params["created_at"] == f"lt.{plan_features.DELIVERY_KEPT_FOR_ZONES_BEFORE}"
+
+
+def test_no_zone_or_a_failed_lookup_keeps_nothing():
+    assert _kept(rows=[])[0] is False
+    assert _kept(status=500, rows=[{"id": "z1"}])[0] is False
+    assert asyncio.run(plan_features.site_keeps_delivery("")) is False
+
+
+def test_the_billing_page_does_not_promise_permulaan_a_delivery_zone():
+    import inspect
+
+    from app.api.v1.endpoints import subscription
+
+    source = inspect.getsource(subscription)
+    starter = source[source.index('"starter": ['):source.index('"basic": [')]
+    assert "zon penghantaran" not in starter and "troli" not in starter
+    assert "Butang pesanan WhatsApp" in starter

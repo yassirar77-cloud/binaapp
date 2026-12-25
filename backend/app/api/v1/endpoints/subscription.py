@@ -145,7 +145,6 @@ async def get_subscription_plans():
                 "20 item menu",
                 "Imej AI percuma",
                 "Butang pesanan WhatsApp",
-                "1 zon penghantaran + troli pesanan",
                 "Subdomain percuma",
                 "Sokongan e-mel"
             ],

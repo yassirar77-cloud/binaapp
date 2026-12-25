@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { CREATE_TEXT } from './createText'
 
 const seoPages = readFileSync(join(__dirname, 'landing', 'seoPages.ts'), 'utf8')
+const upgradeModal = readFileSync(join(__dirname, '..', 'components', 'UpgradeModal.tsx'), 'utf8')
 
 describe('what the site says about delivery and plans', () => {
   it('names the plan on the create page delivery switch, in both languages', () => {
@@ -30,6 +31,12 @@ describe('what the site says about delivery and plans', () => {
       (s) => /Permulaan/.test(s) && /(zon penghantaran|troli)/i.test(s) && !/Bisnes/.test(s),
     )
     expect(wrong).toEqual([])
+  })
+
+  it('does not list a delivery zone under Starter in the upgrade pop-up', () => {
+    const starter = upgradeModal.slice(upgradeModal.indexOf('starter: ['), upgradeModal.indexOf('basic: ['))
+    expect(starter).toMatch(/Butang pesanan WhatsApp/)
+    expect(starter).not.toMatch(/delivery zone|zon penghantaran|troli/i)
   })
 
   it('says where delivery ordering comes from', () => {

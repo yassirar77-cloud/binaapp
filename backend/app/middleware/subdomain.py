@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from app.core.config import settings
 from app.services.delivery_markers import has_delivery_markers
-from app.services.plan_features import can_publish_subdomain, can_use_delivery
+from app.services.plan_features import can_publish_subdomain, can_use_delivery, site_keeps_delivery
 from app.services.site_domains import (
     default_site_domain,
     resolve_site_domain,
@@ -1437,6 +1437,9 @@ async def subdomain_middleware(request: Request, call_next):
             delivery_allowed = True
             if owner_id and _wants_delivery(html_content):
                 delivery_allowed = await can_use_delivery(owner_id)
+                if not delivery_allowed:
+                    # A site whose delivery was already working keeps it.
+                    delivery_allowed = await site_keeps_delivery(website_id)
                 if not delivery_allowed:
                     logger.info(f"[Subdomain] {subdomain}: delivery is not in the owner's plan, button left out")
             html_content = _inject_widgets(

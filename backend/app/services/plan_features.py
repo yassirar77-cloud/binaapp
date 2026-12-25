@@ -108,6 +108,39 @@ async def can_use_delivery(user_id: str) -> bool:
     return plan_includes_delivery(await _active_plan(user_id))
 
 
+#: Sites that had a working delivery zone before delivery became a Bisnes
+#: feature keep their button, whatever the owner's plan: nobody loses
+#: something that was working for them. Malaysia time.
+DELIVERY_KEPT_FOR_ZONES_BEFORE = "2026-12-26T00:00:00+08:00"
+
+
+async def site_keeps_delivery(website_id: str) -> bool:
+    """True if this site had an active delivery zone before the cut-off
+    (DELIVERY_KEPT_FOR_ZONES_BEFORE). Fails closed."""
+    if not website_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(
+                f"{settings.SUPABASE_URL}/rest/v1/delivery_zones",
+                headers=_SVC_HEADERS,
+                params={
+                    "website_id": f"eq.{website_id}",
+                    "active": "is.true",
+                    "created_at": f"lt.{DELIVERY_KEPT_FOR_ZONES_BEFORE}",
+                    "select": "id",
+                    "limit": "1",
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning(f"[plan_features] zone lookup non-200 for {website_id}: {resp.status_code}")
+            return False
+        return bool(resp.json())
+    except Exception as e:
+        logger.warning(f"[plan_features] zone lookup failed for {website_id}: {e}")
+        return False
+
+
 async def _is_admin_user(user_id: str) -> bool:
     """Check public.users.role == 'admin'. Fails closed (False) on error."""
     try:
