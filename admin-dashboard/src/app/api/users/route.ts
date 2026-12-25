@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
+import { requireFounder } from '@/lib/require-founder'
+import { safeSearch } from '@/lib/search'
+
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
     const { searchParams } = new URL(request.url)
-    const search = searchParams.get('search') || ''
+    const search = safeSearch(searchParams.get('search') || '')
     const plan = searchParams.get('plan') || ''
     const sort = searchParams.get('sort') || 'newest'
     const page = parseInt(searchParams.get('page') || '1')
@@ -46,12 +51,16 @@ export async function GET(request: NextRequest) {
       // Query subscriptions separately (user_id column references auth.users)
       const { data: subscriptions, error: subError } = await supabaseAdmin
         .from('subscriptions')
-        .select('user_id, tier, status')
+        .select('user_id, tier, status, current_period_end')
         .in('user_id', userIds)
+        // Oldest first, so that for someone with more than one row the
+        // newest period is the one left in the map; an active row wins.
+        .order('current_period_end', { ascending: true, nullsFirst: true })
 
       console.log('[Users] subscriptions:', subscriptions?.length, 'error:', subError?.message)
 
       for (const s of subscriptions ?? []) {
+        if (subMap[s.user_id]?.status === 'active' && s.status !== 'active') continue
         subMap[s.user_id] = { tier: s.tier, status: s.status }
       }
 

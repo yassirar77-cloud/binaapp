@@ -9,19 +9,18 @@ import {
   sumPayments,
 } from '@/lib/revenue'
 
+import { requireFounder } from '@/lib/require-founder'
+import { mytStartOfDay, mytStartOfMonth, mytStartOfWeek } from '@/lib/myt'
+
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
-    const now = new Date()
-    const startOfDay = now.toISOString().split('T')[0] + 'T00:00:00.000Z'
-    const startOfWeek = (() => {
-      const d = new Date()
-      const day = d.getDay()
-      const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-      return new Date(d.setDate(diff)).toISOString().split('T')[0] + 'T00:00:00.000Z'
-    })()
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+    const startOfDay = mytStartOfDay()
+    const startOfWeek = mytStartOfWeek()
+    const startOfMonth = mytStartOfMonth()
 
     // Query payments table (replaces non-existent transactions table)
     // Also query addon_purchases for complete revenue

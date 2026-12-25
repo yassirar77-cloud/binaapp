@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { StatCard, Card, LoadingSpinner } from '@/components/ui/Card'
@@ -33,12 +34,10 @@ export function HomePage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [statsRes, chartsRes] = await Promise.all([
-        fetch('/api/stats'),
-        fetch('/api/stats/charts'),
+      const [statsData, chartsData] = await Promise.all([
+        adminFetch('/api/stats'),
+        adminFetch('/api/stats/charts'),
       ])
-      const statsData = await statsRes.json()
-      const chartsData = await chartsRes.json()
       setStats(statsData)
       setCharts(chartsData)
     } catch (err) {

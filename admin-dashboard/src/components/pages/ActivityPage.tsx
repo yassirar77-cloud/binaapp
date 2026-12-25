@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import toast from 'react-hot-toast'
 import { Card, LoadingSpinner, EmptyState } from '@/components/ui/Card'
@@ -31,8 +32,7 @@ export function ActivityPage() {
 
   const fetchActivities = useCallback(async () => {
     try {
-      const res = await fetch('/api/activity')
-      const data = await res.json()
+      const data = await adminFetch('/api/activity')
       setActivities(data.activities ?? [])
     } catch (err) {
       console.error('Failed to fetch activities:', err)

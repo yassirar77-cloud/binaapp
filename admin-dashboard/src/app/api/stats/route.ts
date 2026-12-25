@@ -2,19 +2,18 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { PAID_ADDON_STATUSES, PAID_PAYMENT_STATUSES, sumAddons, sumPayments } from '@/lib/revenue'
 
+import { requireFounder } from '@/lib/require-founder'
+import { mytStartOfDay, mytStartOfMonth, mytStartOfWeek } from '@/lib/myt'
+
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
-    const now = new Date()
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
-    const startOfWeek = (() => {
-      const d = new Date()
-      const day = d.getDay()
-      const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-      return new Date(d.setDate(diff)).toISOString().split('T')[0] + 'T00:00:00.000Z'
-    })()
-    const startOfDay = now.toISOString().split('T')[0] + 'T00:00:00.000Z'
+    const startOfMonth = mytStartOfMonth()
+    const startOfWeek = mytStartOfWeek()
+    const startOfDay = mytStartOfDay()
 
     // Run all queries in parallel
     const [

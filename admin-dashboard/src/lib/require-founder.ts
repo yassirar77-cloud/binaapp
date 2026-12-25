@@ -11,12 +11,21 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onr
  * `Authorization: Bearer <token>`; here the backend says whose token it is.
  * Returns a 401 response to send back, or null when the caller may proceed.
  */
+// The home screen refreshes every few seconds. A sign-in the backend has
+// just confirmed is trusted for a minute, so that is one backend call a
+// minute and not one per refresh. Only a confirmed founder is remembered.
+const CONFIRMED_FOR_MS = 60_000
+const confirmed = new Map<string, number>()
+
 export async function requireFounder(request: Request): Promise<NextResponse | null> {
   const header = request.headers.get('authorization') || ''
   const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
   if (!token) {
     return NextResponse.json({ error: 'Sign in again to view this.' }, { status: 401 })
   }
+  const until = confirmed.get(token)
+  if (until && until > Date.now()) return null
+  confirmed.delete(token)
   try {
     const res = await fetch(`${API_BASE}/api/v1/me`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -24,7 +33,11 @@ export async function requireFounder(request: Request): Promise<NextResponse | n
     })
     if (res.ok) {
       const me = await res.json()
-      if (String(me?.email || '').toLowerCase() === FOUNDER_EMAIL.toLowerCase()) return null
+      if (String(me?.email || '').toLowerCase() === FOUNDER_EMAIL.toLowerCase()) {
+        if (confirmed.size > 20) confirmed.clear()
+        confirmed.set(token, Date.now() + CONFIRMED_FOR_MS)
+        return null
+      }
     }
   } catch (err) {
     console.error('[requireFounder] backend check failed:', err)
