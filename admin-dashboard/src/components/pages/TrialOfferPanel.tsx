@@ -11,6 +11,8 @@ const BATCH = 5
 
 type Trial = {
   state: 'none' | 'offered' | 'active' | 'ended' | 'lapsed'
+  /** Free days on this person's offer (7 unless it was changed for them). */
+  trial_days?: number
   emailed_at: string | null
   email_error: string | null
   days_left: number | null
@@ -82,17 +84,23 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
     load()
   }, [load])
 
+  const chosen = useMemo(() => users.filter(u => selected.has(u.id)), [users, selected])
+  // The follow-up prints each offer's own free days: preview the number the chosen people will read.
+  const previewDays = chosen[0]?.trial.trial_days ?? 7
+  const mixedDays = kind === 'fixed' && new Set(chosen.map(u => u.trial.trial_days ?? 7)).size > 1
+
   const showPreview = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/admin/publish-trial/email-preview?kind=${kind}`, { headers: authHeaders() })
+      const res = await fetch(
+        `${API_BASE}/api/v1/admin/publish-trial/email-preview?kind=${kind}&days=${previewDays}`,
+        { headers: authHeaders() },
+      )
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setPreview(await res.json())
     } catch {
       toast.error('Could not load the email preview')
     }
   }
-
-  const chosen = useMemo(() => users.filter(u => selected.has(u.id)), [users, selected])
 
   const send = async () => {
     setConfirming(false)
@@ -158,6 +166,7 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
             For people who were offered the trial and have published nothing. It says sorry for the
             technical problem, that it is fixed, and that their free site is still waiting. Their
             offer gets a fresh 30 days. Nobody can get it twice within 2 days.
+            {mixedDays ? ' The chosen people have different numbers of free days; each email prints its own.' : ''}
           </p>
         )}
         <div className="flex items-center gap-2 mt-3">

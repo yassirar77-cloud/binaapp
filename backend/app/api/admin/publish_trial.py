@@ -141,11 +141,14 @@ async def email_preview(
     has_draft: bool = False,
     name: str = "Aminah",
     kind: Literal["offer", "fixed"] = "offer",
+    days: int = Query(pt.TRIAL_DAYS, ge=1, le=90, description="Free days, as on the offers to be emailed"),
     _admin: dict = Depends(require_admin),
 ):
     if kind == "fixed":
+        # The follow-up prints each offer's own number of free days, so the
+        # preview is shown with the number the chosen people will read.
         ends = datetime.now(timezone.utc) + timedelta(days=pt.OFFER_VALID_DAYS)
-        subject, html, text = pt.build_fixed_email(name, has_draft, pt.TRIAL_DAYS, ends)
+        subject, html, text = pt.build_fixed_email(name, has_draft, days, ends)
     else:
         subject, html, text = pt.build_trial_email(name, has_draft)
     return {"subject": subject, "html": html, "text": text}

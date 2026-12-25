@@ -220,7 +220,21 @@ def test_someone_with_a_draft_gets_the_projects_link():
 
 
 def test_the_preview_shows_the_follow_up():
-    out = asyncio.run(admin.email_preview(has_draft=False, name="Aminah", kind="fixed", _admin={}))
+    out = asyncio.run(admin.email_preview(has_draft=False, name="Aminah", kind="fixed", days=7, _admin={}))
     assert "sudah baiki" in out["subject"] and "Hai Aminah," in out["html"]
-    first = asyncio.run(admin.email_preview(has_draft=False, name="Aminah", kind="offer", _admin={}))
+    assert "7 hari tanpa bayaran" in out["html"]
+    first = asyncio.run(admin.email_preview(has_draft=False, name="Aminah", kind="offer", days=7, _admin={}))
     assert "Hadiah" in first["subject"]
+
+
+def test_the_preview_shows_the_days_the_people_will_read():
+    out = asyncio.run(admin.email_preview(has_draft=False, name="Aminah", kind="fixed", days=30, _admin={}))
+    assert "30 hari tanpa bayaran" in out["html"] and "7 hari" not in out["html"]
+
+
+def test_an_offer_of_thirty_days_is_emailed_as_thirty_days():
+    row = offer(3, trial_days=30)
+    _, sent, _, _ = _send(row, renewed=row)
+    mail = sent.await_args.kwargs
+    assert "30 hari tanpa bayaran" in mail["html_content"] and "30 hari tanpa bayaran" in mail["text_content"]
+    assert "7 hari" not in mail["text_content"]
