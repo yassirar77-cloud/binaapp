@@ -3,11 +3,13 @@ Subscription Management Service
 Handles subscription status, usage tracking, limits, and addons
 """
 
+import asyncio
 import httpx
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 from loguru import logger
 from app.core.config import settings
+from app.core.http_pool import pooled_client
 import secrets
 
 # Website rows that never occupy a website slot:
@@ -18,6 +20,10 @@ import secrets
 #                     that row re-runs the slot check before it counts.
 WEBSITE_NON_COUNTING_STATUSES = ("pending_payment", "failed")
 WEBSITE_QUOTA_STATUS_FILTER = "not.in.(" + ",".join(WEBSITE_NON_COUNTING_STATUSES) + ")"
+
+
+#: "the caller did not pass a subscription row" (None means "has none").
+_NOT_READ: Any = object()
 
 
 class SubscriptionService:
@@ -184,7 +190,7 @@ class SubscriptionService:
                 "limit": "1",
             }
 
-            async with httpx.AsyncClient() as client:
+            async with pooled_client() as client:
                 response = await client.get(url, headers=self.headers, params=params)
 
             records = response.json() if response.status_code == 200 else []
@@ -196,7 +202,7 @@ class SubscriptionService:
                     "order": "created_at.desc",
                     "limit": "1",
                 }
-                async with httpx.AsyncClient() as client:
+                async with pooled_client() as client:
                     response = await client.get(url, headers=self.headers, params=fallback_params)
                 records = response.json() if response.status_code == 200 else []
 
@@ -222,7 +228,7 @@ class SubscriptionService:
         try:
             url = f"{self.url}/rest/v1/users"
             params = {"id": f"eq.{user_id}", "select": "role", "limit": "1"}
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with pooled_client() as client:
                 resp = await client.get(url, headers=self.headers, params=params)
             if resp.status_code == 200:
                 rows = resp.json()
@@ -231,9 +237,15 @@ class SubscriptionService:
             logger.warning(f"[is_admin] check failed for {user_id}: {e}")
         return False
 
-    async def get_subscription_status(self, user_id: str) -> Dict[str, Any]:
-        """Get detailed subscription status for a user"""
-        subscription = await self.get_user_subscription(user_id)
+    async def get_subscription_status(self, user_id: str, subscription: Any = _NOT_READ) -> Dict[str, Any]:
+        """Get detailed subscription status for a user.
+
+        ``subscription``: the row ``get_user_subscription`` returned, when the
+        caller has already read it (None is a valid row: "no subscription").
+        Left out, it is read here.
+        """
+        if subscription is _NOT_READ:
+            subscription = await self.get_user_subscription(user_id)
 
         if not subscription:
             return {
@@ -265,9 +277,11 @@ class SubscriptionService:
             "is_expired": is_expired
         }
 
-    async def get_user_limits(self, user_id: str) -> Dict[str, Any]:
-        """Get user's subscription limits"""
-        subscription = await self.get_user_subscription(user_id)
+    async def get_user_limits(self, user_id: str, subscription: Any = _NOT_READ) -> Dict[str, Any]:
+        """Get user's subscription limits (``subscription`` as in
+        ``get_subscription_status``)."""
+        if subscription is _NOT_READ:
+            subscription = await self.get_user_subscription(user_id)
         tier = subscription.get("tier", "starter") if subscription else "starter"
         return self.TIER_LIMITS.get(tier, self.TIER_LIMITS["starter"])
 
@@ -283,13 +297,22 @@ class SubscriptionService:
             "riders_count": 0
         }
 
+        def _count(response) -> int:
+            count_header = response.headers.get("content-range", "")
+            if "/" in count_header:
+                return int(count_header.split("/")[1])
+            return len(response.json())
+
         try:
-            async with httpx.AsyncClient() as client:
-                # Count websites. WEBSITE_QUOTA_STATUS_FILTER excludes
-                # pre-payment drafts (the generator persists generated HTML as
-                # a status='pending_payment' row so the work is never lost, but
-                # a draft must not consume a slot until it publishes) and
-                # failed generations (no site was produced).
+            async with pooled_client() as client:
+                # The user's websites: the ids, and how many there are, in
+                # one read (this was two identical queries).
+                # WEBSITE_QUOTA_STATUS_FILTER excludes pre-payment drafts
+                # (the generator persists generated HTML as a
+                # status='pending_payment' row so the work is never lost,
+                # but a draft must not consume a slot until it publishes)
+                # and failed generations (no site was produced). Their
+                # resources must not count against quota either.
                 response = await client.get(
                     f"{self.url}/rest/v1/websites",
                     headers={**self.headers, "Prefer": "count=exact"},
@@ -300,65 +323,31 @@ class SubscriptionService:
                     }
                 )
                 if response.status_code == 200:
-                    count_header = response.headers.get("content-range", "")
-                    if "/" in count_header:
-                        counts["websites_count"] = int(count_header.split("/")[1])
-                    else:
-                        counts["websites_count"] = len(response.json())
-
-                # Count menu items, delivery zones, and riders across all user's websites
-                # First get user's website IDs (drafts excluded — their resources
-                # must not count against quota either).
-                websites_response = await client.get(
-                    f"{self.url}/rest/v1/websites",
-                    headers=self.headers,
-                    params={
-                        "user_id": f"eq.{user_id}",
-                        "status": WEBSITE_QUOTA_STATUS_FILTER,
-                        "select": "id",
-                    }
-                )
-                if websites_response.status_code == 200:
-                    website_ids = [w["id"] for w in websites_response.json()]
+                    counts["websites_count"] = _count(response)
+                    website_ids = [w["id"] for w in response.json()]
                     if website_ids:
-                        # Count menu items for these websites
-                        menu_response = await client.get(
-                            f"{self.url}/rest/v1/menu_items",
-                            headers={**self.headers, "Prefer": "count=exact"},
-                            params={"website_id": f"in.({','.join(website_ids)})", "select": "id"}
+                        # Menu items, delivery zones and riders across those
+                        # websites (riders are linked via website_id, not
+                        # user_id). Three independent counts: asked together.
+                        in_filter = f"in.({','.join(website_ids)})"
+                        tables = (
+                            ("menu_items", "menu_items_count"),
+                            ("delivery_zones", "delivery_zones_count"),
+                            ("riders", "riders_count"),
                         )
-                        if menu_response.status_code == 200:
-                            count_header = menu_response.headers.get("content-range", "")
-                            if "/" in count_header:
-                                counts["menu_items_count"] = int(count_header.split("/")[1])
-                            else:
-                                counts["menu_items_count"] = len(menu_response.json())
-
-                        # Count delivery zones for these websites
-                        zones_response = await client.get(
-                            f"{self.url}/rest/v1/delivery_zones",
-                            headers={**self.headers, "Prefer": "count=exact"},
-                            params={"website_id": f"in.({','.join(website_ids)})", "select": "id"}
-                        )
-                        if zones_response.status_code == 200:
-                            count_header = zones_response.headers.get("content-range", "")
-                            if "/" in count_header:
-                                counts["delivery_zones_count"] = int(count_header.split("/")[1])
-                            else:
-                                counts["delivery_zones_count"] = len(zones_response.json())
-
-                        # Count riders for these websites (riders linked via website_id, not user_id)
-                        riders_response = await client.get(
-                            f"{self.url}/rest/v1/riders",
-                            headers={**self.headers, "Prefer": "count=exact"},
-                            params={"website_id": f"in.({','.join(website_ids)})", "select": "id"}
-                        )
-                        if riders_response.status_code == 200:
-                            count_header = riders_response.headers.get("content-range", "")
-                            if "/" in count_header:
-                                counts["riders_count"] = int(count_header.split("/")[1])
-                            else:
-                                counts["riders_count"] = len(riders_response.json())
+                        responses = await asyncio.gather(*[
+                            client.get(
+                                f"{self.url}/rest/v1/{table}",
+                                headers={**self.headers, "Prefer": "count=exact"},
+                                params={"website_id": in_filter, "select": "id"},
+                            )
+                            for table, _ in tables
+                        ], return_exceptions=True)
+                        for (table, key), table_response in zip(tables, responses):
+                            if isinstance(table_response, Exception):
+                                logger.error(f"Error counting {table} for user {user_id}: {table_response}")
+                            elif table_response.status_code == 200:
+                                counts[key] = _count(table_response)
 
         except Exception as e:
             logger.error(f"Error counting actual resources for user {user_id}: {e}")
@@ -378,18 +367,22 @@ class SubscriptionService:
                 "billing_period": f"eq.{billing_period}"
             }
 
-            async with httpx.AsyncClient() as client:
-                response = await client.get(url, headers=self.headers, params=params)
+            async def _read_existing():
+                async with pooled_client() as client:
+                    return await client.get(url, headers=self.headers, params=params)
+
+            # IMPORTANT: Always get actual counts for persistent resources
+            # This ensures limits are enforced correctly even if usage_tracking is stale.
+            # The tracking row and the counts are independent reads: asked together.
+            response, actual_counts = await asyncio.gather(
+                _read_existing(), self.get_actual_resource_counts(user_id)
+            )
 
             existing_record = None
             if response.status_code == 200:
                 records = response.json()
                 if records:
                     existing_record = records[0]
-
-            # IMPORTANT: Always get actual counts for persistent resources
-            # This ensures limits are enforced correctly even if usage_tracking is stale
-            actual_counts = await self.get_actual_resource_counts(user_id)
 
             if existing_record:
                 # Update with actual counts for persistent resources
@@ -414,7 +407,7 @@ class SubscriptionService:
                 existing_record["riders_count"]         = actual_counts["riders_count"]
                 if drifted:
                     try:
-                        async with httpx.AsyncClient() as client:
+                        async with pooled_client() as client:
                             await client.patch(
                                 url,
                                 headers={**self.headers, "Prefer": "return=minimal"},
@@ -460,7 +453,7 @@ class SubscriptionService:
                 f"payload_keys={list(usage_data.keys())}"
             )
 
-            async with httpx.AsyncClient() as client:
+            async with pooled_client() as client:
                 response = await client.post(
                     f"{url}?on_conflict=user_id,billing_period",
                     headers={
@@ -507,11 +500,17 @@ class SubscriptionService:
 
     async def get_usage_with_limits(self, user_id: str) -> Dict[str, Any]:
         """Get user's usage alongside their limits"""
-        subscription_status = await self.get_subscription_status(user_id)
-        limits = await self.get_user_limits(user_id)
-        usage = await self.get_or_create_usage_tracking(user_id)
-        addons = await self.get_available_addon_credits(user_id)
-        website_slots = await self.get_website_slot_purchases(user_id)
+        # Four independent reads, asked together; the subscription row is
+        # read once and both the status and the limits come from it (this
+        # was ten round trips one after another, the row read twice).
+        subscription, usage, addons, website_slots = await asyncio.gather(
+            self.get_user_subscription(user_id),
+            self.get_or_create_usage_tracking(user_id),
+            self.get_available_addon_credits(user_id),
+            self.get_website_slot_purchases(user_id),
+        )
+        subscription_status = await self.get_subscription_status(user_id, subscription=subscription)
+        limits = await self.get_user_limits(user_id, subscription=subscription)
 
         def calc_usage(used: int, limit: Optional[int], addon_credits: int = 0) -> Dict[str, Any]:
             if limit is None:
@@ -584,9 +583,14 @@ class SubscriptionService:
                 "message": "Admin bypass",
             }
 
-        limits = await self.get_user_limits(user_id)
-        usage = await self.get_or_create_usage_tracking(user_id)
-        subscription_status = await self.get_subscription_status(user_id)
+        # The subscription row is read once; limits and status both come
+        # from it. Usage is an independent read, asked alongside.
+        subscription, usage = await asyncio.gather(
+            self.get_user_subscription(user_id),
+            self.get_or_create_usage_tracking(user_id),
+        )
+        limits = await self.get_user_limits(user_id, subscription=subscription)
+        subscription_status = await self.get_subscription_status(user_id, subscription=subscription)
 
         # Check if subscription is expired
         if subscription_status.get("is_expired"):
@@ -818,7 +822,7 @@ class SubscriptionService:
                 "select": "id,quantity,quantity_used,status,created_at",
                 "order": "created_at.asc",
             }
-            async with httpx.AsyncClient() as client:
+            async with pooled_client() as client:
                 response = await client.get(url, headers=self.headers, params=params)
             if response.status_code != 200:
                 logger.warning(
@@ -1061,7 +1065,7 @@ class SubscriptionService:
 
             logger.debug(f"🔍 Querying addon credits for user {user_id[:8]}... status=active")
 
-            async with httpx.AsyncClient() as client:
+            async with pooled_client() as client:
                 response = await client.get(url, headers=self.headers, params=params)
 
             if response.status_code == 200:

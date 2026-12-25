@@ -32,6 +32,14 @@ def _row(rid, qty=1, used=0, status="active"):
         "created_at": f"2026-01-0{rid}T00:00:00+00:00",
     }
 
+@pytest.fixture(autouse=True)
+def _no_subscription_row():
+    """check_limit / get_usage_with_limits read the subscription row once and
+    derive limits and status from it; the tests here stub those two, so the
+    row itself is stubbed too and nothing reaches the network."""
+    with patch.object(subscription_service, "get_user_subscription", AsyncMock(return_value=None)):
+        yield
+
 
 class _FakeResponse:
     def __init__(self, payload, status_code=200, headers=None):
@@ -70,7 +78,7 @@ class _FakeClient:
 def fake_client():
     _FakeClient.calls = []
     _FakeClient.responses = []
-    with patch("app.services.subscription_service.httpx.AsyncClient", _FakeClient):
+    with patch("app.services.subscription_service.pooled_client", _FakeClient):
         yield _FakeClient
 
 
@@ -209,8 +217,8 @@ class TestFailedSitesDoNotOccupySlots:
     @pytest.mark.asyncio
     async def test_actual_counts_exclude_failed_and_drafts(self, fake_client):
         fake_client.responses = [
-            _FakeResponse([], headers={"content-range": "0-1/2"}),  # website count
-            _FakeResponse([]),  # website ids for child resources
+            # One read gives both the count and the ids (no ids: no child counts).
+            _FakeResponse([], headers={"content-range": "0-1/2"}),
         ]
         counts = await subscription_service.get_actual_resource_counts(USER)
         assert counts["websites_count"] == 2

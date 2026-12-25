@@ -446,6 +446,8 @@ async def shutdown_event():
     try:
         from app.services.supabase_client import supabase_service
         await supabase_service.aclose()
+        from app.core.http_pool import aclose_pool
+        await aclose_pool()
         logger.info("🔌 Pooled Supabase HTTP client closed")
     except Exception as e:
         logger.error(f"🔌 Error closing pooled Supabase HTTP client: {e}")

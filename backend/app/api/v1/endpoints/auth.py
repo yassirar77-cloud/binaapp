@@ -3,6 +3,7 @@ Authentication Endpoints
 Handles user registration, login, and authentication
 """
 
+import asyncio
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, status, Depends, Request
@@ -475,21 +476,22 @@ async def get_current_user_info(current_user: dict = Depends(get_current_user)):
                 detail="User not found"
             )
 
-        # Get subscription info
-        subscription = await supabase_service.get_user_subscription(user_id)
-
-        # Get website count
-        websites = await supabase_service.get_user_websites(user_id)
-
-        # Email verification status (gates publish + pay)
-        email_verified = await supabase_service.is_email_verified(user_id)
+        # Subscription, website count and email verification status (which
+        # gates publish + pay): three independent reads, asked together.
+        # The count is a count: reading the rows pulled every site's full
+        # HTML (8 seconds for an account with many sites).
+        subscription, websites_count, email_verified = await asyncio.gather(
+            supabase_service.get_user_subscription(user_id),
+            supabase_service.count_user_websites(user_id),
+            supabase_service.is_email_verified(user_id),
+        )
 
         return {
             "id": user_id,
             "email": user.email,
             "full_name": user.user_metadata.get("full_name"),
             "subscription_tier": subscription.get("tier") if subscription else "free",
-            "websites_count": len(websites),
+            "websites_count": websites_count,
             "email_verified": email_verified
         }
 

@@ -14,10 +14,10 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-import httpx
 from loguru import logger
 
 from app.core.config import settings
+from app.core.http_pool import pooled_client
 
 
 _SVC_HEADERS = {
@@ -45,7 +45,7 @@ async def _active_plan(user_id: str) -> Optional[Dict[str, Any]]:
             "order": "current_period_end.desc.nullslast,end_date.desc.nullslast",
             "limit": "1",
         }
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with pooled_client() as client:
             resp = await client.get(url, headers=_SVC_HEADERS, params=params)
         if resp.status_code != 200:
             logger.warning(f"[plan_features] non-200 for user {user_id}: {resp.status_code}")
@@ -120,7 +120,7 @@ async def site_keeps_delivery(website_id: str) -> bool:
     if not website_id:
         return False
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with pooled_client() as client:
             resp = await client.get(
                 f"{settings.SUPABASE_URL}/rest/v1/delivery_zones",
                 headers=_SVC_HEADERS,
@@ -146,7 +146,7 @@ async def _is_admin_user(user_id: str) -> bool:
     try:
         url = f"{settings.SUPABASE_URL}/rest/v1/users"
         params = {"id": f"eq.{user_id}", "select": "role", "limit": "1"}
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with pooled_client() as client:
             resp = await client.get(url, headers=_SVC_HEADERS, params=params)
         if resp.status_code == 200:
             rows = resp.json()

@@ -441,6 +441,30 @@ class SupabaseService:
             print(f"❌ Get user websites error: {str(e)}")
             return []
 
+    async def count_user_websites(self, user_id: str) -> int:
+        """How many website rows a user has (every status), without reading
+        the rows: each carries its full HTML (about 60 KB), and callers that
+        only want the number were downloading all of it. 0 on error."""
+        try:
+            async with self._client() as client:
+                response = await client.get(
+                    f"{self.url}/rest/v1/websites",
+                    headers={**self.headers, "Prefer": "count=exact"},
+                    params={"user_id": f"eq.{user_id}", "select": "id", "limit": "1"},
+                )
+            if response.status_code in (200, 206):
+                content_range = response.headers.get("content-range", "")
+                if "/" in content_range:
+                    total = content_range.split("/")[1]
+                    if total.isdigit():
+                        return int(total)
+            # No usable count header: count the ids instead (still no HTML).
+            rows = await self.get_user_websites(user_id, columns="id")
+            return len(rows or [])
+        except Exception as e:
+            print(f"❌ Count user websites error: {str(e)}")
+            return 0
+
     async def create_website(self, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Create a new website record"""
         try:
