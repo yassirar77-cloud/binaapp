@@ -25,7 +25,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from app.core.config import settings
 from app.services.delivery_markers import has_delivery_markers
-from app.services.plan_features import can_publish_subdomain
+from app.services.plan_features import can_publish_subdomain, can_use_delivery
 from app.services.site_domains import (
     default_site_domain,
     resolve_site_domain,
@@ -957,7 +957,15 @@ def _chat_colour_css(html_content: str) -> str:
     return f":root{{--binaapp-chat-primary:{colour}}}\n"
 
 
-def _inject_widgets(html_content: str, website_id: str, business_type: str = "food", language: str = "ms", subdomain: str = "") -> str:
+def _wants_delivery(html_content: str) -> bool:
+    """True when the saved page says delivery was switched on for it."""
+    return "delivery-widget.js" in html_content or has_delivery_markers(html_content)
+
+
+def _inject_widgets(
+    html_content: str, website_id: str, business_type: str = "food", language: str = "ms", subdomain: str = "",
+    delivery_allowed: bool = True,
+) -> str:
     """
     Remove old widget scripts and inject correct ones with the proper website_id.
     For delivery-enabled sites, injects a "Pesan Delivery" button that links to
@@ -970,7 +978,9 @@ def _inject_widgets(html_content: str, website_id: str, business_type: str = "fo
     # (The markers live in delivery_markers: the order-bar script's CSS
     # selector "#binaapp-delivery-btn" is not one of them.)
     # Also check for delivery-widget.js before we strip it
-    has_delivery = "delivery-widget.js" in html_content or has_delivery_markers(html_content)
+    # The button is for the plans sold with delivery (delivery_allowed, from
+    # can_use_delivery): on any other plan the page is served without it.
+    has_delivery = delivery_allowed and _wants_delivery(html_content)
 
     # Remove any existing widget scripts (they might have wrong website_id)
     html_content = re.sub(
@@ -1421,7 +1431,17 @@ async def subdomain_middleware(request: Request, call_next):
 
         # STEP 3: Inject widgets if we have a website_id
         if website_id:
-            html_content = _inject_widgets(html_content, website_id, business_type, language, subdomain)
+            # Asked only for a page that wants the button: most do not, and
+            # the answer costs a round trip. Real-time, like the plan gate
+            # above, so an upgrade shows on the next visit.
+            delivery_allowed = True
+            if owner_id and _wants_delivery(html_content):
+                delivery_allowed = await can_use_delivery(owner_id)
+                if not delivery_allowed:
+                    logger.info(f"[Subdomain] {subdomain}: delivery is not in the owner's plan, button left out")
+            html_content = _inject_widgets(
+                html_content, website_id, business_type, language, subdomain, delivery_allowed=delivery_allowed,
+            )
             logger.info(f"[Subdomain] Injected widgets for {subdomain} (id: {website_id})")
 
         # STEP 3.5: point og:image / twitter:image at the share card when the
