@@ -222,8 +222,23 @@ export function NewDisputeForm({
                   outline: 'none',
                 }}
               />
-              <span style={{ fontSize: 11, color: 'var(--ink-3)', alignSelf: 'flex-end' }}>
-                {description.length}/{MAX_DESCRIPTION}
+              <span
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  fontSize: 11,
+                  color: 'var(--ink-3)',
+                }}
+              >
+                <span>
+                  {description.trim().length < MIN_DESCRIPTION
+                    ? `Sekurang-kurangnya ${MIN_DESCRIPTION} aksara`
+                    : ''}
+                </span>
+                <span>
+                  {description.length}/{MAX_DESCRIPTION}
+                </span>
               </span>
             </label>
           </section>

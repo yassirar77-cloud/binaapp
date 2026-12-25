@@ -29,6 +29,8 @@ export interface Addon {
   name: string;
   description: string;
   price: number;
+  /** Set when the add-on only works on that plan (delivery add-ons). */
+  requires_plan?: string;
 }
 
 export interface UsageData {

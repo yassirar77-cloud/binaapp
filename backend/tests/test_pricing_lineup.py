@@ -177,8 +177,11 @@ class TestAddonPurchaseRejection:
     async def test_subscription_endpoint_still_sells_rider(self):
         from app.api.v1.endpoints.subscription import purchase_addon, AddonPurchaseRequest
 
+        # A Bisnes account: the delivery plan check passes.
         patches = _purchase_patches()
-        with patches[0] as create_bill, patches[1], patches[2], patches[3], patches[4]:
+        with patches[0] as create_bill, patches[1], patches[2], patches[3], patches[4], patch(
+            "app.services.plan_features.can_use_delivery", AsyncMock(return_value=True)
+        ):
             result = await purchase_addon(
                 AddonPurchaseRequest(addon_type="rider", quantity=2), FAKE_USER
             )
@@ -418,6 +421,8 @@ class TestBisnesFeatureGate:
         ), patch(
             f"{base}.subscription_service.generate_invoice_number",
             AsyncMock(return_value="INV-20260716-0003"),
+        ), patch(
+            "app.services.plan_features.can_use_delivery", AsyncMock(return_value=True)
         ):
             result = await purchase_addon(
                 AddonPurchaseRequest(addon_type="rider", quantity=2), FAKE_USER

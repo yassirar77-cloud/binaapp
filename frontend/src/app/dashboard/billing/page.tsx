@@ -263,6 +263,7 @@ export default function BillingPage() {
             <AddonsGrid
               addons={addons}
               usage={usage}
+              planName={subscription?.plan_name}
               processing={processing}
               onBuy={handleBuyAddon}
             />

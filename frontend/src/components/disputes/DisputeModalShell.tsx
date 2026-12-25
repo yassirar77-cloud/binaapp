@@ -34,6 +34,16 @@ export function DisputeModalShell({
 
   useEffect(() => setMounted(true), [])
 
+  // The newest onClose, without making the effect below run again. Callers
+  // pass a new function on every render; with onClose as a dependency, each
+  // letter typed in a form inside the pop-up ran the effect again, which
+  // moved the cursor to the close button. The owner had to click back into
+  // the box after every letter (25 Dec 2026).
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
   useEffect(() => {
     if (!open) return
     const previousActive = document.activeElement as HTMLElement | null
@@ -50,7 +60,7 @@ export function DisputeModalShell({
     function handleKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        onCloseRef.current()
         return
       }
       if (e.key === 'Tab') {
@@ -78,7 +88,7 @@ export function DisputeModalShell({
       document.body.style.overflow = prevOverflow
       previousActive?.focus?.()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open || !mounted) return null
 
