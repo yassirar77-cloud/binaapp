@@ -25,7 +25,12 @@ type Candidate = {
   published_sites: number
   draft_sites: number
   trial: Trial
+  /** The backend's own rule for the follow-up: offer unused, nothing published, not emailed in the last 2 days. */
+  follow_up_ok?: boolean
 }
+
+/** "offer" is the first email. "fixed" is the follow-up: we fixed it, your free site is still waiting. */
+type Kind = 'offer' | 'fixed'
 
 type SendResult = { user_id: string; result: string; error?: string }
 
@@ -37,12 +42,15 @@ const stateLabel: Record<Trial['state'], { text: string; color: 'gray' | 'green'
   lapsed: { text: 'Offer lapsed', color: 'gray' },
 }
 
-function canSend(u: Candidate): boolean {
-  return !!u.email && (u.trial.state === 'none' || (u.trial.state === 'offered' && !u.trial.emailed_at))
+function canSend(u: Candidate, kind: Kind = 'offer'): boolean {
+  if (!u.email) return false
+  if (kind === 'fixed') return !!u.follow_up_ok
+  return u.trial.state === 'none' || (u.trial.state === 'offered' && !u.trial.emailed_at)
 }
 
 export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
   const [since, setSince] = useState('2026-12-17')
+  const [kind, setKind] = useState<Kind>('offer')
   const [users, setUsers] = useState<Candidate[]>([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -61,14 +69,14 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
       const data = await res.json()
       const list: Candidate[] = data.users ?? []
       setUsers(list)
-      setSelected(new Set(list.filter(canSend).map(u => u.id)))
+      setSelected(new Set(list.filter(u => canSend(u, kind)).map(u => u.id)))
     } catch (err) {
       console.error('[TrialOffer] load failed', err)
       toast.error('Could not load free users. Sign in again?')
     } finally {
       setLoading(false)
     }
-  }, [since])
+  }, [since, kind])
 
   useEffect(() => {
     load()
@@ -76,7 +84,7 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
 
   const showPreview = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/admin/publish-trial/email-preview`, { headers: authHeaders() })
+      const res = await fetch(`${API_BASE}/api/v1/admin/publish-trial/email-preview?kind=${kind}`, { headers: authHeaders() })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setPreview(await res.json())
     } catch {
@@ -97,7 +105,7 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
         const res = await fetch(`${API_BASE}/api/v1/admin/publish-trial/send`, {
           method: 'POST',
           headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_ids: ids.slice(i, i + BATCH) }),
+          body: JSON.stringify({ user_ids: ids.slice(i, i + BATCH), kind }),
         })
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = await res.json()
@@ -137,6 +145,21 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
           when they first publish) and emails them in Bahasa Malaysia. After 7 days their site
           shows the upgrade page until they take Starter RM5.
         </p>
+        <div className="flex gap-2 mt-3" role="group" aria-label="Which email">
+          <Button size="sm" variant={kind === 'offer' ? 'primary' : 'secondary'} disabled={sending} onClick={() => setKind('offer')}>
+            First offer
+          </Button>
+          <Button size="sm" variant={kind === 'fixed' ? 'primary' : 'secondary'} disabled={sending} onClick={() => setKind('fixed')}>
+            Follow-up: we fixed it
+          </Button>
+        </div>
+        {kind === 'fixed' && (
+          <p className="text-xs text-gray-400 mt-2">
+            For people who were offered the trial and have published nothing. It says sorry for the
+            technical problem, that it is fixed, and that their free site is still waiting. Their
+            offer gets a fresh 30 days. Nobody can get it twice within 2 days.
+          </p>
+        )}
         <div className="flex items-center gap-2 mt-3">
           <label className="text-xs text-gray-400" htmlFor="trial-since">Joined since</label>
           <input
@@ -159,14 +182,14 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
           <div className="flex items-center justify-between text-xs text-gray-400">
             <span>{users.length} free users · {chosen.length} selected</span>
             <div className="flex gap-3">
-              <button onClick={() => setSelected(new Set(users.filter(canSend).map(u => u.id)))}>Select all</button>
+              <button onClick={() => setSelected(new Set(users.filter(u => canSend(u, kind)).map(u => u.id)))}>Select all</button>
               <button onClick={() => setSelected(new Set())}>Clear</button>
             </div>
           </div>
           <div className="space-y-2">
             {users.map(u => {
               const st = stateLabel[u.trial.state]
-              const sendable = canSend(u)
+              const sendable = canSend(u, kind)
               return (
                 <Card key={u.id}>
                   <label className={`flex items-start gap-3 ${sendable ? 'cursor-pointer' : 'opacity-60'}`}>
@@ -198,7 +221,7 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
           </div>
           <div className="sticky bottom-24 pt-2">
             <Button fullWidth loading={sending} disabled={!chosen.length || sending} onClick={() => setConfirming(true)}>
-              {sending ? progress : `Send trial email to ${chosen.length}`}
+              {sending ? progress : `Send ${kind === 'fixed' ? 'follow-up' : 'trial'} email to ${chosen.length}`}
             </Button>
           </div>
         </>
@@ -208,7 +231,9 @@ export function TrialOfferPanel({ onClose }: { onClose: () => void }) {
         open={confirming}
         onClose={() => setConfirming(false)}
         title={`Email ${chosen.length} user${chosen.length === 1 ? '' : 's'}?`}
-        description="Each gets a 7-day publish trial and the email below. This cannot be unsent."
+        description={kind === 'fixed'
+          ? 'Each gets the "we fixed it" email and a fresh 30 days to use their free trial. This cannot be unsent.'
+          : 'Each gets a 7-day publish trial and the email below. This cannot be unsent.'}
         footer={
           <div className="flex gap-2 justify-end">
             <Button variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>

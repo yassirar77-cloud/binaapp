@@ -8,6 +8,9 @@ Admin: offer Free-plan users a 7-day publish trial by email.
        The email as it will be sent.
   POST /api/v1/admin/publish-trial/send  {"user_ids": [...], "resend": false}
        Grants the trial (app.services.publish_trial) and emails each user.
+       With "kind": "fixed" it sends the follow-up instead ("we fixed it,
+       your free site is still waiting") to people whose offer is unused,
+       and gives that offer a fresh 30 days.
        At most MAX_PER_REQUEST per call so one request stays well inside
        the platform timeout; the admin screen sends in small batches.
 
@@ -15,8 +18,8 @@ Every route requires an admin (app.core.admin.require_admin).
 """
 
 import asyncio
-from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Literal, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -125,6 +128,10 @@ async def list_candidates(
             "published_sites": counts[r["id"]]["published"],
             "draft_sites": counts[r["id"]]["drafts"],
             "trial": pt.trial_summary(trials.get(r["id"])),
+            # The follow-up is for someone who has made nothing at all.
+            "follow_up_ok": (
+                counts[r["id"]]["published"] == 0 and pt.follow_up_allowed(trials.get(r["id"]))
+            ),
         })
     return {"since": since.isoformat(), "count": len(users), "users": users}
 
@@ -133,15 +140,22 @@ async def list_candidates(
 async def email_preview(
     has_draft: bool = False,
     name: str = "Aminah",
+    kind: Literal["offer", "fixed"] = "offer",
     _admin: dict = Depends(require_admin),
 ):
-    subject, html, text = pt.build_trial_email(name, has_draft)
+    if kind == "fixed":
+        ends = datetime.now(timezone.utc) + timedelta(days=pt.OFFER_VALID_DAYS)
+        subject, html, text = pt.build_fixed_email(name, has_draft, pt.TRIAL_DAYS, ends)
+    else:
+        subject, html, text = pt.build_trial_email(name, has_draft)
     return {"subject": subject, "html": html, "text": text}
 
 
 class SendRequest(BaseModel):
     user_ids: List[str] = Field(..., min_length=1, max_length=MAX_PER_REQUEST)
     resend: bool = False
+    #: "offer" is the first email. "fixed" is the follow-up for an unused offer.
+    kind: Literal["offer", "fixed"] = "offer"
 
 
 @router.post("/send")
@@ -166,11 +180,29 @@ async def send_trial_emails(body: SendRequest, admin: dict = Depends(require_adm
                     continue
                 row = await pt.grant_publish_trial(uid, admin_id)
                 state = pt.trial_state(row)
-                if state in ("ended", "lapsed"):
+                follow_up = body.kind == "fixed"
+                if follow_up:
+                    # Not to someone whose site is live or whose trial has
+                    # run, and never twice in a row: the last email's date
+                    # is the only record, and this send moves it to now.
+                    if counts.get(uid, {}).get("published", 0) > 0:
+                        res["result"] = "skipped_has_site"
+                        results.append(res)
+                        continue
+                    if state in ("active", "ended"):
+                        res["result"] = f"skipped_{state}"
+                        results.append(res)
+                        continue
+                    if not pt.follow_up_allowed(row):
+                        res["result"] = "skipped_recently_emailed"
+                        results.append(res)
+                        continue
+                    row = await pt.renew_publish_trial_offer(uid) or row
+                elif state in ("ended", "lapsed"):
                     res["result"] = f"skipped_{state}"
                     results.append(res)
                     continue
-                if row.get("emailed_at") and not body.resend:
+                elif row.get("emailed_at") and not body.resend:
                     res["result"] = "skipped_already_emailed"
                     results.append(res)
                     continue
@@ -183,7 +215,12 @@ async def send_trial_emails(body: SendRequest, admin: dict = Depends(require_adm
                 if i:
                     await asyncio.sleep(SEND_GAP_SECONDS)
                 has_draft = counts.get(uid, {}).get("drafts", 0) > 0
-                subject, html, text = pt.build_trial_email(names.get(uid), has_draft)
+                if follow_up:
+                    subject, html, text = pt.build_fixed_email(
+                        names.get(uid), has_draft, row.get("trial_days"), pt._parse(row.get("offer_expires_at")),
+                    )
+                else:
+                    subject, html, text = pt.build_trial_email(names.get(uid), has_draft)
                 sent = await email_service._send_email(
                     to_email=email,
                     subject=subject,
