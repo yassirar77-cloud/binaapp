@@ -63,6 +63,23 @@ def page_problem(html: str) -> Optional[str]:
     return None
 
 
+#: Every page this product has built has at least one of these. A page with
+#: none is a failed build carrying only the floating button and the QR code.
+_CONTENT_RE = re.compile(r"<(?:h1|h2|section|main)[\s>]", re.IGNORECASE)
+
+BLANK_BUILD_MESSAGE = "Laman web gagal dijana dengan lengkap. Sila cuba jana semula."
+
+
+def is_blank_build(html: str) -> bool:
+    """True when a freshly generated page has no content of its own.
+
+    Stricter than :func:`page_problem`, for generation only: buttons added by
+    our own post-processing make an empty page count as "showing something".
+    """
+    body = (html or "").lower().find("<body")
+    return body == -1 or not _CONTENT_RE.search(html, body)
+
+
 def hide_blocks(html: str) -> Tuple[str, Dict[str, str]]:
     """Swap scripts and embedded images for tokens. Returns (html, kept)."""
     kept: Dict[str, str] = {}

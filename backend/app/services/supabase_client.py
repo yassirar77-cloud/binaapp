@@ -9,6 +9,7 @@ from typing import List, Any, AsyncIterator, Dict, Optional
 import httpx
 
 from app.core.config import settings
+from app.utils.html_balance import has_renderable_body
 
 #: PostgREST's answer when the request names a column the schema does not
 #: have: {"code":"PGRST204","message":"Could not find the 'integrations'
@@ -105,6 +106,10 @@ class SupabaseService:
 
         SECURITY NOTE: Uses service role key because storage operations need admin access.
         """
+        if content_type.startswith("text/html") and path.endswith("index.html"):
+            if not has_renderable_body(file_data.decode("utf-8", "replace")):
+                print(f"🛑 Upload refused: {path} shows nothing")
+                return None
         try:
             url = f"{self.url}/storage/v1/object/{bucket}/{path}"
 
@@ -511,6 +516,11 @@ class SupabaseService:
         a field instead of the merchant's website.
         """
         payload = dict(data)
+        # Last line of defence for every path that stores a page: a page that
+        # shows nothing never replaces the one already there.
+        if payload.get("html_content") and not has_renderable_body(payload["html_content"]):
+            print(f"🛑 [DB UPDATE] Website {website_id}: refused, the new page shows nothing")
+            return False
         dropped: list = []
         try:
             url = f"{self.url}/rest/v1/websites"

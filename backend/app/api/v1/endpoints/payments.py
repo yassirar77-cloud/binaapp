@@ -941,6 +941,12 @@ async def _promote_pending_draft_for_user(user_id: str, bill_code: Optional[str]
         )
         return
 
+    # A blank page never goes live; the draft stays so it can be regenerated.
+    from app.utils.html_balance import has_renderable_body
+    if not has_renderable_body(html_content):
+        logger.error(f"🛑 Promotion refused: draft {website_id} (user {user_id}) shows nothing")
+        return
+
     # D. Atomically claim this draft for this bill. The conditional
     #    WHERE status='pending_payment' AND promoted_bill_code IS NULL means only
     #    the first of two concurrent invocations wins; the loser gets 0 rows back

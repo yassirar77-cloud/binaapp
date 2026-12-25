@@ -62,6 +62,7 @@ from app.services.site_ready_email import note_status_poll, schedule_site_ready_
 
 # Email polling system
 from app.api.v1.endpoints.email_polling import router as email_polling_router
+from app.utils.html_balance import has_renderable_body
 from app.utils.html_inject import insert_before_body
 from app.core.pii import mask_email
 
@@ -2051,6 +2052,8 @@ async def _site_file_get(path: str) -> Optional[str]:
 async def _site_file_put(path: str, html: str) -> None:
     """Write the published site file at ``path`` (same call the publish
     paths make: upsert, text/html)."""
+    if not has_renderable_body(html):
+        raise RuntimeError(f"storage upload {path}: refused, the page shows nothing")
     base = (settings.SUPABASE_URL or "").rstrip("/")
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.post(
@@ -2438,6 +2441,11 @@ async def run_generation_task(
                 logger.info(f"📍 Scrubbed {_n_loc} losing location token(s) from the page: {location_fixups}")
 
         logger.info(f"✅ Got HTML: {len(html)} chars")
+        if page_edit.is_blank_build(html):
+            # Failing lets the merchant try again; a blank page saved as a
+            # finished one does not.
+            logger.error(f"🛑 Generated page has no content — failing job {job_id}")
+            raise RuntimeError(page_edit.BLANK_BUILD_MESSAGE)
 
         # Persist truncation diagnostics + step timings on generation_jobs so
         # broken pages can be flagged for manual review (Bug 1) and so we can
@@ -4758,6 +4766,19 @@ async def publish_website(
     # which is the failure mode that put jiwa/huil/juio in production with
     # broken layouts. Override with ?force=true (audit-logged).
     from app.utils.html_balance import is_html_balanced
+    # Not overridable: the repair above turns a page cut off inside <head> into
+    # a perfectly balanced page with an empty body, which passes the gate.
+    if not has_renderable_body(html_content):
+        logger.error(f"🛑 PUBLISH BLOCKED subdomain={subdomain} user_id={user_id}: the page shows nothing")
+        return JSONResponse(
+            status_code=422,
+            content={
+                "success": False,
+                "error": "page_empty",
+                "message": "Laman web ini kosong dan tidak boleh diterbitkan. Sila jana semula laman web anda.",
+                "message_en": "This website is empty and cannot be published. Please regenerate the website.",
+            },
+        )
     is_balanced, unbalanced = is_html_balanced(html_content)
     force = (request.query_params.get("force") or "").lower() in ("1", "true", "yes")
     if not is_balanced:
@@ -5549,6 +5570,11 @@ async def admin_republish_websites(
             html_content = website.get("html_content", "")
 
             if not all([website_id, subdomain_name, html_content]):
+                results["skipped"] += 1
+                continue
+
+            # The stored copy can be cut off while the live page is whole.
+            if page_edit.page_problem(html_content):
                 results["skipped"] += 1
                 continue
 

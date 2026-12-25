@@ -9,6 +9,7 @@ from loguru import logger
 
 from app.core.config import settings
 from app.services.supabase_client import supabase_service
+from app.utils.html_balance import has_renderable_body
 
 # Marker object written into a subdomain's storage folder when the site is
 # deleted (audit C7). The subdomain middleware checks for it and refuses to
@@ -58,6 +59,10 @@ class StorageService:
 
         Returns the subdomain URL (e.g., https://kedai-ali.binaapp.my)
         """
+        # A page that shows nothing must never go live, whoever asks.
+        if not has_renderable_body(html_content):
+            raise ValueError(f"refusing to publish {subdomain}: the page shows nothing")
+
         try:
             html_bytes = html_content.encode('utf-8')
 

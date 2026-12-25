@@ -461,6 +461,11 @@ async def generate_website_content(
             logger.error(f"❌ {error_msg}")
             raise Exception(error_msg)
 
+        # Before the usage charge: a blank page is a failed build.
+        from app.services.page_edit import BLANK_BUILD_MESSAGE, is_blank_build
+        if is_blank_build(ai_response.html_content):
+            raise RuntimeError(BLANK_BUILD_MESSAGE)
+
         # Track AI usage after successful generation. Skipped entirely for
         # a free make-good regeneration: neither ai_hero_used nor
         # ai_images_used moves — the bypass is this explicit branch, never
@@ -1152,6 +1157,15 @@ async def publish_website(
         # publish HTML with unclosed mid-body tags or missing </html>.
         # Override with ?force=true (audit-logged).
         from app.utils.html_balance import is_html_balanced
+        from app.utils.html_balance import has_renderable_body
+        if not has_renderable_body(website["html_content"]):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "error": "page_empty",
+                    "message": "Laman web ini kosong dan tidak boleh diterbitkan. Sila jana semula laman web anda.",
+                },
+            )
         is_balanced, unbalanced = is_html_balanced(website["html_content"])
         force = (http_request.query_params.get("force") or "").lower() in ("1", "true", "yes")
         if not is_balanced:
@@ -2763,7 +2777,10 @@ async def update_website_domain(
             detail="Failed to update domain",
         )
 
-    if rewritten and website.get("status") == "published":
+    # The stored copy can be cut off while the live page is whole: then the
+    # live page is left alone.
+    from app.services.page_edit import page_problem
+    if rewritten and website.get("status") == "published" and not page_problem(rewritten):
         try:
             await storage_service.publish_website(
                 subdomain=subdomain,

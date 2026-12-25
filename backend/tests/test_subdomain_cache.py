@@ -92,7 +92,7 @@ class TestPublishInvalidates:
             patch.object(ss.storage_service.supabase, "upload_file", new=AsyncMock(return_value="https://x/1")),
             patch.object(ss.storage_service.supabase, "delete_file", new=AsyncMock(return_value=True)),
         ):
-            url = await ss.storage_service.upload_website("user-1", "kedai", "<html>new</html>")
+            url = await ss.storage_service.upload_website("user-1", "kedai", "<html><body>new</body></html>")
         assert url.startswith("https://kedai.")
         assert mw._cache_get(mw._storage_html_cache, "kedai") is None
 
@@ -102,7 +102,7 @@ class TestPublishInvalidates:
             patch.object(ss.storage_service.supabase, "delete_file", new=AsyncMock(return_value=True)),
             patch.object(mw, "invalidate_site_cache", side_effect=RuntimeError("boom")),
         ):
-            url = await ss.storage_service.upload_website("user-1", "kedai", "<html>new</html>")
+            url = await ss.storage_service.upload_website("user-1", "kedai", "<html><body>new</body></html>")
         assert url.startswith("https://kedai.")
 
 

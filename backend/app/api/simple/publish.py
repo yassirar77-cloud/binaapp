@@ -21,6 +21,7 @@ from app.services.supabase_client import supabase_service
 from app.core.security import get_optional_current_user
 from app.core.config import settings
 from app.services.delivery_markers import has_delivery_markers
+from app.services.page_edit import page_problem
 from app.services.subscription_service import subscription_service
 from app.utils.html_inject import insert_before_body
 
@@ -358,6 +359,15 @@ async def publish_website(
         # publish HTML with unclosed mid-body tags or missing </html>.
         # Override with ?force=true (audit-logged).
         from app.utils.html_balance import is_html_balanced
+        # After the repair above a cut-off page is balanced but empty.
+        if page_problem(html_content) == "empty_body":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "error": "page_empty",
+                    "message": "Laman web ini kosong dan tidak boleh diterbitkan. Sila jana semula laman web anda.",
+                },
+            )
         is_balanced, unbalanced = is_html_balanced(html_content)
         force = (http_request.query_params.get("force") or "").lower() in ("1", "true", "yes")
         if not is_balanced:
@@ -1009,6 +1019,11 @@ async def republish_all_websites(
             html_content = website.get("html_content", "")
 
             if not all([website_id, subdomain, user_id, html_content]):
+                results["skipped"] += 1
+                continue
+
+            # The stored copy can be cut off while the live page is whole.
+            if page_problem(html_content):
                 results["skipped"] += 1
                 continue
 

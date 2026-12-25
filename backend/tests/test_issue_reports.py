@@ -504,7 +504,7 @@ class TestFreeRegenBackgroundTask:
 
     def _ai_response(self, ai_images_count=3):
         return AIGenerationResponse(
-            html_content="<html><body>regenerated</body></html>",
+            html_content="<html><body><h1>regenerated</h1></body></html>",
             meta_title="t",
             meta_description="d",
             sections=["Hero"],

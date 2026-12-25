@@ -24,6 +24,8 @@ from app.services.supabase_client import (
     unknown_column,
 )
 
+PAGE = "<html><body>x</body></html>"
+
 PGRST204 = (
     '{"code":"PGRST204","details":null,"hint":null,"message":"Could not find '
     "the 'integrations' column of 'websites' in the schema cache\"}"
@@ -92,14 +94,14 @@ class TestTheWriteSurvivesSchemaDrift:
         ])
         ok = await service.update_website(
             "ae906a32",
-            {"html_content": "<html>…</html>", "integrations": ["WhatsApp"], "generation_count": 4},
+            {"html_content": "<html><body>…</body></html>", "integrations": ["WhatsApp"], "generation_count": 4},
         )
         assert ok is True
         assert len(client.sent) == 2
         assert "integrations" in client.sent[0]
         assert "integrations" not in client.sent[1]
         # The point of the retry: the page and the counter are still written.
-        assert client.sent[1]["html_content"] == "<html>…</html>"
+        assert client.sent[1]["html_content"] == "<html><body>…</body></html>"
         assert client.sent[1]["generation_count"] == 4
 
     @pytest.mark.asyncio
@@ -108,7 +110,7 @@ class TestTheWriteSurvivesSchemaDrift:
             FakeResponse(400, text=PGRST204),
             FakeResponse(200, payload=[{"id": "x"}]),
         ])
-        payload = {"html_content": "<html></html>", "integrations": []}
+        payload = {"html_content": "<html><body>x</body></html>", "integrations": []}
         await service.update_website("x", payload)
         assert "integrations" in payload
 
@@ -116,25 +118,25 @@ class TestTheWriteSurvivesSchemaDrift:
     async def test_a_column_that_matters_is_never_dropped(self):
         missing_html = PGRST204.replace("integrations", "html_content")
         service, client = _service([FakeResponse(400, text=missing_html)])
-        ok = await service.update_website("x", {"html_content": "<html></html>"})
+        ok = await service.update_website("x", {"html_content": "<html><body>x</body></html>"})
         assert ok is False
         assert len(client.sent) == 1
 
     @pytest.mark.asyncio
     async def test_an_ordinary_failure_is_still_a_failure(self):
         service, client = _service([FakeResponse(500, text="upstream exploded")])
-        assert await service.update_website("x", {"html_content": "h"}) is False
+        assert await service.update_website("x", {"html_content": PAGE}) is False
         assert len(client.sent) == 1
 
     @pytest.mark.asyncio
     async def test_zero_rows_is_still_a_failure(self):
         service, _client = _service([FakeResponse(200, payload=[])])
-        assert await service.update_website("x", {"html_content": "h"}) is False
+        assert await service.update_website("x", {"html_content": PAGE}) is False
 
     @pytest.mark.asyncio
     async def test_a_clean_write_makes_exactly_one_request(self):
         service, client = _service([FakeResponse(200, payload=[{"id": "x"}])])
-        assert await service.update_website("x", {"html_content": "h"}) is True
+        assert await service.update_website("x", {"html_content": PAGE}) is True
         assert len(client.sent) == 1
 
     @pytest.mark.asyncio
@@ -147,10 +149,10 @@ class TestTheWriteSurvivesSchemaDrift:
             FakeResponse(200, payload=[{"id": "x"}]),
         ])
         ok = await service.update_website(
-            "x", {"html_content": "h", "integrations": [], "sections": []}
+            "x", {"html_content": PAGE, "integrations": [], "sections": []}
         )
         assert ok is True
-        assert client.sent[-1] == {"html_content": "h"}
+        assert client.sent[-1] == {"html_content": PAGE}
 
     @pytest.mark.asyncio
     async def test_nothing_left_to_write_is_a_failure_not_a_success(self):

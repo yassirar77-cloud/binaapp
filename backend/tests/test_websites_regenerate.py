@@ -286,7 +286,7 @@ class TestGenerationCountIncrementsOnlyOnSuccess:
             "generation_count": 4,
         }
         fake_response = AIGenerationResponse(
-            html_content="<html><body>generated</body></html>",
+            html_content="<html><body><h1>generated</h1></body></html>",
             css_content=None,
             js_content=None,
             meta_title="Kek Lapis Sarawak",
