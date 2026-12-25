@@ -142,7 +142,10 @@ def draft_website_id(html: Any) -> Optional[str]:
     """The id of the draft row a generated page was saved under (the page's
     widgets carry it)."""
     match = _EMBEDDED_ID.search(str(html or ""))
-    return match.group(1).lower() if match else None
+    if match:
+        return match.group(1).lower()
+    from app.services.site_stamp import stamped_site_id
+    return stamped_site_id(html)
 
 
 def publish_page_url(website_id: str) -> str:

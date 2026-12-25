@@ -3011,6 +3011,12 @@ async def run_generation_task(
             description=description, stage="final",
         )
 
+        # The page carries the id of the draft row it is about to be saved
+        # as, so publishing it later turns that row live instead of adding
+        # a second one (see app/services/site_stamp.py).
+        from app.services.site_stamp import stamp_site_id
+        html = stamp_site_id(html, generated_website_id)
+
         # Step 5: MARK COMPLETED - THIS IS CRITICAL!
         logger.info(f"💾 Saving completed job to Supabase... (job_id={job_id})")
         logger.info(f"   HTML length: {len(html)} chars")
@@ -4212,7 +4218,11 @@ def _extract_embedded_website_id(html: str) -> Optional[str]:
     if not html:
         return None
     m = re.search(r'data-website-id=["\']([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})["\']', html)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    # A page built without a widget carries its id in the head instead.
+    from app.services.site_stamp import stamped_site_id
+    return stamped_site_id(html)
 
 
 def fix_website_id_in_html(html: str, correct_website_id: str) -> str:
@@ -4228,6 +4238,10 @@ def fix_website_id_in_html(html: str, correct_website_id: str) -> str:
         f'data-website-id="{correct_website_id}"',
         html
     )
+
+    # The id in the head of a generated page (see app/services/site_stamp.py)
+    from app.services.site_stamp import restamp_site_id
+    html = restamp_site_id(html, correct_website_id)
 
     # JS initializer: websiteId: '...'
     html = re.sub(
@@ -4792,7 +4806,19 @@ async def publish_website(
                     ).eq("id", _embedded_id).limit(1).execute()
                     if _draft.data:
                         _drow = _draft.data[0]
-                        if _drow.get("status") == "pending_payment" and _drow.get("user_id") in (None, user_id):
+                        # The address may already carry another of their
+                        # sites (the same shop rebuilt and published again):
+                        # that row is the one to republish, decided below.
+                        _held = supabase.table("websites").select("id").eq(
+                            "subdomain", subdomain
+                        ).limit(1).execute()
+                        _holder = (_held.data or [{}])[0].get("id")
+                        _address_free = not _holder or _holder == _embedded_id
+                        if (
+                            _address_free
+                            and _drow.get("status") == "pending_payment"
+                            and _drow.get("user_id") in (None, user_id)
+                        ):
                             website_id = _embedded_id  # reuse → upsert flips it to published
                             is_promotion = True
                             logger.info(
