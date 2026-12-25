@@ -454,13 +454,15 @@ async def get_available_addons():
                 "type": "rider",
                 "name": "Rider Tambahan",
                 "description": "Tambah 1 slot rider",
-                "price": 3.00
+                "price": 3.00,
+                "requires_plan": "pro"
             },
             {
                 "type": "zone",
                 "name": "Zon Penghantaran Tambahan",
                 "description": "Tambah 1 zon penghantaran",
-                "price": 2.00
+                "price": 2.00,
+                "requires_plan": "pro"
             },
             {
                 "type": "hero_video",
@@ -539,6 +541,13 @@ async def purchase_addon(
                     )
                 )
 
+        # Zones and riders do nothing without the delivery system.
+        if await plan_features.addon_requires_delivery_plan(user_id, addon_type):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=plan_features.DELIVERY_PLAN_ADDON_MESSAGE,
+            )
+
         # Website slots and hero video clips are useless on the preview-only
         # Free plan — refuse the sale and point at the Starter upgrade.
         if await plan_features.addon_requires_paid_plan(user_id, addon_type):
@@ -561,7 +570,8 @@ async def purchase_addon(
             "ai_hero": "Penjanaan AI Hero",
             "website": "Laman Web Tambahan",
             "rider": "Rider Tambahan",
-            "zone": "Zon Penghantaran"
+            "zone": "Zon Penghantaran",
+            "hero_video": "Video Latar Hero"
         }
 
         addon_name = addon_names.get(addon_type, addon_type)

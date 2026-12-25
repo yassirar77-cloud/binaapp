@@ -13,9 +13,23 @@ import {
 import type { Addon, UsageResponse } from '../types';
 import SectionHeader from './SectionHeader';
 
+/** Plans that include the delivery system, as the backend names them. */
+const DELIVERY_PLANS = ['pro', 'basic'];
+
+/**
+ * An add-on the user's plan cannot use: zones and riders belong to the
+ * delivery system, which is on the Bisnes plan only. It is shown locked,
+ * so nobody on RM5 pays for a zone that does nothing.
+ */
+export function addonLocked(addon: Addon, planName: string | null | undefined): boolean {
+  if (!addon.requires_plan) return false;
+  return !DELIVERY_PLANS.includes((planName || '').toLowerCase());
+}
+
 interface Props {
   addons: Addon[];
   usage: UsageResponse | null;
+  planName?: string | null;
   processing: boolean;
   onBuy: (addonType: string) => void;
 }
@@ -57,11 +71,13 @@ function ownedCredits(addonType: string, usage: UsageResponse | null): number {
 function AddonCard({
   addon,
   owned,
+  locked,
   processing,
   onBuy,
 }: {
   addon: Addon;
   owned: number;
+  locked: boolean;
   processing: boolean;
   onBuy: (type: string) => void;
 }) {
@@ -101,6 +117,14 @@ function AddonCard({
         <span className="text-[20px] font-bold tracking-[-0.03em] tabular-nums text-ink-900">
           {formatRM(addon.price)}
         </span>
+        {locked ? (
+          <a
+            href="#sec-pelan"
+            className="rounded-[9px] border border-ink-200 px-3 py-[7px] text-[11.5px] font-semibold text-ink-600 no-underline"
+          >
+            Pelan Bisnes RM49
+          </a>
+        ) : (
         <button
           type="button"
           onClick={() => onBuy(addon.type)}
@@ -110,12 +134,13 @@ function AddonCard({
           <Plus size={12} strokeWidth={2.5} />
           {processing ? '…' : 'Beli'}
         </button>
+        )}
       </div>
     </div>
   );
 }
 
-export default function AddonsGrid({ addons, usage, processing, onBuy }: Props) {
+export default function AddonsGrid({ addons, usage, planName, processing, onBuy }: Props) {
   const renderable = addons.filter((a) => {
     if (!a.type || !a.name || a.price === null || a.price === undefined) {
       console.warn(
@@ -145,6 +170,7 @@ export default function AddonsGrid({ addons, usage, processing, onBuy }: Props) 
             key={addon.type}
             addon={addon}
             owned={ownedCredits(addon.type, usage)}
+            locked={addonLocked(addon, planName)}
             processing={processing}
             onBuy={onBuy}
           />

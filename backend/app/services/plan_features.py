@@ -247,6 +247,25 @@ async def addon_requires_paid_plan(user_id: str, addon_type: str) -> bool:
     return not await has_paid_publish_plan(user_id)
 
 
+#: Add-ons that only do something on a plan with the delivery system.
+DELIVERY_PLAN_ADDONS = ("zone", "rider")
+DELIVERY_PLAN_ADDON_MESSAGE = (
+    "Addon ini untuk pelan Bisnes (RM49/bulan) sahaja, kerana sistem "
+    "penghantaran hanya ada pada pelan Bisnes. Sila naik taraf dahulu."
+)
+
+
+async def addon_requires_delivery_plan(user_id: str, addon_type: str) -> bool:
+    """True when ``addon_type`` is a delivery add-on and this user's plan has
+    no delivery system, so the add-on would be paid for and do nothing.
+
+    Found 25 Dec 2026: an RM5 account could still buy "Zon Penghantaran
+    Tambahan" (RM2) after delivery became a Bisnes feature."""
+    if addon_type not in DELIVERY_PLAN_ADDONS:
+        return False
+    return not await can_use_delivery(user_id)
+
+
 async def hero_video_access(user_id: str) -> Dict[str, Any]:
     """How this user may generate a hero video.
 

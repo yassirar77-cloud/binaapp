@@ -1933,9 +1933,17 @@ async def purchase_addon(
                     )
                 )
 
+        from app.services import plan_features as _plan_features
+
+        # Zones and riders do nothing without the delivery system.
+        if await _plan_features.addon_requires_delivery_plan(user_id, addon_type):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_plan_features.DELIVERY_PLAN_ADDON_MESSAGE,
+            )
+
         # Website slots and hero video clips are useless on the preview-only
         # Free plan — refuse the sale and point at the Starter upgrade.
-        from app.services import plan_features as _plan_features
         if await _plan_features.addon_requires_paid_plan(user_id, addon_type):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
