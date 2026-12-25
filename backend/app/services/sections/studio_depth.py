@@ -1062,12 +1062,13 @@ __ARROW_RULE__.bs-kicker::before,.bs-hero:not([data-hero]):not(.bs-hero-solid) .
 .bs-hero.bs-hero-solid::before,.bs-hero[data-hero="split"]::before{content:"";display:block;position:absolute;z-index:-1;inset:0 var(--gutter);width:auto;height:auto;border-radius:0;pointer-events:none;-webkit-mask-image:none;mask-image:none;background:linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/calc(100% / 6) 100%;border-right:1px solid var(--line)}
 @media (max-width:639px){.bs-hero.bs-hero-solid::before,.bs-hero[data-hero="split"]::before{background-size:calc(100% / 3) 100%}}
 .bs-hero[data-hero="split"] .bs-wrap{gap:clamp(4rem,8vw,6rem);padding-bottom:clamp(5rem,9vw,7.5rem)}
-.bs-hero[data-hero="split"] .bs-hero-figure{width:100%;max-width:min(18rem,54%);margin:0 auto;transform-style:preserve-3d;transform:perspective(1500px) rotateY(calc(-26deg + var(--mx) * 10deg)) rotateX(calc(var(--my) * -3deg))}
+.bs-hero[data-hero="split"] .bs-hero-figure{width:100%;max-width:min(23rem,74%);margin:0 auto;transform-style:preserve-3d;transform:perspective(1500px) rotateY(calc(-26deg + var(--mx) * 10deg)) rotateX(calc(var(--my) * -3deg))}
 @media (prefers-reduced-motion:no-preference){
 .bs-hero[data-hero="split"] .bs-hero-figure{animation:bs-sway 9s ease-in-out infinite alternate}
 }
 @keyframes bs-sway{from{transform:perspective(1500px) rotateY(calc(-30deg + var(--mx) * 10deg)) rotateX(calc(var(--my) * -3deg))}to{transform:perspective(1500px) rotateY(calc(-18deg + var(--mx) * 10deg)) rotateX(calc(var(--my) * -3deg))}}
-.bs-hero[data-hero="split"] .bs-hero-media{aspect-ratio:9/16;max-height:none;border:0;border-radius:0}
+/* 3/4, not 9/16: at 9/16 and half the column the photo was a 171px strip on a phone */
+.bs-hero[data-hero="split"] .bs-hero-media{aspect-ratio:3/4;max-height:none;border:0;border-radius:0}
 /* its side: hinged on the near edge, running back */
 .bs-hero[data-hero="split"] .bs-hero-figure::after{content:"";position:absolute;z-index:1;top:0;bottom:0;right:0;width:clamp(2.6rem,6vw,4.2rem);pointer-events:none;background:linear-gradient(90deg,rgba(0,0,0,.24) 0%,rgba(0,0,0,0) 100%),var(--primary-color);transform-origin:100% 50%;transform:rotateY(-90deg)}
 /* and the shadow it stands in */

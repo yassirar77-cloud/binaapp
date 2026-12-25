@@ -62,7 +62,7 @@ def compose_page(spec: SiteSpec, theme: Theme, copy: Copy, *, description: Optio
     wordmark = studio.render_wordmark(spec, font_class(theme.display_font)) if studio.has_wordmark(look) else ""
     renderers = {
         "nav": lambda: render_nav(spec),
-        "hero": lambda: render_hero(spec, copy, theme.hero, seal),
+        "hero": lambda: render_hero(spec, copy, theme.hero, seal, studio.hero_frame(look)),
         "options": lambda: render_options_strip(spec),
         "promo": lambda: render_promo(spec),
         "banners": lambda: render_banners(spec),

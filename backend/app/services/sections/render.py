@@ -389,7 +389,7 @@ def _hero_card(spec: SiteSpec) -> str:
     )
 
 
-def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "") -> str:
+def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "", frame: str = "") -> str:
     """Three compositions from one set of parts:
 
     * a photo and ``hero="cover"``: the photo fills the section under a
@@ -402,6 +402,9 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "")
     ``seal`` is the round seal of the atelier and block looks
     (``studio.render_seal``): it sits on the corner of the framed photo, or
     of the section when the photo fills it or there is none.
+
+    ``frame`` is the shape of a look's photo frame ("3:4") when it is far
+    from the hero's own 16:9 crop: the framed photo is then cropped to it.
     """
     has_photo = bool(spec.hero_url)
     split = has_photo and hero == "split"
@@ -422,9 +425,16 @@ def render_hero(spec: SiteSpec, copy: Copy, hero: str = "cover", seal: str = "")
         wrap_cls = "bs-wrap bs-has-card" if card else "bs-wrap"
         return f'<section class="bs-hero bs-hero-solid" id="home"><div class="{wrap_cls}">{text}{card}</div>{seal}</section>'
     label = f'<span class="bs-ai-label">{esc(AI_LABEL[spec.lang])}</span>' if spec.hero_illustrative else ""
+    src, width, height = spec.hero_url, 1600, 900
+    if split and frame:
+        from app.services.image_intelligence import recrop
+        framed = recrop(src, frame)
+        if framed != src:
+            fw, fh = (int(n) for n in frame.split(":"))
+            src, width, height = framed, 900, round(900 * fh / fw)
     media = (
-        f'<div class="bs-hero-media"><img src="{esc(spec.hero_url)}" alt="{esc(spec.business_name)}" '
-        f'width="1600" height="900" fetchpriority="high">{label}</div>'
+        f'<div class="bs-hero-media"><img src="{esc(src)}" alt="{esc(spec.business_name)}" '
+        f'width="{width}" height="{height}" fetchpriority="high">{label}</div>'
     )
     if split:
         return (

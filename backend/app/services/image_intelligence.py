@@ -96,6 +96,27 @@ def cloudinary_transform(url: str, role: str) -> str:
     return f"{m.group(1)}{transform}/{rest}"
 
 
+def recrop(url: str, ratio: str, width: int = 900) -> str:
+    """The same Cloudinary picture, cropped for a frame of another shape.
+
+    The hero is cropped 16:9 before the page's look is chosen. A look that
+    frames it tall showed only the middle strip of that wide crop (the slab
+    look, 25 Dec 2026: fish tails and half a prawn). Asking Cloudinary for
+    the frame's own ratio lets it keep the subject in view. Anything that
+    is not a Cloudinary URL with a crop transform is returned unchanged."""
+    if not url or not isinstance(url, str) or not re.fullmatch(r"\d{1,2}:\d{1,2}", ratio or ""):
+        return url
+    m = _CLOUDINARY_UPLOAD_RE.match(url.strip())
+    if not m:
+        return url
+    first, _, tail = m.group(2).partition("/")
+    if not tail or not _TRANSFORM_SEGMENT_RE.match(first) or "ar_" not in first:
+        return url
+    parts = [f"ar_{ratio}" if part.startswith("ar_") else f"w_{int(width)}" if part.startswith("w_") else part
+             for part in first.split(",")]
+    return f"{m.group(1)}{','.join(parts)}/{tail}"
+
+
 def apply_section_crops(image_urls: Dict[str, str], *, item_role: str = "menu") -> Dict[str, str]:
     """Crop the hero to 16:9 and every gallery slot to the item ratio."""
     out = dict(image_urls or {})

@@ -412,8 +412,8 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         key="fishmonger",
         vision_label="fresh raw fish and seafood for sale (whole uncooked fish, prawns, squid or shellfish, usually on ice)",
         hero_clause=(
-            "fresh whole raw fish, prawns and squid laid out on crushed ice at a clean fish market counter, "
-            "uncooked, glistening, bright natural daylight, seen from above, no people"
+            "fresh whole raw fish, grey-green raw prawns and squid laid out on crushed ice at a clean fish market "
+            "counter, uncooked, glistening, bright natural daylight, seen from above, no people"
         ),
         item_clause=(
             "{item}, fresh whole raw fish laid on crushed ice at a clean fish market counter, uncooked, "
@@ -425,7 +425,10 @@ SUBJECTS: Tuple[ImageSubject, ...] = (
         ),
         service_scenes=(
             (("udang", "prawn", "shrimp"),
-             "a pile of fresh raw whole prawns in their shells on crushed ice, uncooked, seen from above, natural daylight, no people"),
+             # Colour is stated: "raw prawns" alone came back orange, which is
+             # how a prawn looks once it is boiled (kedaijer, 25 Dec 2026).
+             "a pile of fresh raw whole prawns in their shells on crushed ice, uncooked, the shells grey-green and "
+             "translucent with dark bands, not orange and not pink, seen from above, natural daylight, no people"),
             (("sotong", "squid", "cumi"),
              "fresh raw whole squid on crushed ice, uncooked, seen from above, natural daylight, no people"),
             (("ketam", "crab"),
