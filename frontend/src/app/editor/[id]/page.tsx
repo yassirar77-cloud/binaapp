@@ -68,6 +68,12 @@ function mapQuickEditError(code?: string): string {
       return 'Data tidak lengkap. Cuba lagi.';
     case 'Unauthorized':
       return 'Sila log masuk semula.';
+    case 'Edit not applied':
+      return 'AI tidak dapat buat perubahan ini. Halaman anda tidak berubah. Cuba ayat yang lebih khusus.';
+    case 'Page incomplete':
+      return 'Halaman ini tidak lengkap. Pulihkan versi terdahulu di Sejarah Versi.';
+    case 'Page too long':
+      return 'Halaman ini terlalu panjang untuk diubah oleh AI.';
     default:
       return 'Gagal. Cuba lagi.';
   }
@@ -274,6 +280,14 @@ export default function EditorPage() {
           return;
         } else if (response.status === 401) {
           router.push('/login');
+          return;
+        } else if (response.status === 422) {
+          // The backend refused a cut-off page; the live site is unchanged.
+          const data = await response.json().catch(() => ({}));
+          toast.error(
+            data?.detail?.message || 'Halaman ini tidak lengkap, jadi ia tidak disimpan.',
+            { duration: 8000 }
+          );
           return;
         } else {
           throw new Error('Failed to save via API');
