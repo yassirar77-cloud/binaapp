@@ -121,7 +121,9 @@ export default function DashboardPage() {
       const fetchWebsites = () =>
         client
           .from('websites')
-          .select('*')
+          // Only what the cards show. select('*') also downloaded every
+          // site's full HTML (about 60 KB each) just to list their names.
+          .select('id, name, subdomain, published_url, public_url, site_domain, created_at, updated_at')
           .eq('user_id', currentUser.id)
           // Most recently worked-on first. Publishing to a subdomain the
           // merchant already owns UPDATES that row and keeps its original

@@ -21,6 +21,14 @@ from app.services.subscription_service import SubscriptionService, subscription_
 
 FAKE_USER = {"sub": "user-abc-123", "email": "buyer@example.com"}
 
+@pytest.fixture(autouse=True)
+def _no_subscription_row():
+    """check_limit / get_usage_with_limits read the subscription row once and
+    derive limits and status from it; the tests here stub those two, so the
+    row itself is stubbed too and nothing reaches the network."""
+    with patch.object(subscription_service, "get_user_subscription", AsyncMock(return_value=None)):
+        yield
+
 
 class TestLineupConstants:
     def test_basic_not_purchasable_but_still_defined(self):

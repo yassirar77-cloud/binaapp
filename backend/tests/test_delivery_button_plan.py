@@ -181,7 +181,7 @@ class _Zones:
 
 def _kept(status=200, rows=()):
     client = _Zones(status, list(rows))
-    with patch.object(plan_features.httpx, "AsyncClient", lambda **kw: client):
+    with patch.object(plan_features, "pooled_client", lambda: client):
         return asyncio.run(plan_features.site_keeps_delivery(WEBSITE_ID)), client
 
 

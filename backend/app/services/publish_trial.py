@@ -20,6 +20,7 @@ import httpx
 from loguru import logger
 
 from app.core.config import settings
+from app.core.http_pool import pooled_client
 
 TRIAL_DAYS = 7
 OFFER_VALID_DAYS = 30
@@ -122,7 +123,7 @@ def follow_up_allowed(row: Optional[Dict[str, Any]], now: Optional[datetime] = N
 async def get_publish_trial(user_id: str) -> Optional[Dict[str, Any]]:
     """The user's trial row, or None (also on error — fail closed)."""
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with pooled_client() as client:
             resp = await client.get(
                 _TABLE_URL,
                 headers=_headers(),

@@ -16,6 +16,7 @@ from loguru import logger
 import httpx
 
 from app.core.config import settings
+from app.core.http_pool import pooled_client
 
 
 class WebsiteLockChecker:
@@ -85,7 +86,7 @@ class WebsiteLockChecker:
                 "select": "is_locked,locked_at,lock_reason"
             }
 
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with pooled_client() as client:
                 response = await client.get(url, headers=self.headers, params=params)
 
             if response.status_code != 200:
@@ -138,7 +139,7 @@ class WebsiteLockChecker:
                     "select": "user_id"
                 }
 
-                async with httpx.AsyncClient(timeout=5.0) as client:
+                async with pooled_client() as client:
                     response = await client.get(url, headers=self.headers, params=params)
 
                 if response.status_code != 200:
@@ -166,7 +167,7 @@ class WebsiteLockChecker:
                 "limit": "1",
             }
 
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with pooled_client() as client:
                 sub_response = await client.get(sub_url, headers=self.headers, params=sub_params)
 
             if sub_response.status_code != 200:
@@ -216,7 +217,7 @@ class WebsiteLockChecker:
                 "select": "is_locked,lock_reason"
             }
 
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with pooled_client() as client:
                 response = await client.get(url, headers=self.headers, params=params)
 
             if response.status_code == 200:
