@@ -353,6 +353,39 @@ async def get_menu_items(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
+async def _show_new_price_on_page(website_id: str, item: dict, user_id: str) -> bool:
+    """Write a menu item's new price into its card on the site's page, and
+    onto the live site when it is published. Never raises: the price is
+    already saved for the order cart."""
+    try:
+        from app.services import website_versions
+        from app.services.menu_price_sync import page_with_item_price
+        from app.services.storage_service import storage_service
+        from app.services.supabase_client import supabase_service
+
+        website = await supabase_service.get_website(website_id)
+        if not website:
+            return False
+        new_page = page_with_item_price(
+            website.get("html_content") or "", item.get("name"), item.get("price")
+        )
+        if not new_page:
+            return False
+        await website_versions.snapshot(website_id, website.get("html_content"), "manual_save", user_id)
+        if not await supabase_service.update_website(website_id, {"html_content": new_page}):
+            return False
+        if website.get("status") == "published" and website.get("subdomain"):
+            await storage_service.publish_website(
+                subdomain=website["subdomain"], html_content=new_page,
+                website_id=website_id, user_id=user_id,
+            )
+        logger.info(f"🍽️ Page price updated for an item of {website_id}")
+        return True
+    except Exception as err:
+        logger.warning(f"🍽️ Page price not updated for {website_id}: {err}")
+        return False
+
+
 @router.put("/websites/{website_id}/menu-items/{item_id}", response_model=MenuItemResponse)
 async def update_menu_item(
     website_id: str,
@@ -381,6 +414,10 @@ async def update_menu_item(
 
         if not result.data:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
+
+        # A price changed here must also change on the page customers read.
+        if "price" in update_data:
+            await _show_new_price_on_page(website_id, result.data[0], current_user.get("sub"))
 
         return result.data[0]
     except HTTPException:
