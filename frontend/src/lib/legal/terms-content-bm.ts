@@ -6,7 +6,9 @@
  * (`prevailingLanguage`), the BM version controls if there is any
  * conflict with the EN translation built in Step 3d.
  *
- * Effective: 21 Oktober 2026. Supersedes v3.0 (21 Mei 2026), v2.0
+ * v3.2 effective 1 Februari 2027 (the Starter plan no longer lists a
+ * delivery zone; announced 25 Disember 2026, 30 days' notice under section
+ * 22). Supersedes v3.1 (21 Oktober 2026), v3.0 (21 Mei 2026), v2.0
  * (31 Januari 2025) and v1.0.
  *
  * Maintenance notes:
@@ -92,9 +94,9 @@ export type TermsOfService = {
 };
 
 export const termsBM: TermsOfService = {
-  version: '3.1',
-  effectiveDate: '21 Oktober 2026',
-  lastUpdated: '3 Disember 2026',
+  version: '3.2',
+  effectiveDate: '1 Februari 2027',
+  lastUpdated: '25 Disember 2026',
   estimatedReadingMinutes: 55,
 
   executiveSummary: {
@@ -344,7 +346,8 @@ Apabila kuota mencapai had, fungsi yang berkaitan akan **disekat**. Anda mempuny
             '20 item menu (per web)',
             '3 imej AI hero / bulan',
             '10 imej AI menu / bulan',
-            '1 zon penghantaran',
+            'Pesanan melalui butang WhatsApp',
+            'Sistem penghantaran (butang "Pesan Delivery" dan troli pesanan) tidak termasuk: pelan Pro sahaja',
             '0 slot rider (addon diperlukan)',
             'Sokongan emel (respons 48-72 jam waktu perniagaan)',
           ],
@@ -1649,15 +1652,24 @@ Penerimaan ini kekal berkuat kuasa sehingga akaun anda ditamatkan atau Terma dip
 
 Setiap kemas kini versi disenaraikan dengan nombor versi, tarikh, dan ringkasan perubahan material. Perubahan kecil seperti pembetulan tatabahasa atau penjelasan teks tidak disenaraikan secara individu.
 
-**Versi semasa:** v3.1 (berkuat kuasa 21 Oktober 2026)
+**Versi semasa:** v3.2 (berkuat kuasa 1 Februari 2027; diumumkan 25 Disember 2026). Sehingga 1 Februari 2027, v3.1 terus terpakai kepada pelanggan yang melanggan sebelum 25 Disember 2026.
 
-**Versi terdahulu:** v3.0 (21 Mei 2026)
+**Versi terdahulu:** v3.1 (21 Oktober 2026), v3.0 (21 Mei 2026)
 
 **Versi terdahulu boleh diminta** dengan menghubungi admin@binaapp.my jika anda ingin meninjau versi sebelumnya.`,
     },
   ],
 
   changelog: [
+    {
+      version: '3.2',
+      date: '1 Februari 2027',
+      changes: [
+        'MATERIAL — Pelan Starter (RM 5/bulan) tidak lagi menyenaraikan "1 zon penghantaran". Pesanan dalam pelan Starter dibuat melalui butang WhatsApp; sistem penghantaran (butang "Pesan Delivery", troli pesanan, rider dan penjejakan GPS) disediakan dalam pelan Pro (seksyen 4);',
+        'Laman web yang mempunyai zon penghantaran aktif sebelum 26 Disember 2026 mengekalkan butang "Pesan Delivery" selagi langganannya aktif;',
+        'Diumumkan pada 25 Disember 2026 dengan notis 30 hari mengikut seksyen 22. Pelanggan sedia ada boleh membatalkan langganan tanpa penalti sebelum 1 Februari 2027.',
+      ],
+    },
     {
       version: '3.1',
       date: '21 Oktober 2026',
