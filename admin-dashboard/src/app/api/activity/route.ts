@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { isPaidPayment } from '@/lib/revenue'
 
+import { requireFounder } from '@/lib/require-founder'
+
 export const dynamic = 'force-dynamic'
 
 type ActivityItem = {
@@ -13,7 +15,9 @@ type ActivityItem = {
   severity?: 'info' | 'success' | 'warning' | 'error'
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 

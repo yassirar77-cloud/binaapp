@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { useAuth } from '@/lib/auth-context'
+import { adminFetch } from '@/lib/admin-fetch'
 import { HomePage } from './pages/HomePage'
 import { UsersPage } from './pages/UsersPage'
 import { RevenuePage } from './pages/RevenuePage'
@@ -84,9 +85,8 @@ export function Dashboard() {
 
   const fetchErrorCount = useCallback(async () => {
     try {
-      const today = new Date().toISOString().split('T')[0] + 'T00:00:00.000Z'
-      const res = await fetch(`/api/errors?since=${today}&count_only=true`)
-      const data = await res.json()
+      // The server counts from midnight Malaysia time.
+      const data = await adminFetch('/api/errors?count_only=true')
       setErrorCount(data.count ?? 0)
     } catch {
       // ignore

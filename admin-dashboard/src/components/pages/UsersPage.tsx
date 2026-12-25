@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { Card, SearchInput, FilterChip, Badge, LoadingSpinner, EmptyState } from '@/components/ui/Card'
@@ -47,8 +48,7 @@ export function UsersPage() {
       const params = new URLSearchParams()
       if (search) params.set('search', search)
       if (planFilter) params.set('plan', planFilter)
-      const res = await fetch(`/api/users?${params}`)
-      const data = await res.json()
+      const data = await adminFetch(`/api/users?${params}`)
       setUsers(data.users ?? [])
       setTotal(data.total ?? 0)
     } catch (err) {

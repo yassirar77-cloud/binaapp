@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/ui/Card'
@@ -38,8 +39,7 @@ export function ErrorsPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch('/api/errors')
-      const data = await res.json()
+      const data = await adminFetch('/api/errors')
       setErrors(data.errors ?? [])
       setSummary(data.todaySummary ?? { total: 0, deepseek: 0, qwen: 0, stability: 0 })
     } catch (err) {

@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
+import { requireFounder } from '@/lib/require-founder'
+import { safeSearch } from '@/lib/search'
+
 export const dynamic = 'force-dynamic'
 
+const DRAFT_STATUSES = ['pending_payment', 'draft']
+
 export async function GET(request: NextRequest) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
     const { searchParams } = new URL(request.url)
-    const search = searchParams.get('search') || ''
+    const search = safeSearch(searchParams.get('search') || '')
     const status = searchParams.get('status') || ''
     const page = parseInt(searchParams.get('page') || '1')
     const limit = 50
@@ -14,13 +21,17 @@ export async function GET(request: NextRequest) {
     // Query websites without embedded profile join (no direct FK between websites and profiles)
     let query = supabaseAdmin
       .from('websites')
-      .select('id, business_name, business_type, subdomain, status, language, published_at, created_at, error_message, user_id')
+      .select('id, name, business_name, business_type, subdomain, status, language, published_at, created_at, error_message, user_id')
 
     if (search) {
-      query = query.or(`business_name.ilike.%${search}%,subdomain.ilike.%${search}%`)
+      query = query.or(`business_name.ilike.%${search}%,name.ilike.%${search}%,subdomain.ilike.%${search}%`)
     }
 
-    if (status) {
+    // A site that was built and not yet published is stored as
+    // 'pending_payment'; 'draft' is an older name for the same thing.
+    if (status === 'draft') {
+      query = query.in('status', DRAFT_STATUSES)
+    } else if (status) {
       query = query.eq('status', status)
     }
 
@@ -55,7 +66,7 @@ export async function GET(request: NextRequest) {
     const [totalRes, publishedRes, draftRes, failedRes] = await Promise.all([
       supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }),
       supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }).eq('status', 'published'),
-      supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }).eq('status', 'draft'),
+      supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }).in('status', DRAFT_STATUSES),
       supabaseAdmin.from('websites').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
     ])
 
@@ -64,7 +75,7 @@ export async function GET(request: NextRequest) {
 
     const result = (websites ?? []).map(w => ({
       id: w.id,
-      business_name: w.business_name,
+      business_name: w.business_name || w.name,
       business_type: w.business_type,
       subdomain: w.subdomain,
       status: w.status,

@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
+import { requireFounder } from '@/lib/require-founder'
+import { mytStartOfDay } from '@/lib/myt'
+
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
+  const denied = await requireFounder(request)
+  if (denied) return denied
   try {
     const { searchParams } = new URL(request.url)
-    const since = searchParams.get('since') || ''
+    // `since` is used only when it is a real date; anything else means today.
+    const sinceRaw = searchParams.get('since') || ''
+    const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(sinceRaw).toISOString() : ''
     const countOnly = searchParams.get('count_only') === 'true'
 
-    const startOfDay = new Date().toISOString().split('T')[0] + 'T00:00:00.000Z'
+    const startOfDay = mytStartOfDay()
 
     if (countOnly) {
       // Quick count of today's errors

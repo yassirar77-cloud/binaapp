@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/ui/Card'
@@ -40,8 +41,7 @@ export function RevenuePage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch('/api/revenue')
-      const json = await res.json()
+      const json = await adminFetch('/api/revenue')
       setData(json)
     } catch (err) {
       console.error('Failed to fetch revenue:', err)

@@ -35,6 +35,29 @@ jobs:
         pip install ruff
         ruff check .
 
+  admin-test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '20'
+
+    - name: Install dependencies
+      working-directory: ./admin-dashboard
+      run: npm ci
+
+    - name: Type check
+      working-directory: ./admin-dashboard
+      run: npx tsc --noEmit
+
+    - name: Run tests
+      working-directory: ./admin-dashboard
+      run: npm test
+
   frontend-test:
     runs-on: ubuntu-latest
 

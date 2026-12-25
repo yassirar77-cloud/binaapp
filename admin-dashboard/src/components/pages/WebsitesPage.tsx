@@ -1,5 +1,6 @@
 'use client'
 
+import { adminFetch } from '@/lib/admin-fetch'
 import { useState, useEffect, useCallback } from 'react'
 import toast from 'react-hot-toast'
 import { Card, SearchInput, FilterChip, Badge, LoadingSpinner, EmptyState } from '@/components/ui/Card'
@@ -28,6 +29,7 @@ type Counts = {
 const statusConfig: Record<string, { color: 'green' | 'yellow' | 'red' | 'blue' | 'gray'; label: string }> = {
   published: { color: 'green', label: 'Published' },
   draft: { color: 'yellow', label: 'Draft' },
+  pending_payment: { color: 'yellow', label: 'Draft (not published)' },
   generating: { color: 'blue', label: 'Generating' },
   failed: { color: 'red', label: 'Failed' },
 }
@@ -44,8 +46,7 @@ export function WebsitesPage() {
       const params = new URLSearchParams()
       if (search) params.set('search', search)
       if (statusFilter) params.set('status', statusFilter)
-      const res = await fetch(`/api/websites?${params}`)
-      const data = await res.json()
+      const data = await adminFetch(`/api/websites?${params}`)
       setWebsites(data.websites ?? [])
       setCounts(data.counts ?? { total: 0, published: 0, draft: 0, failed: 0 })
     } catch (err) {
