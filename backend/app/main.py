@@ -36,6 +36,7 @@ from app.api.menu_designer import router as menu_designer_router
 from app.api.menu_ocr import router as menu_ocr_router
 from app.api.voice import router as voice_router
 from app.services.templates import template_service
+from app.services import page_edit
 from app.services.edit_guards import apply_edit_guards
 from app.core.security import get_current_user
 from app.core.admin import require_admin
@@ -6525,31 +6526,17 @@ async def edit_html(
 </html>"""
         logger.info("🤖 Using default HTML template")
 
-    # Truncate HTML if too long (DeepSeek supports 64K+ context)
-    MAX_HTML = 150000
-    if len(html) > MAX_HTML:
-        logger.warning(f"🤖 Truncating HTML from {len(html)} to {MAX_HTML}")
-        html = html[:MAX_HTML]
+    # A page that is already cut off cannot be edited into a whole one.
+    if page_edit.page_problem(html):
+        logger.error("🤖 Edit refused: the page in the editor is incomplete")
+        return {"error": "Page incomplete", "success": False}
 
-    prompt = f"""Edit this HTML based on the instruction. Output ONLY the modified HTML, nothing else.
-
-INSTRUCTION: {instruction}
-
-MALAY WORDS:
-- Tukar = Change
-- Tambah = Add
-- Buang/Padam = Remove/Delete
-- Warna = Color
-- Tajuk = Title
-- Harga = Price
-- Telefon = Phone
-- Alamat = Address
-- Gambar = Image
-
-HTML TO EDIT:
-{html}
-
-OUTPUT THE COMPLETE MODIFIED HTML:"""
+    # The model returns only the changes, never the page: a finished page is
+    # far larger than its output cap. See app.services.page_edit.
+    page, kept_blocks = page_edit.hide_blocks(html)
+    if len(page) > page_edit.MAX_PROMPT_HTML:
+        logger.error(f"🤖 Edit refused: page too long ({len(page)} chars)")
+        return {"error": "Page too long", "success": False}
 
     # Use DeepSeek
     try:
@@ -6559,79 +6546,98 @@ OUTPUT THE COMPLETE MODIFIED HTML:"""
             logger.error("🔷 No DEEPSEEK_API_KEY!")
             return {"error": "No API key", "success": False}
 
-        logger.info("🔷 Calling DeepSeek...")
-
-        async with httpx.AsyncClient(timeout=180.0) as client:
-            response = await client.post(
-                "https://api.deepseek.com/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                },
-                json={
-                    "model": DEEPSEEK_MODEL,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 8192,
-                    "temperature": 0.3
-                }
-            )
+        html_result = ""
+        feedback = ""
+        for attempt in (1, 2):
+            logger.info(f"🔷 Calling DeepSeek (attempt {attempt}, {len(page)} chars of page)...")
+            payload = {
+                "model": DEEPSEEK_MODEL,
+                "messages": [
+                    {"role": "user", "content": page_edit.build_prompt(page, instruction, feedback)}
+                ],
+                "max_tokens": 8192,
+                "temperature": 0.3,
+                # max_tokens covers reasoning too: left on, it can use up
+                # the whole cap before the answer is written.
+                "thinking": {"type": "disabled"},
+            }
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            url = "https://api.deepseek.com/v1/chat/completions"
+            async with httpx.AsyncClient(timeout=90.0) as client:
+                response = await client.post(url, headers=headers, json=payload)
+                if response.status_code == 400:
+                    # Some deployments reject the `thinking` field.
+                    payload.pop("thinking")
+                    response = await client.post(url, headers=headers, json=payload)
 
             logger.info(f"🔷 Response status: {response.status_code}")
-
-            if response.status_code == 200:
-                data = response.json()
-                content = data["choices"][0]["message"]["content"]
-                logger.info(f"🔷 Got response: {len(content)} chars")
-
-                # Extract HTML from response
-                html_result = extract_html(content)
-
-                if html_result and len(html_result) > 100:
-                    # POST-EDIT GUARDS: HTML leaving the edit path is held
-                    # to the same standard as a fresh generation — photo-slot
-                    # binding, broken-image fixer, sensitive-claim sanitizer
-                    # (verified against the merchant's stored business data),
-                    # and the layout/AOS safety CSS. See
-                    # app.services.edit_guards for the full rationale.
-                    website = None
-                    if website_id:
-                        try:
-                            website = await supabase_service.get_website(str(website_id))
-                        except Exception as lookup_err:
-                            logger.warning(
-                                f"🛡 Could not load website {website_id} for edit "
-                                f"guards: {lookup_err} — falling back to pre-edit HTML "
-                                f"as claim source"
-                            )
-                            website = None
-                        if website and website.get("user_id") != current_user.get("sub"):
-                            logger.warning(
-                                f"🛡 Edit request referenced website {website_id} not "
-                                f"owned by user {current_user.get('sub')}"
-                            )
-                            return JSONResponse(
-                                status_code=403,
-                                content={
-                                    "success": False,
-                                    "error": "Not authorized for this website",
-                                },
-                            )
-                    html_result = apply_edit_guards(
-                        html_result,
-                        ai_service,
-                        website=website,
-                        previous_html=html,
-                    )
-                    logger.info("🔷 ✅ SUCCESS!")
-                    return {"html": html_result, "success": True}
-                else:
-                    logger.error("🔷 HTML extraction failed")
-                    logger.error(f"🔷 Raw content preview: {content[:300]}")
-                    return {"error": "Failed to extract HTML", "success": False}
-            else:
+            if response.status_code != 200:
                 logger.error(f"🔷 API Error: {response.status_code}")
                 logger.error(f"🔷 Response: {response.text[:300]}")
                 return {"error": "API error", "success": False}
+
+            choice = response.json()["choices"][0]
+            content = choice["message"].get("content") or ""
+            logger.info(
+                f"🔷 Got response: {len(content)} chars (finish_reason={choice.get('finish_reason')})"
+            )
+            try:
+                if choice.get("finish_reason") == "length":
+                    raise page_edit.EditError("the answer was too long and got cut off; use fewer, shorter blocks")
+                html_result = page_edit.show_blocks(
+                    page_edit.apply_answer(page, content), kept_blocks
+                )
+                break
+            except page_edit.EditError as edit_err:
+                feedback = str(edit_err)
+                logger.warning(f"🔷 Edit attempt {attempt} not applied: {feedback}")
+
+        if not html_result:
+            return {"error": "Edit not applied", "success": False}
+
+        # POST-EDIT GUARDS: HTML leaving the edit path is held
+        # to the same standard as a fresh generation — photo-slot
+        # binding, broken-image fixer, sensitive-claim sanitizer
+        # (verified against the merchant's stored business data),
+        # and the layout/AOS safety CSS. See
+        # app.services.edit_guards for the full rationale.
+        website = None
+        if website_id:
+            try:
+                website = await supabase_service.get_website(str(website_id))
+            except Exception as lookup_err:
+                logger.warning(
+                    f"🛡 Could not load website {website_id} for edit "
+                    f"guards: {lookup_err} — falling back to pre-edit HTML "
+                    f"as claim source"
+                )
+                website = None
+            if website and website.get("user_id") != current_user.get("sub"):
+                logger.warning(
+                    f"🛡 Edit request referenced website {website_id} not "
+                    f"owned by user {current_user.get('sub')}"
+                )
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "success": False,
+                        "error": "Not authorized for this website",
+                    },
+                )
+        html_result = apply_edit_guards(
+            html_result,
+            ai_service,
+            website=website,
+            previous_html=html,
+        )
+        if page_edit.page_problem(html_result):
+            logger.error("🔷 Edit refused: the page was incomplete after the guards")
+            return {"error": "Edit not applied", "success": False}
+        logger.info("🔷 ✅ SUCCESS!")
+        return {"html": html_result, "success": True}
 
     except httpx.TimeoutException:
         logger.error("🔷 TIMEOUT!")

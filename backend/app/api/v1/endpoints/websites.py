@@ -2211,6 +2211,31 @@ async def update_website(
     try:
         body = await request.json()
         html_content = body.get("html_content")
+        if not html_content:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="html_content is required"
+            )
+
+        # A cut-off or empty page must never replace a working one: this save
+        # goes straight to the live site (kedaifarzana, 2026-12-25).
+        from app.services.page_edit import page_problem
+        problem = page_problem(html_content)
+        if problem:
+            logger.error(
+                f"🛑 Editor save refused for {website_id}: {problem} ({len(html_content)} chars)"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "error": "page_incomplete",
+                    "message": (
+                        "Halaman ini tidak lengkap, jadi ia tidak disimpan. "
+                        "Pulihkan versi terdahulu di Sejarah Versi."
+                    ),
+                },
+            )
+
         # Learning loop (§9): an editor save means the merchant kept the
         # page but changed it — recorded as "edited" (never blocks the save).
         try:
@@ -2218,12 +2243,6 @@ async def update_website(
             await _mark_plan_outcome(website_id, "edited")
         except Exception:
             pass
-
-        if not html_content:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="html_content is required"
-            )
 
         website = await supabase_service.get_website(website_id)
 
