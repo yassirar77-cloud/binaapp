@@ -126,3 +126,13 @@ POST /api/v1/wishes/public/{slug}/reply
 POST /api/v1/wishes/suggest
 GET /api/v1/wishes/{wish_id}/status
 GET /health
+# Aisha Voice Order (binaapp.my/aisha): bought without a BinaApp account. The setup routes
+# are guarded by the secret token in the owner's e-mailed link; checkout, photo reading,
+# menu saving, renewal and resend-link are each paced (endpoints/aisha.py).
+GET /api/v1/aisha/plans
+POST /api/v1/aisha/checkout
+POST /api/v1/aisha/resend-link
+GET /api/v1/aisha/setup/{token}
+POST /api/v1/aisha/setup/{token}/menu
+POST /api/v1/aisha/setup/{token}/read-menu
+POST /api/v1/aisha/setup/{token}/renew

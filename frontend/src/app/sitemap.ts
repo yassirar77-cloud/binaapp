@@ -60,6 +60,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.8,
     },
     {
+      // Aisha Voice Order: the sales page and checkout (app/aisha).
+      url: `${baseUrl}/aisha`,
+      lastModified: new Date(),
+      changeFrequency: 'monthly',
+      priority: 0.8,
+    },
+    {
       url: `${baseUrl}/polisi-privasi`,
       lastModified: legalEffectiveDate,
       changeFrequency: 'monthly',
