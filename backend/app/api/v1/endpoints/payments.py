@@ -400,6 +400,10 @@ async def _process_successful_payment_locked(bill_code: str, tp_transaction_id: 
             from app.services.wishes import handle_paid_bill as _handle_wish_bill
             if await _handle_wish_bill(bill_code, tp_transaction_id):
                 return
+            # Neither has an Aisha Voice Order bill (the restaurant has no BinaApp account).
+            from app.services.aisha_voice import handle_paid_bill as _handle_aisha_bill
+            if await _handle_aisha_bill(bill_code, tp_transaction_id):
+                return
             logger.warning(f"⚠️ No transaction found for bill_code: {bill_code}")
             # Try legacy payments table as fallback
             await _process_legacy_payment(bill_code, tp_transaction_id)

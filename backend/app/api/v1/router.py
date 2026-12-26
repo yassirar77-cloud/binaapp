@@ -5,7 +5,7 @@ Combines all API endpoints
 
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, websites, payments, templates, delivery, delivery_zones, menu_delivery, chat, subscription, scheduled_tasks, email_support, moderation, template_gallery, disputes, customers, penghantar_live, analytics, issue_reports, design_studio, site_qr, promo_kit, business_kit, counter_kit, hero_video, mascot_videos, tiktok, wishes, promotions, website_versions, bookings, marketing
+from app.api.v1.endpoints import auth, websites, payments, templates, delivery, delivery_zones, menu_delivery, chat, subscription, scheduled_tasks, email_support, moderation, template_gallery, disputes, customers, penghantar_live, analytics, issue_reports, design_studio, site_qr, promo_kit, business_kit, counter_kit, hero_video, mascot_videos, tiktok, wishes, aisha, promotions, website_versions, bookings, marketing
 from app.api.admin import repair as admin_repair
 from app.api.admin import make_good as admin_make_good
 from app.api.admin import unstick_generation as admin_unstick
@@ -99,6 +99,9 @@ api_router.include_router(tiktok.router, tags=["Social: TikTok"])
 
 # mysyg.com surprise wishes (no login; pay per wish via ToyyibPay)
 api_router.include_router(wishes.router, tags=["mysyg Wishes"])
+
+# Aisha Voice Order subscriptions (no login; ToyyibPay; set up by the onboarding agent)
+api_router.include_router(aisha.router, tags=["Aisha Voice Order"])
 
 # Promotions — voucher codes and loyalty points for customer orders. Owner
 # CRUD plus a public, rate-limited quote; the order endpoint re-validates

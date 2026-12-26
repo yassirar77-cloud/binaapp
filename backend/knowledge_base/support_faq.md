@@ -425,6 +425,49 @@ Support is available:
 - Analyze order trends in analytics
 - Offer promotions during slow periods
 
+## 12. Aisha Voice Order
+
+Aisha Voice Order is a separate subscription from the BinaApp website plans. It is for restaurants and
+does not need a BinaApp account. It is bought at https://binaapp.my/aisha.
+
+### What is Aisha Voice Order?
+A diner scans the QR code on the table and orders by voice (Malay, English or a mix). Aisha, a voice
+waiter, reads the order back and sends it to the restaurant's cashier app, which rings and shows the
+table number. The cashier keys the order into the restaurant's own POS. Aisha does not take payment
+from diners.
+
+### How do I set it up after paying?
+1. After payment an e-mail arrives with a button "Hantar menu sekarang". It opens the restaurant's own
+   setup page.
+2. On that page, take a photo of the menu or type it, check every name and price, and press
+   "Sahkan menu dan hidupkan Aisha".
+3. A second e-mail arrives with the restaurant code, the staff PIN, the cashier app download and the
+   page of table QR codes to print.
+
+### I did not get the e-mail / I lost my setup link
+Check the spam folder first. Then open https://binaapp.my/aisha, scroll to "Sudah melanggan?" at the
+bottom, and type the e-mail address used at checkout: the setup link is sent to that address again.
+Never write a setup link in a reply yourself.
+
+### How do I install the cashier app?
+Use the download link in the "Aisha sudah sedia" e-mail on an Android tablet or phone, open the app,
+type the restaurant code, then the staff PIN. On an iPhone, iPad or computer, open the cashier screen
+link from the same e-mail in the browser instead.
+
+### How do I change my menu or prices?
+Open the setup page (the button "Urus menu & langganan" in the e-mails), press "Tukar menu / harga",
+edit, and save. Aisha uses the new menu at once.
+
+### How do I renew? What happens if I do not?
+A reminder e-mail with a "Sambung langganan" button is sent a few days before the paid-until date and
+again on the day. Payment is by FPX through ToyyibPay. If the subscription is not renewed, voice
+ordering at the tables stops a few days after that date. The QR codes, the menu and the app stay as
+they are, and everything works again as soon as a renewal is paid.
+
+### Questions that need a human
+Refunds, changing the number of tables or the restaurant name, a printer, an order that Aisha heard
+wrongly, and anything about a payment that was made but not recognised: escalate these.
+
 ---
 
 *Last updated: March 2026*

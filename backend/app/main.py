@@ -399,6 +399,15 @@ async def startup_event():
     except Exception as e:
         logger.error(f"🎬 Failed to resume hero-video jobs from the ledger: {e}")
 
+    # Aisha Voice Order: renewal reminders, and subscriptions an outage left half set up.
+    try:
+        from app.services.aisha_voice import start_sweeper as start_aisha_sweeper
+
+        if start_aisha_sweeper():
+            logger.info("🎙️ Aisha Voice Order sweeper started")
+    except Exception as e:
+        logger.error(f"🎙️ Failed to start the Aisha Voice Order sweeper: {e}")
+
     # Daily purge of PDPA analytics visitor-hash dedup rows (migration 050)
     try:
         from app.core.scheduler import start_analytics_cleanup
