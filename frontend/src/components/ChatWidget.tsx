@@ -128,7 +128,7 @@ export default function ChatWidget() {
 
             {/* Chat Window - RESPONSIVE SIZE */}
             {isOpen && (
-                <div className="fixed bottom-16 right-2 md:bottom-24 md:right-6 z-50
+                <div data-chat-window className="fixed bottom-16 right-2 md:bottom-24 md:right-6 z-50
                     w-[calc(100vw-16px)] max-w-[320px] md:max-w-[380px]
                     h-[60vh] max-h-[450px] md:max-h-[500px]
                     bg-ink-800 rounded-2xl shadow-2xl shadow-black/50 flex flex-col overflow-hidden ring-1 ring-white/[0.08] animate-scale-in origin-bottom-right">

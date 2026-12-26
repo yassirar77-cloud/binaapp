@@ -106,3 +106,14 @@
 .animate-slide-up {
   animation: slide-up 0.3s ease-out forwards;
 }
+
+/* Editor on a phone: lift the support-chat button and its window clear of
+   the fixed Pratonton / Simpan bar (about 69px tall). */
+@media (max-width: 639px) {
+  body:has([data-editor-savebar]) [data-chat-fab] {
+    bottom: calc(85px + env(safe-area-inset-bottom));
+  }
+  body:has([data-editor-savebar]) [data-chat-window] {
+    bottom: calc(133px + env(safe-area-inset-bottom));
+  }
+}

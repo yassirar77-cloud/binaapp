@@ -126,6 +126,11 @@ export default function EditorPage() {
   // only while the buffer still holds that edit's result.
   const [lastEdit, setLastEdit] = useState<{ before: string; after: string } | null>(null);
 
+  // On a phone or tablet the preview sits below every panel. A button in
+  // the bottom bar jumps to it, then back to where the merchant was.
+  const [previewInView, setPreviewInView] = useState(false);
+  const returnScrollRef = useRef<number | null>(null);
+
   // Poll bookkeeping kept in refs so the unmount cleanup can clear the
   // interval and the elapsed-time message stays stable across renders.
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -155,6 +160,20 @@ export default function EditorPage() {
   useEffect(() => {
     return () => stopPolling();
   }, []);
+
+  // Track whether the preview is on screen, so the jump button can offer
+  // the way back instead. The preview only exists once loading is done.
+  useEffect(() => {
+    if (loading || error) return;
+    const el = document.getElementById('editor-preview');
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setPreviewInView(entry.isIntersecting && entry.intersectionRatio >= 0.5),
+      { threshold: [0, 0.5, 1] }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, error]);
 
   // Warn before leaving (tab close / refresh) when there are unsaved
   // quick-edit changes. Browsers show their own generic prompt here.
@@ -467,9 +486,7 @@ export default function EditorPage() {
         // On a phone the preview sits below the assistant: after a spoken
         // edit, bring it into view so the change is seen without scrolling.
         if (spoken) {
-          setTimeout(() => {
-            document.getElementById('editor-preview')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-          }, 150);
+          setTimeout(showPreview, 150);
         }
         setPrompt('');
         setSelectedChipId(null);
@@ -510,6 +527,28 @@ export default function EditorPage() {
       voiceMessage('ms', route === 'confirm_contact' ? 'editConfirmContact' : 'editConfirmBig'),
       { id: 'voice-story', icon: '👀', duration: 6000 }
     );
+  }
+
+  function scrollBehavior(): ScrollBehavior {
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  }
+
+  // Remembers where the merchant was, then brings the preview into view.
+  function showPreview() {
+    returnScrollRef.current = window.scrollY;
+    document
+      .getElementById('editor-preview')
+      ?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+  }
+
+  // Bottom-bar button: to the preview, or back to the controls from it.
+  function togglePreview() {
+    if (previewInView) {
+      window.scrollTo({ top: returnScrollRef.current ?? 0, behavior: scrollBehavior() });
+      returnScrollRef.current = null;
+      return;
+    }
+    showPreview();
   }
 
   function undoLastEdit() {
@@ -726,6 +765,14 @@ export default function EditorPage() {
               className="px-3 sm:px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
             >
               ← Kembali
+            </button>
+            <button
+              type="button"
+              onClick={togglePreview}
+              data-testid="preview-jump-header"
+              className="hidden sm:inline-flex lg:hidden items-center px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              {previewInView ? '✏️ Sambung ubah' : '👁 Pratonton'}
             </button>
             <button
               onClick={saveWebsite}
@@ -1035,12 +1082,24 @@ export default function EditorPage() {
         </div>
       </main>
 
-      {/* Mobile sticky save bar */}
-      <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 px-4 py-3">
+      {/* Mobile sticky bar: jump to the preview, and save. The support-chat
+          button is lifted clear of it in globals.css (data-editor-savebar). */}
+      <div
+        data-editor-savebar
+        className="sm:hidden fixed bottom-0 inset-x-0 z-30 flex items-stretch gap-2 bg-white border-t border-gray-200 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+      >
+        <button
+          type="button"
+          onClick={togglePreview}
+          data-testid="preview-jump"
+          className="shrink-0 inline-flex items-center justify-center px-4 py-3 border border-gray-300 bg-white text-gray-800 rounded-lg text-sm font-semibold hover:bg-gray-50 transition-colors"
+        >
+          {previewInView ? '✏️ Sambung ubah' : '👁 Pratonton'}
+        </button>
         <button
           onClick={saveWebsite}
           disabled={saving}
-          className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-3 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {saving ? 'Menyimpan…' : 'Simpan'}
           {dirty && !saving && (
