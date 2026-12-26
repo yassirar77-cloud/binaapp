@@ -319,7 +319,8 @@ def _get_error_html() -> str:
 
 # Reserved subdomains that should not be treated as user websites
 RESERVED_SUBDOMAINS = frozenset([
-    "www", "api", "app", "admin", "mail", "ftp", "staging", "dev", "binaapp"
+    "www", "api", "app", "admin", "mail", "ftp", "staging", "dev", "binaapp",
+    "aisha",    # aisha.binaapp.my is the Aisha Voice Order app (another server), never a merchant's site
 ])
 
 
