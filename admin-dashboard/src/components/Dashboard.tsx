@@ -10,13 +10,15 @@ import { WebsitesPage } from './pages/WebsitesPage'
 import { ErrorsPage } from './pages/ErrorsPage'
 import { ActivityPage } from './pages/ActivityPage'
 import { MysygPage } from './pages/MysygPage'
+import { AishaPage } from './pages/AishaPage'
 
-type Tab = 'home' | 'users' | 'revenue' | 'mysyg' | 'websites' | 'errors'
+type Tab = 'home' | 'users' | 'revenue' | 'aisha' | 'mysyg' | 'websites' | 'errors'
 
 const tabs: { id: Tab; label: string; icon: string }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'users', label: 'Users', icon: 'users' },
   { id: 'revenue', label: 'Money', icon: 'money' },
+  { id: 'aisha', label: 'Aisha', icon: 'mic' },
   { id: 'mysyg', label: 'mysyg', icon: 'gift' },
   { id: 'websites', label: 'Sites', icon: 'globe' },
   { id: 'errors', label: 'Bugs', icon: 'bug' },
@@ -46,6 +48,14 @@ function TabIcon({ name, active }: { name: string; active: boolean }) {
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <line x1="12" y1="1" x2="12" y2="23" />
           <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+        </svg>
+      )
+    case 'mic':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="9" y="2" width="6" height="12" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0" />
+          <line x1="12" y1="18" x2="12" y2="22" />
         </svg>
       )
     case 'gift':
@@ -153,6 +163,7 @@ export function Dashboard() {
         {activeTab === 'home' && <HomePage />}
         {activeTab === 'users' && <UsersPage />}
         {activeTab === 'revenue' && <RevenuePage />}
+        {activeTab === 'aisha' && <AishaPage />}
         {activeTab === 'mysyg' && <MysygPage />}
         {activeTab === 'websites' && <WebsitesPage />}
         {activeTab === 'errors' && <ErrorsPage />}
@@ -160,12 +171,12 @@ export function Dashboard() {
 
       {/* Bottom Tab Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 bg-gray-950/95 backdrop-blur border-t border-gray-800 safe-area-pb">
-        <div className="flex items-center justify-around px-2 py-2">
+        <div className="flex items-center justify-around px-1 py-2">
           {tabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`flex flex-col items-center gap-0.5 py-1 px-3 rounded-xl transition-colors min-w-[48px] ${
+              className={`flex flex-col items-center gap-0.5 py-1 px-1 rounded-xl transition-colors min-w-[44px] ${
                 activeTab === tab.id ? 'text-brand-orange' : 'text-gray-500'
               }`}
             >
