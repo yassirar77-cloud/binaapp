@@ -391,6 +391,7 @@ async def email_welcome(sub: Dict[str, Any]) -> bool:
 async def email_live(sub: Dict[str, Any], shop: Dict[str, Any]) -> bool:
     links = shop.get("links") or {}
     code = _html.escape(str(shop.get("code") or ""))
+    name = _html.escape(sub["restaurant_name"])
     table = (
         '<table style="border-collapse:collapse;margin:6px 0 18px">'
         + _row("Kod restoran", f'<span style="font-family:monospace;font-size:20px">{code}</span>')
@@ -406,9 +407,11 @@ async def email_live(sub: Dict[str, Any], shop: Dict[str, Any]) -> bool:
 
     steps = (
         '<ol style="margin:0 0 12px;padding-left:20px;font-size:16px;line-height:1.7">'
-        f'<li><b>Pasang aplikasi cashier</b> pada tablet atau telefon Android di kaunter: {link(links.get("apk", ""), "muat turun aplikasi")}. '
-        f'Buka, masukkan kod restoran <b>{code}</b>, kemudian PIN staf. '
-        f'(iPhone, iPad atau komputer: buka {link(links.get("cashier", ""), "skrin cashier")} dalam pelayar.)</li>'
+        f'<li><b>Pasang aplikasi Aisha Cashier</b> pada tablet atau telefon Android di kaunter: '
+        f'{link(links.get("apk", ""), "muat turun aplikasi")}. Buka, masukkan kod restoran <b>{code}</b>, kemudian PIN staf. '
+        f'Aplikasi ini berbunyi walaupun aplikasi lain sedang dibuka.</li>'
+        f'<li style="list-style:none;font-size:14px;color:#475569">iPhone, iPad atau komputer (atau jika mahu ikon bernama {name}): '
+        f'{link(links.get("install") or links.get("cashier", ""), "buka skrin cashier")} dalam Chrome atau Safari dan tekan <b>Pasang app</b>.</li>'
         f'<li><b>Cetak kod QR meja</b>: {link(links.get("qr_sheet", ""), "buka halaman QR")} dan tekan Cetak. Tampal satu pada setiap meja.</li>'
         "<li><b>Cuba sendiri</b>: imbas kod QR meja dengan telefon, sebut pesanan, dan sahkan. "
         "Pesanan akan berbunyi pada aplikasi cashier untuk dimasukkan ke POS anda.</li>"

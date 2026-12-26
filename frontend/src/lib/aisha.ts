@@ -31,7 +31,7 @@ export interface AishaSetup {
     code: string
     pin: string
     active: boolean
-    links: { cashier: string; qr_sheet: string; apk: string }
+    links: { cashier: string; qr_sheet: string; apk: string; install?: string }
   }
 }
 
