@@ -92,7 +92,8 @@ class FakeVoiceApp:
                 "code": code, "pin": "123456", "name": body["name"], "tables": body["tables"], "ref": body["ref"],
                 "paid_until": body.get("paid_until"), "paused": False, "items_count": 0, "active": False,
                 "links": {"cashier": f"https://voice/cashier?branch={code}", "qr_sheet": f"https://voice/qr?branch={code}",
-                          "apk": "https://voice/download/khulafa-cashier.apk"},
+                          "apk": "https://voice/download/aisha-cashier.apk",
+                          "install": f"https://voice/cashier?branch={code}&install=1"},
             }
             return dict(self.shops[code])
         shop = self.shops[path.rsplit("/", 1)[1]]
@@ -290,8 +291,10 @@ def test_menu_goes_live_and_the_owner_gets_code_pin_app_and_qr(world):
         {"name": "Nasi Lemak", "price": 5.5, "category": "rice"}, {"name": "Teh Tarik", "price": 2.5, "category": "drink"}]
     to, subject, body = world.mails[-1]
     assert "sudah sedia" in subject
-    for needed in ("shop1", "123456", "khulafa-cashier.apk", "qr?branch=shop1", "cashier?branch=shop1"):
+    for needed in ("shop1", "123456", "aisha-cashier.apk", "qr?branch=shop1", "cashier?branch=shop1&amp;install=1",
+                   "Aisha Cashier"):
         assert needed in body
+    assert "khulafa" not in body.lower()            # a subscriber's e-mail says nothing of Khulafa
 
 
 def test_changing_the_menu_later_sends_no_second_welcome(world):

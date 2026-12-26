@@ -450,9 +450,11 @@ bottom, and type the e-mail address used at checkout: the setup link is sent to 
 Never write a setup link in a reply yourself.
 
 ### How do I install the cashier app?
-Use the download link in the "Aisha sudah sedia" e-mail on an Android tablet or phone, open the app,
-type the restaurant code, then the staff PIN. On an iPhone, iPad or computer, open the cashier screen
-link from the same e-mail in the browser instead.
+On an Android tablet or phone, use the download link in the "Aisha sudah sedia" e-mail. The app is
+called "Aisha Cashier". Open it, type the restaurant code, then the staff PIN. It also rings while
+another app is on the screen.
+On an iPhone, iPad or computer, open the cashier screen link from the same e-mail in Chrome or Safari
+and press "Pasang app"; that icon carries the restaurant's own name. Both show the same orders.
 
 ### How do I change my menu or prices?
 Open the setup page (the button "Urus menu & langganan" in the e-mails), press "Tukar menu / harga",

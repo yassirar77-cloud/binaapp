@@ -243,11 +243,18 @@ export default function AishaSetupClient({ token }: { token: string }) {
           </dl>
           <ol className="flex flex-col gap-4 font-geist text-base text-ink-800 list-decimal pl-5">
             <li>
-              Pasang aplikasi cashier pada tablet atau telefon Android di kaunter, masukkan kod restoran, kemudian PIN staf.
+              Pasang aplikasi <b>Aisha Cashier</b> pada tablet atau telefon Android di kaunter, masukkan kod restoran, kemudian PIN
+              staf. Aplikasi ini berbunyi walaupun aplikasi lain sedang dibuka.
               <div className="flex flex-wrap gap-2 mt-2">
-                <a className={secondary} href={setup.shop.links.apk} rel="noreferrer">Muat turun aplikasi (Android)</a>
-                <a className={secondary} href={setup.shop.links.cashier} target="_blank" rel="noreferrer">Buka skrin cashier dalam pelayar</a>
+                <a className={primary} href={setup.shop.links.apk} rel="noreferrer">Muat turun Aisha Cashier (Android)</a>
               </div>
+              <p className="font-geist text-sm text-ink-500 mt-3">
+                iPhone, iPad atau komputer (atau jika mahu ikon bernama {setup.restaurant_name}):{' '}
+                <a className="underline" href={setup.shop.links.install || setup.shop.links.cashier} target="_blank" rel="noreferrer">
+                  buka skrin cashier
+                </a>{' '}
+                dalam Chrome atau Safari dan tekan <b>Pasang app</b>.
+              </p>
             </li>
             <li>
               Cetak kod QR dan tampal satu pada setiap meja.
