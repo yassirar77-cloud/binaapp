@@ -277,6 +277,71 @@ async def get_sub(sub_id: str) -> Optional[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# BinaApp admin: who subscribed
+# ---------------------------------------------------------------------------
+
+ADMIN_FIELDS = ("id,status,restaurant_name,table_count,owner_name,email,phone,plan,"
+                "shop_code,paid_until,menu_items,created_at,updated_at")
+
+
+class AdminListError(Exception):
+    pass
+
+
+async def _select_strict(table: str, params: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Like _select, but a failed read raises: an admin list that silently came
+    back empty would read as "nobody bought"."""
+    try:
+        async with supabase_service._client() as client:
+            resp = await client.get(_url(table), headers=supabase_service.headers, params=params)
+    except Exception as exc:  # noqa: BLE001
+        raise AdminListError(str(exc)) from exc
+    if resp.status_code != 200:
+        raise AdminListError(f"{table}: {resp.status_code} {resp.text[:200]}")
+    return resp.json()
+
+
+async def admin_list(today: Optional[date] = None) -> Dict[str, Any]:
+    """Every subscription with what it has paid, newest first, for /admin.
+    The setup token (the owner's secret link) is never part of it."""
+    today = today or today_myt()
+    subs = await _select_strict(SUBS, {"select": ADMIN_FIELDS, "order": "created_at.desc", "limit": "2000"})
+    paid = await _select_strict(PAYMENTS, {
+        "select": "subscription_id,plan,amount_rm,paid_at", "status": "eq.paid", "order": "created_at.desc", "limit": "10000"})
+    by_sub: Dict[str, List[Dict[str, Any]]] = {}
+    for row in paid:
+        by_sub.setdefault(row["subscription_id"], []).append(row)
+
+    out: List[Dict[str, Any]] = []
+    summary = {"total": 0, "paid": 0, "live": 0, "awaiting_menu": 0, "awaiting_payment": 0, "expired": 0,
+               "revenue_rm": 0.0}
+    for sub in subs:
+        payments = sorted(by_sub.get(sub["id"], []), key=lambda r: r.get("paid_at") or "", reverse=True)
+        total = round(sum(float(r["amount_rm"]) for r in payments), 2)
+        items = sub.get("menu_items") or []
+        expired = bool(payments) and bool(sub.get("paid_until")) and str(sub["paid_until"]) < today.isoformat()
+        out.append({
+            **{k: sub.get(k) for k in ("id", "status", "restaurant_name", "table_count", "owner_name", "email",
+                                       "phone", "plan", "shop_code", "paid_until", "created_at")},
+            "expired": expired,
+            "menu_items": items,
+            "payments": [{"plan": r["plan"], "amount_rm": float(r["amount_rm"]), "paid_at": r.get("paid_at")}
+                         for r in payments],
+            "paid_total_rm": total,
+            "last_paid_at": payments[0].get("paid_at") if payments else None,
+        })
+        summary["total"] += 1
+        summary["revenue_rm"] = round(summary["revenue_rm"] + total, 2)
+        if payments:
+            summary["paid"] += 1
+        if expired:
+            summary["expired"] += 1
+        elif sub["status"] in ("live", "awaiting_menu", "awaiting_payment"):
+            summary[sub["status"]] += 1
+    return {"summary": summary, "subscriptions": out, "today": today.isoformat()}
+
+
+# ---------------------------------------------------------------------------
 # The voice app (its /api/admin/shops, see shops.py there)
 # ---------------------------------------------------------------------------
 

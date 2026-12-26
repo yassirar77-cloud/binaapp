@@ -7,6 +7,7 @@
     POST /api/v1/aisha/setup/{token}/read-menu    a menu photo -> rows to check (nothing is saved)
     POST /api/v1/aisha/setup/{token}/menu         the checked menu -> Aisha goes live
     POST /api/v1/aisha/setup/{token}/renew        a renewal bill -> ToyyibPay payment link
+    GET  /api/v1/aisha/admin/subscriptions        BinaApp admin only: every subscriber and what it paid
 
 The token is the secret in the link e-mailed to the owner. See services/aisha_voice.py.
 """
@@ -17,9 +18,10 @@ import time
 from collections import defaultdict, deque
 from typing import Any, Deque, Dict, List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
+from app.core.admin import require_admin
 from app.services import aisha_voice as A
 
 router = APIRouter()
@@ -177,3 +179,12 @@ async def renew(token: str, body: RenewRequest):
     if not bill or not bill.get("payment_url"):
         raise HTTPException(502, "Bil bayaran tidak dapat dibuat sekarang. Sila cuba lagi sebentar.")
     return {"payment_url": bill["payment_url"]}
+
+
+@router.get("/aisha/admin/subscriptions")
+async def admin_subscriptions(_admin: Dict[str, Any] = Depends(require_admin)):
+    """Who bought Aisha Voice Order, for the BinaApp admin dashboard."""
+    try:
+        return await A.admin_list()
+    except A.AdminListError as exc:
+        raise HTTPException(502, "Senarai pelanggan Aisha tidak dapat dibaca sekarang.") from exc

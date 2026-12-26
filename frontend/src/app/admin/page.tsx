@@ -9,6 +9,7 @@ import AdminStatCard from '@/components/admin/AdminStatCard'
 import EscalatedDisputeCard from '@/components/admin/EscalatedDisputeCard'
 import ChatViewer from '@/components/admin/ChatViewer'
 import FunnelPanel from '@/components/admin/FunnelPanel'
+import AishaPanel from '@/components/admin/AishaPanel'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'https://binaapp-backend.onrender.com'
 
@@ -127,7 +128,7 @@ const OWNER_CATEGORY_LABELS: Record<string, string> = {
   other: 'Lain-lain',
 }
 
-type ActiveTab = 'overview' | 'disputes' | 'owner_complaints' | 'chats' | 'restaurants' | 'monitor' | 'funnel'
+type ActiveTab = 'overview' | 'disputes' | 'owner_complaints' | 'chats' | 'restaurants' | 'monitor' | 'funnel' | 'aisha'
 
 export default function AdminPage() {
   const router = useRouter()
@@ -438,6 +439,7 @@ export default function AdminPage() {
     { key: 'restaurants', label: 'Restoran' },
     { key: 'monitor', label: `Monitor (${stats?.monitor_events_unacknowledged || 0})` },
     { key: 'funnel', label: 'Corong' },
+    { key: 'aisha', label: 'Aisha' },
   ]
 
   return (
@@ -867,6 +869,8 @@ export default function AdminPage() {
         {/* Monitor Events */}
         {/* Signup → publish funnel (anonymous daily counts) */}
         {activeTab === 'funnel' && <FunnelPanel apiFetch={apiFetch} />}
+
+        {activeTab === 'aisha' && <AishaPanel apiFetch={apiFetch} />}
 
         {activeTab === 'monitor' && (
           <div className="space-y-3">

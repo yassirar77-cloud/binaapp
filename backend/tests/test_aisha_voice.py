@@ -129,6 +129,7 @@ def world(monkeypatch):
         return {"success": True, "bill_code": code, "payment_url": f"https://pay/{code}"}
 
     with patch.object(A, "_select", new=db.select), patch.object(A, "_insert", new=db.insert), \
+            patch.object(A, "_select_strict", new=db.select), \
             patch.object(A, "_patch", new=db.patch), patch.object(A, "_voice", new=voice), \
             patch.object(A, "_send", new=send), patch.object(A, "_tell_owner", new=AsyncMock()), \
             patch.object(A, "_create_bill", new=create_bill):
@@ -489,3 +490,73 @@ def test_http_lost_link_is_sent_again_only_to_its_owner(client, world):
     new = world.mails[before:]
     assert len(new) == 1 and new[0][0] == "teh@example.com" and f"/aisha/setup/{token}" in new[0][2]
     assert client.post("/api/v1/aisha/resend-link", json={"email": "nope"}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# BinaApp admin: who subscribed
+# ---------------------------------------------------------------------------
+
+
+def test_admin_list_shows_who_paid_and_never_the_setup_token(world):
+    async def go():
+        _, token = await _checkout("yearly")
+        await A.handle_paid_bill("bill1")
+        await A.save_menu(await A.get_by_token(token), [{"name": "Nasi Lemak", "price": 5.5}])
+        await A.create_checkout("Kedai Belum Bayar", 4, "Encik Ali", "ali@example.com", "0198765432", "monthly")
+        await _settle()
+        return token, await A.admin_list()
+
+    token, out = run(go())
+    assert out["summary"] == {"total": 2, "paid": 1, "live": 1, "awaiting_menu": 0, "awaiting_payment": 1,
+                              "expired": 0, "revenue_rm": 990.0}
+    by_name = {s["restaurant_name"]: s for s in out["subscriptions"]}
+    paid, unpaid = by_name["Warung Mak Teh"], by_name["Kedai Belum Bayar"]
+    assert paid["status"] == "live" and paid["shop_code"] == "shop1" and paid["paid_total_rm"] == 990.0
+    assert paid["email"] == "teh@example.com" and paid["phone"] and paid["last_paid_at"]
+    assert [p["amount_rm"] for p in paid["payments"]] == [990.0]
+    assert [i["name"] for i in paid["menu_items"]] == ["Nasi Lemak"]
+    assert unpaid["status"] == "awaiting_payment" and unpaid["payments"] == [] and unpaid["paid_total_rm"] == 0
+    assert token not in repr(out) and "setup_token" not in repr(out)
+
+
+def test_admin_list_marks_a_lapsed_subscription(world):
+    async def go():
+        await _checkout("monthly")
+        await A.handle_paid_bill("bill1")
+        return await A.admin_list(today=A.today_myt() + timedelta(days=40))
+
+    out = run(go())
+    assert out["subscriptions"][0]["expired"] is True
+    assert out["summary"]["expired"] == 1 and out["summary"]["awaiting_menu"] == 0 and out["summary"]["paid"] == 1
+
+
+def test_http_admin_list_is_for_admins_only(client, world, monkeypatch):
+    from app.core.security import get_current_user
+
+    run(_checkout())
+    assert client.get("/api/v1/aisha/admin/subscriptions").status_code in (401, 403)
+
+    monkeypatch.setenv("ADMIN_EMAILS", "boss@example.com")
+    client.app.dependency_overrides[get_current_user] = lambda: {"sub": "u1", "email": "boss@example.com"}
+    res = client.get("/api/v1/aisha/admin/subscriptions")
+    assert res.status_code == 200 and res.json()["summary"]["total"] == 1
+
+    async def not_admin(user_id):
+        return False
+
+    from app.services.subscription_service import subscription_service
+    monkeypatch.setattr(subscription_service, "_is_admin", not_admin)
+    client.app.dependency_overrides[get_current_user] = lambda: {"sub": "u2", "email": "someone@example.com"}
+    assert client.get("/api/v1/aisha/admin/subscriptions").status_code == 403
+
+
+def test_http_admin_list_says_so_when_the_database_is_away(client, world, monkeypatch):
+    from app.core.security import get_current_user
+
+    async def broken(table, params):
+        raise A.AdminListError("down")
+
+    monkeypatch.setenv("ADMIN_EMAILS", "boss@example.com")
+    monkeypatch.setattr(A, "_select_strict", broken)
+    client.app.dependency_overrides[get_current_user] = lambda: {"sub": "u1", "email": "boss@example.com"}
+    assert client.get("/api/v1/aisha/admin/subscriptions").status_code == 502
