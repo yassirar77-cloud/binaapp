@@ -13,12 +13,19 @@
  * The film is framed for that — its subject sits near the centre of every shot.
  *
  * It plays only while the hero is on screen, and `preload="none"` means the
- * four megabytes are not fetched until it is. The poster covers the gap.
+ * film is not fetched until it is. The poster covers the gap.
+ *
+ * The film is served from Cloudinary, not from this site: Render bills every
+ * byte we send, and at 4 MB the film was 85% of what a visit downloaded. The
+ * copy there is 720p and about 1.5 MB. The 1080p original stays in
+ * public/hero as the master. To replace the film, upload the new one under a
+ * new name and change VIDEO_SRC, so no browser keeps showing the old one.
  */
 
 import { useEffect, useRef, useState } from 'react'
 
-const VIDEO_SRC = '/hero/binaapp-howitworks.mp4'
+const VIDEO_SRC =
+  'https://res.cloudinary.com/dpisgucmw/video/upload/binaapp/site/howitworks-720p-v1.mp4'
 const POSTER_SRC = '/hero/binaapp-howitworks.jpg'
 
 /**
@@ -71,10 +78,16 @@ export default function HeroFilm() {
     }
   }, [])
 
-  // No film on disk, or the browser cannot decode this one. The layer goes and
-  // the section's own gradient shows through, which is what the hero looked
-  // like before there was a film. An aborted fetch is not that — see above.
-  if (failed) return null
+  // The film cannot be fetched or decoded: hold on the poster, which this site
+  // serves itself. An aborted fetch is not that — see above.
+  if (failed) {
+    return (
+      <div className="absolute inset-0 z-0">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={POSTER_SRC} alt="" aria-hidden="true" className="h-full w-full object-cover" />
+      </div>
+    )
+  }
 
   return (
     <div ref={frameRef} className="absolute inset-0 z-0">

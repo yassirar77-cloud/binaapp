@@ -9,9 +9,8 @@ import HeroFilm from './HeroFilm'
  * phone, 69px from lg — rather than 100svh, which would have pushed the button
  * off the first screen by exactly the height of the bar above it.
  *
- * The gradient on the section is not decoration: it is what the hero looks like
- * if the film cannot be decoded or has not been generated yet, and HeroFilm
- * removes itself in that case rather than leaving a black hole.
+ * The gradient on the section is not decoration: it is what shows until the
+ * poster arrives. If the film itself cannot load, HeroFilm keeps the poster.
  */
 export default function LandingHero() {
   return (

@@ -87,6 +87,13 @@ const nextConfig = {
       ...(process.env.NOINDEX === '1'
         ? [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
         : []),
+      // Landing page pictures and clips. Next serves public/ with max-age=0, so
+      // every visit downloaded or rechecked them. A replaced file takes up to a
+      // week to reach returning visitors; give it a new name to show it at once.
+      {
+        source: '/:dir(hero|showcase|screenshots)/:file*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=604800' }],
+      },
       {
         source: '/manifest.json',
         headers: [
