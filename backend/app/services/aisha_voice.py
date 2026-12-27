@@ -52,6 +52,10 @@ SUBS = "aisha_subscriptions"
 PAYMENTS = "aisha_payments"
 PLANS = ("monthly", "yearly")
 MAX_TABLES = 90
+# A free first month is an aisha_payments row of RM0 whose bill code starts with
+# this; it goes through the same path as a paid bill, so nothing else is special.
+FREE_BILL_PREFIX = "FREE-"
+FREE_TRIALS_DEFAULT = 20
 MAX_ITEMS = 300
 MAX_PHOTO_BYTES = 6 * 1024 * 1024
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -102,6 +106,15 @@ def plans_public() -> Dict[str, Any]:
         ],
         "max_tables": MAX_TABLES,
     }
+
+
+def trial_slots() -> int:
+    """How many restaurants may start with a free first month (AISHA_FREE_TRIALS, 0 = no offer)."""
+    try:
+        value = int(os.getenv("AISHA_FREE_TRIALS", str(FREE_TRIALS_DEFAULT)))
+    except ValueError:
+        value = FREE_TRIALS_DEFAULT
+    return max(0, min(value, 1000))
 
 
 def setup_url(token: str) -> str:
@@ -229,6 +242,20 @@ async def _select(table: str, params: Dict[str, str]) -> List[Dict[str, Any]]:
     except Exception as exc:  # noqa: BLE001
         logger.error(f"🎙️ aisha select {table} error: {exc}")
     return []
+
+
+async def _select_strict(table: str, params: Dict[str, str]) -> Optional[List[Dict[str, Any]]]:
+    """Like _select, but None when the read failed, for callers that must not
+    take "could not read" for "no rows" (the free-month count)."""
+    try:
+        async with supabase_service._client() as client:
+            resp = await client.get(_url(table), headers=supabase_service.headers, params=params)
+        if resp.status_code == 200:
+            return resp.json()
+        logger.error(f"🎙️ aisha select {table} failed: {resp.status_code} {resp.text[:200]}")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"🎙️ aisha select {table} error: {exc}")
+    return None
 
 
 async def _insert(table: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -378,14 +405,23 @@ async def _tell_owner(subject: str, message: str, details: Dict[str, Any]) -> No
 
 async def email_welcome(sub: Dict[str, Any]) -> bool:
     name = _html.escape(sub["restaurant_name"])
+    trial = await is_trial(sub)
+    first = (
+        f"Selamat datang! Percubaan percuma 1 bulan untuk <b>{name}</b> telah bermula. Percuma hingga <b>{_fmt_day(sub.get('paid_until'))}</b>; "
+        "tiada bayaran diperlukan sekarang, dan tiada caj automatik selepas itu."
+        if trial else
+        f"Terima kasih! Bayaran untuk <b>{name}</b> telah diterima. Langganan aktif hingga <b>{_fmt_day(sub.get('paid_until'))}</b>."
+    )
     body = (
-        _p(f"Terima kasih! Bayaran untuk <b>{name}</b> telah diterima. Langganan aktif hingga <b>{_fmt_day(sub.get('paid_until'))}</b>.")
+        _p(first)
         + _p("Tinggal satu langkah: hantar menu restoran anda. Ambil gambar menu (atau taip), semak harga, dan tekan Sahkan. "
              "Ia mengambil masa beberapa minit sahaja.")
         + _p("Sebaik menu disahkan, anda akan terima e-mel berisi kod restoran, PIN staf, aplikasi cashier dan kod QR untuk setiap meja.")
     )
-    return await _send(sub, f"Bayaran diterima: hantar menu {sub['restaurant_name']}",
-                       _shell("Bayaran diterima. Jom hantar menu.", body, "Hantar menu sekarang", setup_url(sub["setup_token"])))
+    subject, heading = (("Percubaan percuma bermula", "Percubaan percuma bermula. Jom hantar menu.") if trial
+                        else ("Bayaran diterima", "Bayaran diterima. Jom hantar menu."))
+    return await _send(sub, f"{subject}: hantar menu {sub['restaurant_name']}",
+                       _shell(heading, body, "Hantar menu sekarang", setup_url(sub["setup_token"])))
 
 
 async def email_live(sub: Dict[str, Any], shop: Dict[str, Any]) -> bool:
@@ -517,6 +553,68 @@ async def create_checkout(restaurant_name: str, table_count: int, owner_name: st
     return {"payment_url": bill["payment_url"], "setup_url": setup_url(token)}
 
 
+# ---------------------------------------------------------------------------
+# The free first month (the first AISHA_FREE_TRIALS restaurants)
+# ---------------------------------------------------------------------------
+
+_trial_lock = asyncio.Lock()          # the backend is one process: one sign-up takes a slot at a time
+
+
+async def is_trial(sub: Dict[str, Any]) -> bool:
+    """True while everything this subscription has "paid" is its free month."""
+    rows = await _select(PAYMENTS, {"subscription_id": f"eq.{sub['id']}", "status": "eq.paid", "limit": "50"})
+    return bool(rows) and all(str(r.get("bill_code") or "").startswith(FREE_BILL_PREFIX) for r in rows)
+
+
+async def trials_used() -> Optional[int]:
+    rows = await _select_strict(PAYMENTS, {"select": "id", "bill_code": f"like.{FREE_BILL_PREFIX}*", "limit": "2000"})
+    return None if rows is None else len(rows)
+
+
+async def trial_offer() -> Dict[str, int]:
+    """What the sales page shows. Nothing is left when the count cannot be read."""
+    total = trial_slots()
+    used = await trials_used() if total and checkout_open() else None
+    return {"total": total, "left": 0 if used is None else max(0, total - used), "months": 1}
+
+
+async def _subscribed_before(email: str, phone: str) -> bool:
+    """An e-mail or phone that already had Aisha (paid or free) gets no free month."""
+    for column, value in (("email", email), ("phone", phone)):
+        rows = await _select_strict(SUBS, {
+            "select": "id", column: f"eq.{value}", "status": "in.(paid,awaiting_menu,live)", "limit": "1"})
+        if rows is None or rows:
+            return True
+    return False
+
+
+async def create_trial(restaurant_name: str, table_count: int, owner_name: str, email: str, phone: str) -> Dict[str, Any]:
+    """A new subscription that starts with one free month, if a slot is left.
+    Returns {setup_url} or {error: "none_left" | "had_before" | "failed"}."""
+    async with _trial_lock:
+        if (await trial_offer())["left"] < 1:
+            return {"error": "none_left"}
+        if await _subscribed_before(email, phone):
+            return {"error": "had_before"}
+        token = secrets.token_urlsafe(32)
+        sub = await _insert(SUBS, {
+            "restaurant_name": restaurant_name, "table_count": table_count, "owner_name": owner_name,
+            "email": email, "phone": phone, "plan": "monthly", "setup_token": token,
+        })
+        if not sub:
+            return {"error": "failed"}
+        payment = await _insert(PAYMENTS, {
+            "subscription_id": sub["id"], "plan": "monthly", "amount_rm": 0,
+            "bill_code": FREE_BILL_PREFIX + secrets.token_hex(8),
+        })
+        if not payment:
+            await _patch_sub(sub["id"], {"status": "cancelled"}, {"status": "eq.awaiting_payment"})
+            return {"error": "failed"}
+    logger.info(f"🎙️ aisha free month {sub['id']} for {mask_email(email)}")
+    await _apply_payment(payment, None)          # same path as a paid bill: dates, shop, welcome e-mail
+    return {"setup_url": setup_url(token)}
+
+
 async def create_renewal(sub: Dict[str, Any], plan: Optional[str] = None) -> Optional[Dict[str, Any]]:
     plan = plan if plan in PLANS else sub["plan"]
     return await _bill_for(sub, plan, renewal=sub["status"] != "awaiting_payment")
@@ -538,8 +636,10 @@ async def provision(sub: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not updated:
         return None                                   # another caller got here first and sends the e-mail
     await email_welcome(updated)
+    trial = await is_trial(updated)
     asyncio.create_task(_tell_owner(
-        "Jualan baru: Aisha Voice Order", f"{updated['restaurant_name']} telah melanggan Aisha Voice Order.",
+        "Percubaan percuma baru: Aisha Voice Order" if trial else "Jualan baru: Aisha Voice Order",
+        f"{updated['restaurant_name']} telah {'memulakan percubaan percuma 1 bulan' if trial else 'melanggan'} Aisha Voice Order.",
         {"Restoran": updated["restaurant_name"], "Pelan": updated["plan"], "Meja": updated["table_count"],
          "Kod kedai": shop["code"], "Aktif hingga": updated.get("paid_until")},
     ))

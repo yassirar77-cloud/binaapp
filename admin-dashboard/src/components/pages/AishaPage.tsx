@@ -7,7 +7,7 @@ import { Card, SearchInput, FilterChip, Badge, LoadingSpinner, EmptyState } from
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { AishaCustomer, AishaSummary } from '@/lib/aisha'
 
-type Filter = 'paid' | 'not_paid' | 'all'
+type Filter = 'paid' | 'trial' | 'not_paid' | 'all'
 
 const statusConfig: Record<string, { color: 'green' | 'yellow' | 'red' | 'blue' | 'gray'; label: string }> = {
   live: { color: 'green', label: 'Live' },
@@ -19,7 +19,7 @@ const statusConfig: Record<string, { color: 'green' | 'yellow' | 'red' | 'blue' 
 }
 
 const planLabel: Record<string, string> = { monthly: 'Monthly', yearly: 'Yearly' }
-const EMPTY: AishaSummary = { total: 0, paid: 0, live: 0, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 0 }
+const EMPTY: AishaSummary = { total: 0, paid: 0, trial: 0, live: 0, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 0 }
 
 const whatsapp = (phone: string) => `https://wa.me/${phone.replace(/\D/g, '').replace(/^0/, '60')}`
 
@@ -54,7 +54,8 @@ export function AishaPage() {
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase()
     return customers.filter(c => {
-      if (filter === 'paid' && c.payments.length === 0) return false
+      if (filter === 'paid' && c.paid_total_rm <= 0) return false
+      if (filter === 'trial' && !c.trial) return false
       if (filter === 'not_paid' && c.payments.length > 0) return false
       if (!q) return true
       return [c.restaurant_name, c.owner_name, c.email, c.phone, c.shop_code ?? '']
@@ -88,6 +89,8 @@ export function AishaPage() {
         <div className="mt-3 pt-3 border-t border-gray-800 text-center">
           <p className="text-sm text-gray-400">
             Total received: <span className="text-white font-semibold">{formatCurrency(summary.revenue_rm)}</span>
+            <span className="mx-2">&#183;</span>
+            Free trials: <span className="text-white font-semibold">{summary.trial ?? 0}</span>
           </p>
         </div>
       </Card>
@@ -96,6 +99,7 @@ export function AishaPage() {
 
       <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
         <FilterChip label={`Paid (${summary.paid})`} active={filter === 'paid'} onClick={() => setFilter('paid')} />
+        <FilterChip label={`Free trial (${summary.trial ?? 0})`} active={filter === 'trial'} onClick={() => setFilter('trial')} />
         <FilterChip label={`Not paid (${summary.not_paid})`} active={filter === 'not_paid'} onClick={() => setFilter('not_paid')} />
         <FilterChip label={`All (${summary.total})`} active={filter === 'all'} onClick={() => setFilter('all')} />
       </div>
@@ -129,7 +133,7 @@ export function AishaPage() {
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-2 text-xs text-gray-500">
                     <span>{planLabel[c.plan] || c.plan}</span>
                     <span>&#183;</span>
-                    <span>{formatCurrency(c.paid_total_rm)} paid</span>
+                    <span>{c.trial ? 'Free trial' : `${formatCurrency(c.paid_total_rm)} paid`}</span>
                     {c.paid_until && (
                       <>
                         <span>&#183;</span>
@@ -171,7 +175,7 @@ export function AishaPage() {
                         c.payments.map((p, i) => (
                           <p key={i} className="text-gray-300 flex justify-between gap-3">
                             <span>{p.paid_at ? formatDate(p.paid_at) : '—'} · {planLabel[p.plan] || p.plan}</span>
-                            <span>{formatCurrency(p.amount_rm)}</span>
+                            <span>{p.amount_rm === 0 ? 'Free month' : formatCurrency(p.amount_rm)}</span>
                           </p>
                         ))
                       )}

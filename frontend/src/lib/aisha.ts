@@ -11,6 +11,8 @@ export interface AishaPlans {
   available: boolean
   plans: { key: AishaPlanKey; price_rm: number; label: string }[]
   max_tables: number
+  /** The free first month for the first restaurants; `left` is 0 once they are gone. */
+  free_trial?: { total: number; left: number; months: number }
 }
 
 export interface AishaMenuRow {
@@ -65,7 +67,9 @@ export const aishaCheckout = (body: {
   phone: string
   plan: AishaPlanKey
   consent: boolean
-}) => fetch(`${base}/checkout`, json(body)).then((r) => answer<{ payment_url: string; setup_url: string }>(r))
+  /** Ask for the free first month instead of a bill. */
+  trial?: boolean
+}) => fetch(`${base}/checkout`, json(body)).then((r) => answer<{ payment_url?: string; setup_url: string; free?: boolean }>(r))
 
 export const resendAishaLink = (email: string) =>
   fetch(`${base}/resend-link`, json({ email })).then((r) => answer<{ ok: boolean }>(r))

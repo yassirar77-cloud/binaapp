@@ -1,7 +1,8 @@
 """Aisha Voice Order API (no BinaApp login).
 
     GET  /api/v1/aisha/plans                      prices, and whether the checkout is open
-    POST /api/v1/aisha/checkout                   new subscription -> ToyyibPay payment link
+    POST /api/v1/aisha/checkout                   new subscription -> ToyyibPay payment link,
+                                                  or (trial) a free first month while slots are left
     POST /api/v1/aisha/resend-link                the setup link again, to the owner's own e-mail
     GET  /api/v1/aisha/setup/{token}              the owner's setup page (advances the subscription)
     POST /api/v1/aisha/setup/{token}/read-menu    a menu photo -> rows to check (nothing is saved)
@@ -60,7 +61,7 @@ async def _sub(token: str) -> Dict[str, Any]:
 
 @router.get("/aisha/plans")
 async def plans():
-    return A.plans_public()
+    return {**A.plans_public(), "free_trial": await A.trial_offer()}
 
 
 class CheckoutRequest(BaseModel):
@@ -71,6 +72,8 @@ class CheckoutRequest(BaseModel):
     phone: str = Field(..., max_length=40)
     plan: str = "monthly"
     consent: bool = False
+    # The page showed the free first month and the owner asked for it.
+    trial: bool = False
 
 
 @router.post("/aisha/checkout")
@@ -95,6 +98,19 @@ async def checkout(body: CheckoutRequest, request: Request):
         raise HTTPException(400, "Pelan tidak sah.")
     if not body.consent:
         raise HTTPException(400, "Sila setuju dengan terma perkhidmatan dan polisi privasi.")
+    if body.trial:
+        # No payment stands in the way of a free month, so it is paced harder.
+        if _limited("trial:" + _client_ip(request), 3, 86400):
+            raise HTTPException(429, "Terlalu banyak cubaan. Sila cuba lagi esok.")
+        out = await A.create_trial(restaurant, body.table_count, owner, email, phone)
+        if out.get("error") == "none_left":
+            raise HTTPException(409, "Tawaran percuma sudah habis. Anda masih boleh melanggan seperti biasa.")
+        if out.get("error") == "had_before":
+            raise HTTPException(409, "E-mel atau nombor telefon ini sudah pernah menggunakan Aisha. "
+                                     "Tawaran percuma hanya untuk restoran baharu.")
+        if not out.get("setup_url"):
+            raise HTTPException(502, "Pendaftaran tidak dapat dibuat sekarang. Sila cuba lagi sebentar.")
+        return {"free": True, "setup_url": out["setup_url"]}
     # Each accepted request makes a ToyyibPay bill, so those are what is paced.
     if _limited("checkout:" + _client_ip(request), 6, 3600):
         raise HTTPException(429, "Terlalu banyak cubaan. Sila cuba lagi sejam lagi.")

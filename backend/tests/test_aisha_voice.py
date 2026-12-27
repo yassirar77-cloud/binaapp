@@ -28,6 +28,9 @@ def _match(row, key, cond):
     have = row.get(key)
     if op == "eq":
         return str(have) == value
+    if op == "like":
+        import fnmatch
+        return have is not None and fnmatch.fnmatchcase(str(have), value)
     if op == "in":
         return str(have) in value.strip("()").split(",")
     if op == "lte":
@@ -129,6 +132,7 @@ def world(monkeypatch):
         return {"success": True, "bill_code": code, "payment_url": f"https://pay/{code}"}
 
     with patch.object(A, "_select", new=db.select), patch.object(A, "_insert", new=db.insert), \
+            patch.object(A, "_select_strict", new=db.select), \
             patch.object(A, "_patch", new=db.patch), patch.object(A, "_voice", new=voice), \
             patch.object(A, "_send", new=send), patch.object(A, "_tell_owner", new=AsyncMock()), \
             patch.object(A, "_create_bill", new=create_bill):
@@ -489,3 +493,135 @@ def test_http_lost_link_is_sent_again_only_to_its_owner(client, world):
     new = world.mails[before:]
     assert len(new) == 1 and new[0][0] == "teh@example.com" and f"/aisha/setup/{token}" in new[0][2]
     assert client.post("/api/v1/aisha/resend-link", json={"email": "nope"}).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# The free first month
+# ---------------------------------------------------------------------------
+
+
+async def _trial(n=1, **over):
+    args = {"restaurant_name": f"Kedai {n}", "table_count": 8, "owner_name": "Puan Teh",
+            "email": f"owner{n}@example.com", "phone": f"01234567{n:02d}", **over}
+    return await A.create_trial(**args)
+
+
+def test_free_month_goes_live_without_a_bill(world):
+    async def go():
+        out = await _trial()
+        await _settle()
+        token = out["setup_url"].rsplit("/", 1)[1]
+        return await A.get_by_token(token)
+
+    sub = run(go())
+    assert sub["status"] == "awaiting_menu" and sub["shop_code"] == "shop1" and sub["plan"] == "monthly"
+    assert sub["paid_until"] == A.add_period(A.today_myt(), "monthly").isoformat()
+    payment, = world.db.tables[A.PAYMENTS].values()
+    assert payment["status"] == "paid" and float(payment["amount_rm"]) == 0
+    assert payment["bill_code"].startswith("FREE-")
+    (to, subject, body), = world.mails
+    assert to == "owner1@example.com" and subject.startswith("Percubaan percuma bermula")
+    assert "Bayaran untuk" not in body and "tiada caj automatik" in body
+
+
+def test_free_month_stops_at_the_limit(world, monkeypatch):
+    monkeypatch.setenv("AISHA_FREE_TRIALS", "2")
+
+    async def go():
+        seen = [(await A.trial_offer())["left"]]
+        results = []
+        for n in (1, 2, 3):
+            results.append(await _trial(n))
+            seen.append((await A.trial_offer())["left"])
+        return seen, results
+
+    seen, results = run(go())
+    assert seen == [2, 1, 0, 0]
+    assert "setup_url" in results[0] and "setup_url" in results[1] and results[2] == {"error": "none_left"}
+    assert len(world.db.tables[A.SUBS]) == 2
+
+
+def test_two_sign_ups_at_once_cannot_share_the_last_free_month(world, monkeypatch):
+    monkeypatch.setenv("AISHA_FREE_TRIALS", "1")
+
+    async def go():
+        return await asyncio.gather(_trial(1), _trial(2))
+
+    results = run(go())
+    assert sorted("setup_url" in r for r in results) == [False, True]
+
+
+def test_no_second_free_month_for_the_same_email_or_phone(world):
+    async def go():
+        await _trial(1)
+        same_email = await _trial(2, email="owner1@example.com")
+        same_phone = await _trial(3, phone="0123456701")
+        return same_email, same_phone
+
+    assert run(go()) == ({"error": "had_before"}, {"error": "had_before"})
+
+
+def test_no_free_month_when_the_count_cannot_be_read(world, monkeypatch):
+    async def broken(table, params):
+        return None
+
+    monkeypatch.setattr(A, "_select_strict", broken)
+    assert run(A.trial_offer())["left"] == 0
+    assert run(_trial()) == {"error": "none_left"}
+    assert not world.db.tables[A.SUBS]
+
+
+def test_offer_off_when_the_limit_is_zero(world, monkeypatch):
+    monkeypatch.setenv("AISHA_FREE_TRIALS", "0")
+    assert run(A.trial_offer()) == {"total": 0, "left": 0, "months": 1}
+    assert run(_trial()) == {"error": "none_left"}
+
+
+def test_paying_after_the_free_month_adds_a_month_and_ends_the_trial(world):
+    async def go():
+        out = await _trial()
+        token = out["setup_url"].rsplit("/", 1)[1]
+        sub = await A.get_by_token(token)
+        assert await A.is_trial(sub)
+        await A.create_renewal(sub)
+        await A.handle_paid_bill("bill1")
+        sub = await A.get_by_token(token)
+        return sub, await A.is_trial(sub)
+
+    sub, trial = run(go())
+    assert trial is False
+    assert sub["paid_until"] == A.add_period(A.add_period(A.today_myt(), "monthly"), "monthly").isoformat()
+
+
+def test_a_paid_sale_still_gets_the_payment_e_mail(world):
+    async def go():
+        await _checkout()
+        await A.handle_paid_bill("bill1")
+        await _settle()
+
+    run(go())
+    assert world.mails[0][1].startswith("Bayaran diterima")
+
+
+def test_http_plans_show_how_many_free_months_are_left(client, world, monkeypatch):
+    monkeypatch.setenv("AISHA_FREE_TRIALS", "3")
+    assert client.get("/api/v1/aisha/plans").json()["free_trial"] == {"total": 3, "left": 3, "months": 1}
+
+
+def test_http_free_sign_up(client, world, monkeypatch):
+    monkeypatch.setenv("AISHA_FREE_TRIALS", "1")
+    res = client.post("/api/v1/aisha/checkout", json={**GOOD, "trial": True})
+    assert res.status_code == 200 and res.json()["free"] is True and "payment_url" not in res.json()
+    assert "/aisha/setup/" in res.json()["setup_url"]
+    again = client.post("/api/v1/aisha/checkout", json={**GOOD, "email": "b@example.com", "phone": "0111111111", "trial": True})
+    assert again.status_code == 409 and "habis" in again.json()["detail"]
+    # without the flag the same form is an ordinary paid checkout
+    paid = client.post("/api/v1/aisha/checkout", json={**GOOD, "email": "c@example.com", "phone": "0122222222"})
+    assert paid.status_code == 200 and paid.json()["payment_url"]
+
+
+def test_http_free_sign_up_is_paced_per_address(client, world):
+    codes = [client.post("/api/v1/aisha/checkout",
+                         json={**GOOD, "email": f"p{i}@example.com", "phone": f"01333333{i:02d}", "trial": True}).status_code
+             for i in range(4)]
+    assert codes == [200, 200, 200, 429]
