@@ -25,7 +25,8 @@ describe('summarizeAisha', () => {
     expect(customers[0].paid_total_rm).toBe(1089)
     expect(customers[0].payments.map(p => p.amount_rm)).toEqual([990, 99])
     expect(customers[0].menu_items).toEqual([{ name: 'Nasi Lemak', price: 5.5 }])
-    expect(summary).toEqual({ total: 1, paid: 1, live: 1, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 1089 })
+    expect(summary).toEqual({ total: 1, paid: 1, trial: 0, live: 1, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 1089 })
+    expect(customers[0].trial).toBe(false)
   })
 
   it('counts someone who filled the form and never paid as not paid', () => {
@@ -33,6 +34,15 @@ describe('summarizeAisha', () => {
       [sub({ id: 's2', status: 'awaiting_payment', paid_until: null, shop_code: null, menu_items: null })], [], NOW)
     expect(summary).toMatchObject({ total: 1, paid: 0, not_paid: 1, revenue_rm: 0 })
     expect(customers[0]).toMatchObject({ payments: [], paid_total_rm: 0, expired: false, menu_items: [] })
+  })
+
+  it('counts a free first month as a trial, not as money or a paying customer', () => {
+    const { summary, customers } = summarizeAisha([sub({})], [pay({ amount_rm: '0.00' })], NOW)
+    expect(customers[0]).toMatchObject({ trial: true, paid_total_rm: 0 })
+    expect(summary).toMatchObject({ paid: 0, trial: 1, live: 1, not_paid: 0, revenue_rm: 0 })
+    const later = summarizeAisha([sub({})], [pay({ amount_rm: 0 }), pay({ amount_rm: 99, paid_at: '2027-01-25T01:00:00Z' })], NOW)
+    expect(later.customers[0].trial).toBe(false)
+    expect(later.summary).toMatchObject({ paid: 1, trial: 0, revenue_rm: 99 })
   })
 
   it('counts a paid customer who has not sent the menu as waiting for menu', () => {

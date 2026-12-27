@@ -25,7 +25,7 @@ const INCLUDED = [
   'Aplikasi cashier Android (atau buka dalam pelayar)',
   'Menu dan harga restoran anda sendiri',
   'Tukar menu dan harga sendiri pada bila-bila masa',
-  'Persediaan automatik melalui e-mel selepas bayaran',
+  'Persediaan automatik melalui e-mel',
 ]
 
 const rm = (value: number) => `RM${Number.isInteger(value) ? value : value.toFixed(2)}`
@@ -50,6 +50,9 @@ export default function AishaSalesClient() {
   const monthly = price('monthly')
   const yearly = price('yearly')
   const open = Boolean(plans?.available)
+  const freeLeft = open ? plans?.free_trial?.left ?? 0 : 0
+  const freeTotal = plans?.free_trial?.total ?? 0
+  const free = freeLeft > 0
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value })
 
   async function submit(e: FormEvent) {
@@ -58,11 +61,19 @@ export default function AishaSalesClient() {
     setError('')
     setBusy(true)
     try {
-      const out = await aishaCheckout({ ...form, table_count: parseInt(form.table_count, 10) || 0, plan, consent })
-      window.location.href = out.payment_url
+      const out = await aishaCheckout({
+        ...form,
+        table_count: parseInt(form.table_count, 10) || 0,
+        plan: free ? 'monthly' : plan,
+        consent,
+        trial: free,
+      })
+      window.location.href = out.payment_url || out.setup_url
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ada masalah. Sila cuba lagi.')
       setBusy(false)
+      // The last free month may have just gone: show the form as it now stands.
+      if (free) getAishaPlans().then(setPlans).catch(() => undefined)
     }
   }
 
@@ -101,8 +112,13 @@ export default function AishaSalesClient() {
             pada aplikasi cashier anda. Digunakan setiap hari di restoran mamak sebenar.
           </p>
           <a href="#langgan" className="inline-block font-geist font-bold text-base text-ink-950 bg-volt-400 hover:bg-volt-300 px-7 py-4 rounded-xl transition-colors">
-            {monthly ? `Langgan dari ${rm(monthly)} sebulan →` : 'Langgan sekarang →'}
+            {free ? 'Cuba percuma 1 bulan →' : monthly ? `Langgan dari ${rm(monthly)} sebulan →` : 'Langgan sekarang →'}
           </a>
+          {free && (
+            <p className="font-geist text-sm text-volt-400 mt-4">
+              Percuma 1 bulan untuk {freeTotal} restoran pertama. Baki {freeLeft} tempat.
+            </p>
+          )}
         </div>
       </header>
 
@@ -126,9 +142,11 @@ export default function AishaSalesClient() {
       <section id="langgan" className="bg-ink-50 px-6 sm:px-8 py-16">
         <div className="max-w-[1100px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16">
           <div>
-            <h2 className="font-geist font-bold text-2xl sm:text-3xl tracking-[-0.03em] mb-4">Langgan Aisha untuk restoran anda</h2>
+            <h2 className="font-geist font-bold text-2xl sm:text-3xl tracking-[-0.03em] mb-4">
+              {free ? 'Cuba Aisha percuma selama 1 bulan' : 'Langgan Aisha untuk restoran anda'}
+            </h2>
             <p className="font-geist text-base leading-relaxed text-ink-600 mb-6">
-              Selepas bayaran, anda terima e-mel dengan pautan untuk hantar menu (ambil gambar menu atau taip). Sebaik menu disahkan,
+              {free ? 'Selepas mendaftar' : 'Selepas bayaran'}, anda terima e-mel dengan pautan untuk hantar menu (ambil gambar menu atau taip). Sebaik menu disahkan,
               kod restoran, PIN staf, aplikasi cashier dan kod QR meja dihantar ke e-mel anda.
             </p>
             <ul className="flex flex-col gap-3 mb-6">
@@ -146,7 +164,17 @@ export default function AishaSalesClient() {
           </div>
 
           <form onSubmit={submit} className="rounded-2xl bg-white border border-ink-200 p-6 sm:p-8 flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Pelan">
+            {free && (
+              <div className="rounded-xl border-2 border-brand-500 bg-brand-50 p-4">
+                <span className="block font-geist text-sm text-ink-600">Percuma untuk {freeTotal} restoran pertama</span>
+                <span className="block font-geist font-bold text-2xl tracking-[-0.03em]">RM0 untuk bulan pertama</span>
+                <span className="block font-geist text-xs text-ink-600 mt-1">
+                  Baki {freeLeft} tempat. Tiada bayaran sekarang dan tiada caj automatik.
+                  {monthly ? ` Selepas sebulan, sambung dengan ${rm(monthly)} sebulan jika anda suka.` : ''}
+                </span>
+              </div>
+            )}
+            <div className={free ? 'hidden' : 'grid grid-cols-2 gap-3'} role="radiogroup" aria-label="Pelan">
               {(['monthly', 'yearly'] as AishaPlanKey[]).map((key) => {
                 const value = price(key)
                 const on = plan === key
@@ -213,7 +241,9 @@ export default function AishaSalesClient() {
               disabled={busy || !open || !consent}
               className="font-geist font-bold text-base text-white bg-brand-500 hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed px-6 py-4 rounded-xl transition-colors"
             >
-              {busy ? 'Menyediakan bil…' : price(plan) ? `Bayar ${rm(price(plan) as number)} dengan FPX` : 'Bayar dengan FPX'}
+              {free
+                ? busy ? 'Mendaftar…' : 'Mula percuma 1 bulan'
+                : busy ? 'Menyediakan bil…' : price(plan) ? `Bayar ${rm(price(plan) as number)} dengan FPX` : 'Bayar dengan FPX'}
             </button>
           </form>
         </div>

@@ -37,11 +37,16 @@ export type AishaCustomer = Omit<AishaSubRow, 'menu_items'> & {
   menu_items: { name: string; price: number | null }[]
   payments: { plan: string; amount_rm: number; paid_at: string | null }[]
   paid_total_rm: number
+  /** Started with the free first month and has not paid anything yet. */
+  trial: boolean
 }
 
 export type AishaSummary = {
   total: number
+  /** Customers who have paid money. */
   paid: number
+  /** Customers on the free first month who have not paid yet. */
+  trial: number
   live: number
   awaiting_menu: number
   expired: number
@@ -61,7 +66,7 @@ export function summarizeAisha(
   const bySub = new Map<string, AishaPaymentRow[]>()
   for (const p of payments) bySub.set(p.subscription_id, [...(bySub.get(p.subscription_id) ?? []), p])
 
-  const summary: AishaSummary = { total: 0, paid: 0, live: 0, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 0 }
+  const summary: AishaSummary = { total: 0, paid: 0, trial: 0, live: 0, awaiting_menu: 0, expired: 0, not_paid: 0, revenue_rm: 0 }
   const customers = subs.map(sub => {
     const paid = (bySub.get(sub.id) ?? [])
       .map(p => ({ plan: p.plan, amount_rm: Number(p.amount_rm) || 0, paid_at: p.paid_at }))
@@ -74,7 +79,8 @@ export function summarizeAisha(
     summary.revenue_rm = round2(summary.revenue_rm + total)
     if (paid.length === 0) summary.not_paid += 1
     else {
-      summary.paid += 1
+      if (total > 0) summary.paid += 1
+      else summary.trial += 1
       if (expired) summary.expired += 1
       else if (sub.status === 'live') summary.live += 1
       else if (sub.status === 'awaiting_menu' || sub.status === 'paid') summary.awaiting_menu += 1
@@ -88,6 +94,7 @@ export function summarizeAisha(
       })),
       payments: paid,
       paid_total_rm: total,
+      trial: paid.length > 0 && total === 0,
     }
   })
   return { summary, customers }
