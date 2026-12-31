@@ -60,6 +60,9 @@ describe('/create guards', () => {
     expect(src).toContain('data-testid="publish-preview-step"')
     expect(src).toMatch(/gatePreview\?\.url \? \([\s\S]{0,200}<img src=\{gatePreview\.url\}/)
     expect(src).toMatch(/<iframe title=\{tx\.pubPreviewFrame\} srcDoc=\{generatedHtml\}/)
+    // the tall screenshot scrolls at its own height: a stretched flex item is
+    // squashed to the box's 420px and the whole page turns to mush
+    expect(src).toMatch(/maxHeight: 420, display: 'flex', justifyContent: 'center', alignItems: 'flex-start'/)
     expect(src).toContain('data-testid="publish-preview-continue"')
     expect(src).toMatch(/pubState !== 'success' && pubState !== 'publishing' && pubState !== 'preview'/)
     // a new generation resets the preview step
