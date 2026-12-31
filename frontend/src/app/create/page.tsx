@@ -4289,10 +4289,10 @@ export default function CreatePage() {
                     the page itself at phone width when no screenshot exists) */}
                 {pubState === 'preview' && (
                   <div data-testid="publish-preview-step">
-                    <div style={{ borderRadius: 14, border: '1px solid rgba(255,255,255,.08)', background: '#16161F', overflow: 'auto', maxHeight: 420, display: 'flex', justifyContent: 'center' }}>
+                    <div style={{ borderRadius: 14, border: '1px solid rgba(255,255,255,.08)', background: '#16161F', overflow: 'auto', maxHeight: 420, display: 'flex', justifyContent: 'center', alignItems: 'flex-start' }}>
                       {gatePreview?.url ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={gatePreview.url} alt={tx.pubPreviewAlt} style={{ width: 300, height: 'auto', display: 'block' }} />
+                        <img src={gatePreview.url} alt={tx.pubPreviewAlt} style={{ width: 300, maxWidth: '100%', height: 'auto', display: 'block', flexShrink: 0 }} />
                       ) : (
                         <iframe title={tx.pubPreviewFrame} srcDoc={generatedHtml} sandbox="allow-same-origin" style={{ width: 390, height: 700, border: 0, background: '#fff', transform: 'scale(.77)', transformOrigin: 'top center', pointerEvents: 'none' }} />
                       )}
