@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { FUNNEL_EVENTS, FUNNEL_SENT_KEY, resetFunnelMemory, trackFunnel, type FunnelDeps } from './funnel'
+import { FUNNEL_EVENTS, FUNNEL_SENT_KEY, GENERATE_OUTCOMES, resetFunnelMemory, trackFunnel, type FunnelDeps } from './funnel'
 
 function deps(over: Partial<FunnelDeps> = {}) {
   const store = new Map<string, string>()
@@ -96,10 +96,30 @@ describe('funnel tracking in the pages', () => {
   const all = files(SRC).map(f => ({ f, src: readFileSync(f, 'utf-8') }))
 
   it('every step is reported from somewhere', () => {
-    for (const event of FUNNEL_EVENTS) {
+    for (const event of [...FUNNEL_EVENTS, ...GENERATE_OUTCOMES]) {
       const users = all.filter(({ src }) => src.includes(`trackFunnel('${event}')`))
       expect(users.length, event).toBeGreaterThan(0)
     }
+  })
+
+  it('handleGenerate never returns early without saying why', () => {
+    const page = all.find(({ f }) => f.endsWith('app/create/page.tsx'))!.src
+    const from = page.indexOf('const handleGenerate = async')
+    const body = page.slice(from, page.indexOf('const handleSelectVariation', from))
+    const lines = body.split('\n')
+    const silent: string[] = []
+    let exits = 0
+    lines.forEach((line, i) => {
+      if (!/^\s*return\b(?! \()/.test(line)) return
+      exits++
+      const before = lines.slice(Math.max(0, i - 14), i).join('\n')
+      // The pasted menu is taken and the build carries on by itself.
+      if (/generateAfterMenu\.current = true\s*$/.test(before)) return
+      if (!/trackFunnel\('stop_[a-z_]+'\)/.test(before)) silent.push(`${i}: ${line}`)
+    })
+    expect(exits).toBeGreaterThan(12)
+    expect(silent).toEqual([])
+    expect(body).toMatch(/if \(!buildStarted\) trackFunnel\('stop_error'\)/)
   })
 
   it('every call passes a fixed step name — never a variable, never form text', () => {

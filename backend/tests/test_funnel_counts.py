@@ -2,7 +2,7 @@
 Signup-to-publish funnel (app.services.funnel_counts, /api/v1/funnel/event,
 /api/v1/admin/funnel).
 
-- only the eight known steps are counted; anything else is refused;
+- only the eight steps and the Generate outcomes are counted, nothing else;
 - the request can carry nothing but the step name, so no form contents or
   personal data can be sent, stored or logged;
 - Do-Not-Track, Global Privacy Control and bots are not counted;
@@ -10,6 +10,7 @@ Signup-to-publish funnel (app.services.funnel_counts, /api/v1/funnel/event,
 - a missing table (migration 079 not applied) never breaks the page;
 - the admin view is admin-only and shows counts and conversion per step.
 """
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -28,6 +29,12 @@ BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mo
 EVENTS = [
     "create_viewed", "name_filled", "story_filled", "generate_clicked",
     "preview_ready", "publish_clicked", "payment_started", "payment_success",
+]
+OUTCOMES = [
+    "generate_started", "stop_name", "stop_story", "stop_whatsapp_missing",
+    "stop_whatsapp_invalid", "stop_menu", "stop_signed_out", "stop_account_loading",
+    "stop_no_plan", "stop_site_limit", "stop_build_cap", "stop_location",
+    "stop_questions", "stop_error",
 ]
 
 
@@ -64,7 +71,15 @@ class TestEventList:
 
     def test_endpoint_and_service_agree_on_the_list(self):
         allowed = funnel_endpoint.FunnelEvent.model_fields["event"].annotation.__args__
-        assert list(allowed) == EVENTS
+        assert list(allowed) == EVENTS + OUTCOMES
+        assert list(fc.GENERATE_OUTCOMES) == OUTCOMES
+
+    def test_migration_081_allows_the_steps_and_the_outcomes(self):
+        root = Path(__file__).resolve().parents[1] / "migrations"
+        names = lambda text: re.findall(r"'([a-z_]+)'", text.split("CHECK (event IN (", 1)[1].split("));", 1)[0])  # noqa: E731
+        assert names((root / "081_funnel_generate_outcomes.sql").read_text()) == EVENTS + OUTCOMES
+        rollback = (root / "rollbacks" / "081_funnel_generate_outcomes_rollback.sql").read_text()
+        assert names(rollback) == EVENTS
 
     def test_migration_allows_exactly_the_same_events(self):
         sql = (Path(__file__).resolve().parents[1] / "migrations" / "079_funnel_daily_counts.sql").read_text()
@@ -78,7 +93,7 @@ class TestEventList:
 
 
 class TestEndpoint:
-    @pytest.mark.parametrize("event", EVENTS)
+    @pytest.mark.parametrize("event", EVENTS + OUTCOMES)
     def test_known_event_is_counted(self, api, event):
         resp, recorder = _post(api, {"event": event})
         assert resp.status_code == 204
@@ -301,6 +316,22 @@ class TestSummary:
         assert s["days"][0]["counts"]["create_viewed"] == 10
         assert s["days"][1]["counts"] == {e: 0 for e in EVENTS}
         assert s["days"][4]["counts"]["generate_clicked"] == 3
+
+    def test_generate_outcomes_sit_beside_the_steps_not_among_them(self):
+        rows = self.ROWS + [
+            {"day": "2026-12-24", "event": "stop_menu", "count": 4},
+            {"day": "2026-12-10", "event": "stop_menu", "count": 2},
+            {"day": "2026-12-24", "event": "generate_started", "count": 1},
+        ]
+        s = fc.summarize_funnel(rows, days=30, today="2026-12-24")
+        counts = {w: {o["event"]: o["count"] for o in s["windows"][w]["generate_outcomes"]} for w in ("7", "30")}
+        assert list(counts["7"]) == OUTCOMES
+        assert (counts["7"]["stop_menu"], counts["30"]["stop_menu"]) == (4, 6)
+        assert counts["7"]["generate_started"] == 1
+        # The step table is what it was without them.
+        plain = fc.summarize_funnel(self.ROWS, days=30, today="2026-12-24")
+        assert s["windows"]["7"]["steps"] == plain["windows"]["7"]["steps"]
+        assert s["days"] == plain["days"]
 
     def test_empty(self):
         s = fc.summarize_funnel([], days=7, today="2026-12-24")

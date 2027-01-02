@@ -1515,10 +1515,12 @@ export default function CreatePage() {
     // The backend refuses a site with no name and no way to reach the shop,
     // so these stop here rather than after a wait.
     if (!businessName.trim()) {
+      trackFunnel('stop_name')
       failField('name', tx.needName, 'cr-business-name')
       return
     }
     if (finalDescription.trim().length < DESC_MIN) {
+      trackFunnel('stop_story')
       failField('story', tx.needStory, 'cr-description')
       return
     }
@@ -1527,6 +1529,8 @@ export default function CreatePage() {
     if (selectedFeatures.whatsapp) {
       const problem = whatsappProblem(whatsappNumber)
       if (problem) {
+        if (problem === 'empty') trackFunnel('stop_whatsapp_missing')
+        else trackFunnel('stop_whatsapp_invalid')
         failField('whatsapp', problem === 'empty' ? tx.needWhatsapp : tx.badWhatsapp, 'cr-whatsapp')
         return
       }
@@ -1534,6 +1538,7 @@ export default function CreatePage() {
 
     // Hard block if already at limit (checked on page load)
     if (isAtLimit) {
+      trackFunnel('stop_site_limit')
       setShowLimitModal(true)
       return
     }
@@ -1553,6 +1558,7 @@ export default function CreatePage() {
         generateAfterMenu.current = true
         return
       }
+      trackFunnel('stop_menu')
       setError('')
       setMenuNudge(true)
       setTimeout(() => {
@@ -1566,7 +1572,10 @@ export default function CreatePage() {
     // Building needs an account. The form is already saved on this device
     // (lib/createDraft.ts), so signing up loses nothing.
     if (!user) {
-      if (!authLoading) {
+      if (authLoading) {
+        trackFunnel('stop_account_loading')
+      } else {
+        trackFunnel('stop_signed_out')
         setNeedAccount(true)
         setTimeout(() => document.getElementById('cr-need-account')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
       }
@@ -1576,6 +1585,7 @@ export default function CreatePage() {
     // Check if user has active subscription
     if (hasActiveSubscription === false) {
       setError(tx.needSubscription)
+      trackFunnel('stop_no_plan')
       // Show upgrade modal
       setTargetTier('starter')
       setShowUpgradeModal(true)
@@ -1585,6 +1595,7 @@ export default function CreatePage() {
     // Check subscription limits before generating
     const canCreate = await checkWebsiteLimit({ failSoft: true })
     if (!canCreate) {
+      trackFunnel('stop_site_limit')
       return // Modal will be shown by checkWebsiteLimit
     }
 
@@ -1612,11 +1623,13 @@ export default function CreatePage() {
           const conflicts: LocationConflict[] = Array.isArray(listen.location_conflicts) ? listen.location_conflicts : []
           const unresolved = conflicts.filter(c => !resolvedLocation[c.kind])
           if (unresolved.length > 0) {
+            trackFunnel('stop_location')
             setLocationConflicts(unresolved)
             setShowLocationModal(true)
             return
           }
           if (Array.isArray(listen.questions) && listen.questions.length > 0) {
+            trackFunnel('stop_questions')
             setListenQuestions(listen.questions)
             setListenAnswers(listen.questions.map(() => ''))
             setShowListening(true)
@@ -1652,6 +1665,7 @@ export default function CreatePage() {
     stopLateImagesRef.current?.();
     stopLateImagesRef.current = null;
 
+    let buildStarted = false
     try {
       console.log('🚀 Starting async generation...');
 
@@ -1708,6 +1722,7 @@ export default function CreatePage() {
       const startToken = (await getApiAuthToken()) || getStoredToken()
       if (!startToken) {
         setError(tx.signInAgain)
+        trackFunnel('stop_signed_out')
         setLoading(false)
         return
       }
@@ -1782,11 +1797,13 @@ export default function CreatePage() {
       if (!startResponse.ok) {
         const errorData = await startResponse.json();
         if (startResponse.status === 401 || errorData.error === 'auth_required') {
+          trackFunnel('stop_signed_out')
           setError(errorData.message || tx.signInAgain)
           setLoading(false)
           return
         }
         if (startResponse.status === 429 && (errorData.error === 'rate_limited' || errorData.error === 'too_many_running' || errorData.error === 'daily_build_limit')) {
+          trackFunnel('stop_build_cap')
           setError(errorData.message || tx.tooManyBuilds)
           setLoading(false)
           return
@@ -1795,11 +1812,13 @@ export default function CreatePage() {
         // so, rather than showing the first site as if it were this one.
         const stillBuilding = stillBuildingMessage(errorData, language)
         if (startResponse.status === 409 && stillBuilding) {
+          trackFunnel('stop_build_cap')
           setError(stillBuilding)
           setLoading(false)
           return
         }
         if (startResponse.status === 409 && errorData.error === 'location_conflict' && Array.isArray(errorData.location_conflicts)) {
+          trackFunnel('stop_location')
           setLocationConflicts(errorData.location_conflicts)
           setShowLocationModal(true)
           setLoading(false)
@@ -1808,6 +1827,7 @@ export default function CreatePage() {
 
         // Handle subscription limit reached from backend
         if (startResponse.status === 403 && errorData.error === 'subscription_limit_reached') {
+          trackFunnel('stop_site_limit')
           setLimitModalData({
             resourceType: 'website',
             currentUsage: errorData.current_usage || 0,
@@ -1824,6 +1844,7 @@ export default function CreatePage() {
         // services/business_identity.py. Send the merchant back to the field
         // rather than showing a generic failure.
         if (errorData.error === 'business_name_required') {
+          trackFunnel('stop_name')
           setLoading(false)
           failField('name', errorData.message || tx.needName, 'cr-business-name')
           return
@@ -1831,6 +1852,7 @@ export default function CreatePage() {
         // No way for a customer to reach the shop: the server's own
         // sentence, shown at the WhatsApp box.
         if (errorData.error === 'contact_method_required') {
+          trackFunnel('stop_whatsapp_missing')
           setLoading(false)
           failField('whatsapp', errorData.message || tx.needWhatsapp, 'cr-whatsapp')
           return
@@ -1848,6 +1870,8 @@ export default function CreatePage() {
 
       const startData = await startResponse.json();
       const jobId = startData.job_id;
+      buildStarted = true
+      trackFunnel('generate_started')
 
       // CRITICAL: Store job ID in state so we track which job we're polling
       setCurrentJobId(jobId);
@@ -1877,6 +1901,7 @@ export default function CreatePage() {
 
     } catch (err: any) {
       console.error('Generation error:', err);
+      if (!buildStarted) trackFunnel('stop_error')
       setError(err.message || tx.buildConnection);
       // Keep loading=true so the modal stays open with retry button
       // User can click Cancel or Try Again in the modal
