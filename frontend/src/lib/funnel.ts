@@ -27,7 +27,30 @@ export const FUNNEL_EVENTS = [
   'payment_success',
 ] as const
 
-export type FunnelEvent = (typeof FUNNEL_EVENTS)[number]
+/**
+ * What a press on Generate led to: the build started, or which check
+ * stopped it. The reason's name only, never the value that was wrong.
+ */
+export const GENERATE_OUTCOMES = [
+  'generate_started',
+  'stop_name',
+  'stop_story',
+  'stop_whatsapp_missing',
+  'stop_whatsapp_invalid',
+  'stop_menu',
+  'stop_signed_out',
+  'stop_account_loading',
+  'stop_no_plan',
+  'stop_site_limit',
+  'stop_build_cap',
+  'stop_location',
+  'stop_questions',
+  'stop_error',
+] as const
+
+const ALL_EVENTS: readonly string[] = [...FUNNEL_EVENTS, ...GENERATE_OUTCOMES]
+
+export type FunnelEvent = (typeof FUNNEL_EVENTS)[number] | (typeof GENERATE_OUTCOMES)[number]
 
 export const FUNNEL_SENT_KEY = 'binaapp:funnel:sent'
 export const FUNNEL_ENDPOINT = '/api/v1/funnel/event'
@@ -61,7 +84,7 @@ function remember(event: string, session: SessionLike | null): void {
   try {
     if (!session) return
     const stored = JSON.parse(session.getItem(FUNNEL_SENT_KEY) || '[]')
-    const names = (Array.isArray(stored) ? stored : []).filter((e): e is string => (FUNNEL_EVENTS as readonly string[]).includes(e))
+    const names = (Array.isArray(stored) ? stored : []).filter((e): e is string => ALL_EVENTS.includes(e))
     if (!names.includes(event)) names.push(event)
     session.setItem(FUNNEL_SENT_KEY, JSON.stringify(names))
   } catch { /* storage unavailable: once per page load is still enforced */ }
@@ -94,7 +117,7 @@ function browserDeps(): FunnelDeps | null {
 /** Report one step. Returns true when a request was made. Never throws. */
 export function trackFunnel(event: FunnelEvent, deps: FunnelDeps | null = browserDeps()): boolean {
   try {
-    if (!deps || !(FUNNEL_EVENTS as readonly string[]).includes(event)) return false
+    if (!deps || !ALL_EVENTS.includes(event)) return false
     if (deps.doNotTrack) return false
     if (alreadySent(event, deps.session)) return false
     remember(event, deps.session)

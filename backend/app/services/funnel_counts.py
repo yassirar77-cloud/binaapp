@@ -44,12 +44,36 @@ FUNNEL_EVENTS = (
     "payment_started",
     "payment_success",
 )
-_EVENT_SET = frozenset(FUNNEL_EVENTS)
+
+#: What happened after "Generate" was pressed: the build started, or the page
+#: stopped and why (migration 081). A reason name only — never the value that
+#: was missing or wrong. Kept apart from the steps above because these are
+#: side exits, not steps everybody walks, and would break the "% of the
+#: previous step" column. Somebody can be stopped, fix it and then start, so
+#: the reasons and the starts do not add up to the clicks.
+GENERATE_OUTCOMES = (
+    "generate_started",
+    "stop_name",
+    "stop_story",
+    "stop_whatsapp_missing",
+    "stop_whatsapp_invalid",
+    "stop_menu",
+    "stop_signed_out",
+    "stop_account_loading",
+    "stop_no_plan",
+    "stop_site_limit",
+    "stop_build_cap",
+    "stop_location",
+    "stop_questions",
+    "stop_error",
+)
+_EVENT_SET = frozenset(FUNNEL_EVENTS + GENERATE_OUTCOMES)
 
 TABLE = "funnel_daily_counts"
 RPC = "increment_funnel_count"
 
-#: One page view sends at most 8 events (one per step). 40 a minute leaves
+#: One tab sends each name at most once (22 in all, and nobody meets every
+#: stop reason). 40 a minute leaves
 #: room for a shared office or mobile-carrier address without letting a
 #: script inflate the numbers.
 RATE_LIMIT_EVENTS = 40
@@ -123,7 +147,7 @@ async def record_funnel_event(event: str, day: Optional[str] = None) -> bool:
                 headers=service.service_headers,
             )
         if resp.status_code >= 400:
-            logger.warning(f"[funnel] count not saved for {event}: HTTP {resp.status_code} (migration 079 applied?)")
+            logger.warning(f"[funnel] count not saved for {event}: HTTP {resp.status_code} (migrations 079 and 081 applied?)")
             return False
         return True
     except Exception as e:
@@ -196,9 +220,13 @@ def summarize_funnel(rows: List[Dict[str, Any]], days: int = 30, today: Optional
         slot = by_day.setdefault(day.isoformat(), {})
         slot[row["event"]] = slot.get(row["event"], 0) + n
 
+    def outcomes(window: int) -> List[Dict[str, Any]]:
+        sums = total(window)
+        return [{"event": event, "count": sums[event]} for event in GENERATE_OUTCOMES]
+
     def total(window: int) -> Dict[str, int]:
         start = end - timedelta(days=window - 1)
-        sums = {event: 0 for event in FUNNEL_EVENTS}
+        sums = {event: 0 for event in FUNNEL_EVENTS + GENERATE_OUTCOMES}
         for day_str, counts in by_day.items():
             if date.fromisoformat(day_str) >= start:
                 for event, n in counts.items():
@@ -216,7 +244,7 @@ def summarize_funnel(rows: List[Dict[str, Any]], days: int = 30, today: Optional
         "today": end.isoformat(),
         "days": daily,
         "windows": {
-            "7": {"steps": _steps(total(7))},
-            "30": {"steps": _steps(total(30))},
+            "7": {"steps": _steps(total(7)), "generate_outcomes": outcomes(7)},
+            "30": {"steps": _steps(total(30)), "generate_outcomes": outcomes(30)},
         },
     }

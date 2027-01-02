@@ -61,7 +61,7 @@ describe('/create uses the gates', () => {
     const fn = src.slice(src.indexOf('async function checkWebsiteLimit'), src.indexOf('async function checkWebsiteLimit') + 2600)
     expect(fn).toMatch(/const gate = websiteLimitGate\(response\.ok, data\)/)
     expect(fn).toMatch(/if \(gate === 'unknown' && failSoft\) return true/)
-    expect(src).toMatch(/const canCreate = await checkWebsiteLimit\(\{ failSoft: true \}\)\s*if \(!canCreate\) \{\s*return/)
+    expect(src).toMatch(/const canCreate = await checkWebsiteLimit\(\{ failSoft: true \}\)\s*if \(!canCreate\) \{\s*(?:trackFunnel\('stop_site_limit'\)\s*)?return/)
     // the server's own refusals are still shown
     expect(src).toMatch(/startResponse\.status === 403 && errorData\.error === 'subscription_limit_reached'/)
     // publishing keeps its stricter check

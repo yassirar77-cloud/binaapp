@@ -21,7 +21,8 @@ interface FunnelData {
   events: string[]
   today: string
   days: { day: string; counts: Record<string, number> }[]
-  windows: Record<'7' | '30', { steps: FunnelStep[] }>
+  // generate_outcomes is absent while an older backend is still live.
+  windows: Record<'7' | '30', { steps: FunnelStep[]; generate_outcomes?: { event: string; count: number }[] }>
 }
 
 export const FUNNEL_STEP_LABELS: Record<string, string> = {
@@ -33,6 +34,24 @@ export const FUNNEL_STEP_LABELS: Record<string, string> = {
   publish_clicked: 'Tekan Terbit',
   payment_started: 'Mula bayar',
   payment_success: 'Bayaran berjaya',
+}
+
+/** What a press on Jana led to: started, or the check that stopped it. */
+export const GENERATE_OUTCOME_LABELS: Record<string, string> = {
+  generate_started: 'Binaan bermula',
+  stop_name: 'Nama kedai kosong',
+  stop_story: 'Cerita terlalu pendek',
+  stop_whatsapp_missing: 'Tiada nombor WhatsApp',
+  stop_whatsapp_invalid: 'Nombor WhatsApp tidak sah',
+  stop_menu: 'Tiada item menu (kedai makan)',
+  stop_signed_out: 'Belum log masuk',
+  stop_account_loading: 'Akaun masih dimuatkan (tiada mesej)',
+  stop_no_plan: 'Tiada pelan aktif',
+  stop_site_limit: 'Had laman web dicapai',
+  stop_build_cap: 'Had binaan / binaan lain berjalan',
+  stop_location: 'Lokasi tidak sepadan',
+  stop_questions: 'Ditanya soalan tambahan',
+  stop_error: 'Ralat pelayan atau sambungan',
 }
 
 const label = (event: string) => FUNNEL_STEP_LABELS[event] || event
@@ -56,6 +75,11 @@ export default function FunnelPanel({ apiFetch }: { apiFetch: (path: string) => 
 
   const steps = data.windows[windowDays].steps
   const top = Math.max(1, ...steps.map((s) => s.count))
+  const outcomes = data.windows[windowDays].generate_outcomes || []
+  const started = outcomes.find((o) => o.event === 'generate_started')?.count ?? 0
+  const stops = outcomes
+    .filter((o) => o.event !== 'generate_started' && o.count > 0)
+    .sort((a, b) => b.count - a.count)
   // The biggest loss between two neighbouring steps: where to look first.
   const worst = steps
     .filter((s) => s.from_previous_pct !== null)
@@ -127,6 +151,33 @@ export default function FunnelPanel({ apiFetch }: { apiFetch: (path: string) => 
           langkah sebelumnya sampai ke sini ({windowDays} hari lepas).
         </p>
       )}
+
+      <div>
+        <h3 className="text-sm font-semibold text-gray-700">Kenapa Jana berhenti</h3>
+        <p className="text-xs text-gray-500 mb-2">
+          Sebab sahaja, sekali bagi setiap tab. Orang yang dihentikan boleh betulkan dan cuba lagi, jadi
+          jumlahnya tidak semestinya sama dengan &quot;Tekan Jana&quot;. Perlu migrasi <code>081_funnel_generate_outcomes.sql</code>.
+        </p>
+        <div className="bg-white border rounded-lg overflow-x-auto">
+          <table className="w-full text-sm">
+            <tbody>
+              <tr className="border-b last:border-0">
+                <td className="px-3 py-2 text-gray-800">{GENERATE_OUTCOME_LABELS.generate_started}</td>
+                <td className="px-3 py-2 text-right font-semibold text-green-700">{started}</td>
+              </tr>
+              {stops.map((o) => (
+                <tr key={o.event} className="border-b last:border-0">
+                  <td className="px-3 py-2 text-gray-800">{GENERATE_OUTCOME_LABELS[o.event] || o.event}</td>
+                  <td className="px-3 py-2 text-right font-semibold text-gray-900">{o.count}</td>
+                </tr>
+              ))}
+              {stops.length === 0 && (
+                <tr><td colSpan={2} className="px-3 py-2 text-gray-400">Tiada sebab berhenti direkodkan dalam {windowDays} hari lepas.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
       <div>
         <h3 className="text-sm font-semibold text-gray-700 mb-2">Mengikut hari</h3>

@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { FUNNEL_EVENTS } from '@/lib/funnel'
+import { FUNNEL_EVENTS, GENERATE_OUTCOMES } from '@/lib/funnel'
 
 const panel = readFileSync(resolve(__dirname, 'FunnelPanel.tsx'), 'utf-8')
 const page = readFileSync(resolve(__dirname, '../../app/admin/page.tsx'), 'utf-8')
@@ -25,6 +25,13 @@ describe('admin funnel view', () => {
   it('has a Malay label for every step that is counted', () => {
     const labels = panel.slice(panel.indexOf('FUNNEL_STEP_LABELS'), panel.indexOf('const label'))
     for (const event of FUNNEL_EVENTS) {
+      expect(labels).toMatch(new RegExp(`${event}: '[^']{4,}'`))
+    }
+  })
+
+  it('has a Malay label for every Generate outcome', () => {
+    const labels = panel.slice(panel.indexOf('GENERATE_OUTCOME_LABELS'), panel.indexOf('const label'))
+    for (const event of GENERATE_OUTCOMES) {
       expect(labels).toMatch(new RegExp(`${event}: '[^']{4,}'`))
     }
   })

@@ -38,6 +38,21 @@ class FunnelEvent(BaseModel):
         "publish_clicked",
         "payment_started",
         "payment_success",
+        # After "Generate" was pressed: it started, or why it did not.
+        "generate_started",
+        "stop_name",
+        "stop_story",
+        "stop_whatsapp_missing",
+        "stop_whatsapp_invalid",
+        "stop_menu",
+        "stop_signed_out",
+        "stop_account_loading",
+        "stop_no_plan",
+        "stop_site_limit",
+        "stop_build_cap",
+        "stop_location",
+        "stop_questions",
+        "stop_error",
     ]
 
 
