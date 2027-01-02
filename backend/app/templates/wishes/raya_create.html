@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kad Hari Raya percuma — mysyg</title>
+<meta name="description" content="Buat kad Hari Raya keluarga anda sendiri, percuma dan tanpa daftar. Tulis ucapan, tambah gambar, hantar satu pautan kepada semua.">
+<meta property="og:title" content="Buat kad Hari Raya keluarga anda, percuma">
+<meta property="og:description" content="Tulis ucapan, tambah gambar, hantar satu pautan kepada semua. Tanpa daftar.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="__RAYA_URL__">
+<meta property="og:image" content="__RAYA_URL__raya.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#07201A">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Pinyon+Script&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*__BASE_CSS__*/
+/*__RAYA_CSS__*/
+  .hero { text-align: center; }
+  .hero h1 { font: 500 clamp(31px, 8.6vw, 42px)/1.12 var(--serif); letter-spacing: -.015em; text-wrap: balance; }
+  .hero p { margin: 12px auto 0; max-width: 36ch; color: var(--soft); }
+  .mine { margin-top: 20px; padding: 14px 18px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--gold-line); font-size: 15px; }
+  .mine a { color: var(--gold-hi); display: block; padding: 6px 0; overflow-wrap: anywhere; }
+  form.paper { margin-top: 26px; }
+  .block + .block { margin-top: 26px; }
+  textarea.input { min-height: 132px; resize: vertical; line-height: 1.55; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .ideas { display: grid; gap: 8px; margin-top: 10px; }
+  .ideas button { text-align: left; padding: 11px 14px; border: 0; border-radius: 12px; background: #E9EFDF; font-size: 14px; line-height: 1.5; cursor: pointer; }
+  .ideas button:hover { background: #DEE8D0; }
+  .ideas button:focus-visible, .add:focus-within, .thumb button:focus-visible { outline: 2px solid #1F7559; outline-offset: 2px; }
+  .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .thumb, .add { position: relative; aspect-ratio: 4 / 5; border-radius: 14px; overflow: hidden; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb button { position: absolute; top: 0; right: 0; width: 44px; height: 44px; border: 0; background: none; cursor: pointer; }
+  .thumb button span { display: grid; place-items: center; width: 28px; height: 28px; margin: 0 4px 8px auto; border-radius: 50%; background: rgba(7, 32, 26, .85); color: #fff; font-size: 18px; line-height: 1; }
+  .add { display: grid; place-items: center; text-align: center; padding: 6px; border: 1.5px dashed #9AA889; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .add input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; }
+  .link { display: flex; align-items: center; border: 1.5px solid #C9BFA2; border-radius: 12px; background: #fff; }
+  .link:focus-within { outline: 2px solid #1F7559; outline-offset: 1px; }
+  .link input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 13px 0 13px 14px; background: none; font-size: 16px; }
+  .link span { padding-right: 14px; color: #54695F; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 14px; }
+  .check input { flex: 0 0 auto; width: 22px; height: 22px; margin: 0; accent-color: #145040; }
+  #error { margin: 20px 0 0; padding: 12px 14px; border-radius: 12px; background: #FBE6E3; color: #8C1D18; font-weight: 500; }
+  #go { margin-top: 22px; }
+</style>
+</head>
+<body class="night" data-theme="raya">
+<!--__RAYA_ART__-->
+<main>
+  <header class="hero">
+    <h1>Kad Hari&nbsp;Raya keluarga anda, percuma</h1>
+    <p>Tulis ucapan, tambah gambar, dan hantar satu pautan kepada semua saudara dan kawan. Tak perlu daftar.</p>
+  </header>
+  <div class="mine" id="mine" hidden><b>Kad anda pada peranti ini</b></div>
+  <form class="paper" id="form" novalidate>
+    <div class="block">
+      <label class="field" for="name">Daripada siapa?</label>
+      <input class="input" id="name" autocomplete="off" placeholder="Contoh: Ali sekeluarga">
+    </div>
+    <div class="block">
+      <div class="row"><label class="field" for="message">Ucapan raya</label><span class="hint" id="count" style="margin:0"></span></div>
+      <textarea class="input" id="message" placeholder="Tulis sendiri, atau pilih satu di bawah dan ubah."></textarea>
+      <div class="ideas" id="ideas"></div>
+    </div>
+    <div class="block">
+      <p class="label" id="photoLabel">Gambar (pilihan, sehingga 3)</p>
+      <div class="photos" id="photos" role="group" aria-labelledby="photoLabel"></div>
+      <label class="check" id="consentRow" hidden><input type="checkbox" id="consent"><span>Orang dalam gambar ini, atau ibu bapa mereka, membenarkan saya berkongsi gambar.</span></label>
+    </div>
+    <div class="block">
+      <label class="field" for="slug">Nama pautan</label>
+      <div class="link"><input id="slug" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="30" placeholder="ali-sekeluarga" aria-describedby="slugNote"><span id="domain"></span></div>
+      <p class="hint" id="slugNote" aria-live="polite">Huruf kecil, nombor dan tanda sempang sahaja.</p>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <button class="btn btn-green btn-block" id="go" type="submit">Buat kad raya</button>
+    <p class="hint">Sesiapa yang ada pautan boleh membuka kad ini. Kad dibuka sekurang-kurangnya dua bulan, kemudian ditutup dan dipadam. Anda boleh padam lebih awal.</p>
+  </form>
+  <p class="foot">Ada kedai? <a href="https://www.binaapp.my/?utm_source=kad-raya">Bina laman web dengan BinaApp</a></p>
+</main>
+<script id="config" type="application/json">__CONFIG_JSON__</script>
+<script>
+(function () {
+  var cfg = JSON.parse(document.getElementById('config').textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var MINE = 'mysyg-raya-cards';
+  var files = [];
+  $('name').maxLength = cfg.max_name;
+  $('message').maxLength = cfg.max_message;
+  $('domain').textContent = '.' + cfg.domain;
+
+  try {
+    JSON.parse(localStorage.getItem(MINE) || '[]').forEach(function (m) {
+      if (!/^\/k\/[0-9a-f-]{36}\?t=/i.test(m.path)) return;
+      var a = document.createElement('a');
+      a.href = m.path;
+      a.textContent = m.slug + '.' + cfg.domain;
+      $('mine').appendChild(a);
+      $('mine').hidden = false;
+    });
+  } catch (e) {}
+
+  function count() { $('count').textContent = $('message').value.length + ' / ' + cfg.max_message; }
+  $('message').addEventListener('input', count);
+  count();
+  var lastIdea = '';
+  cfg.ideas.forEach(function (text) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.addEventListener('click', function () {
+      var now = $('message').value.trim();
+      if (now && now !== lastIdea && !confirm('Ganti ucapan yang anda sudah tulis?')) return;
+      $('message').value = lastIdea = text;
+      count();
+    });
+    $('ideas').appendChild(b);
+  });
+
+  function renderPhotos() {
+    var box = $('photos');
+    box.textContent = '';
+    files.forEach(function (f, i) {
+      var d = document.createElement('div');
+      d.className = 'thumb';
+      var img = document.createElement('img');
+      img.src = f.url;
+      img.alt = 'Gambar ' + (i + 1);
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', 'Buang gambar ' + (i + 1));
+      var x = document.createElement('span');
+      x.textContent = '×';
+      rm.appendChild(x);
+      rm.addEventListener('click', function () { URL.revokeObjectURL(f.url); files.splice(i, 1); renderPhotos(); });
+      d.appendChild(img);
+      d.appendChild(rm);
+      box.appendChild(d);
+    });
+    if (files.length < cfg.max_photos) {
+      var l = document.createElement('label');
+      l.className = 'add';
+      l.appendChild(document.createTextNode('+ Tambah gambar'));
+      var inp = document.createElement('input');
+      inp.type = 'file';
+      inp.id = 'photoInput';
+      inp.accept = 'image/*';
+      inp.multiple = true;
+      inp.addEventListener('change', function () {
+        Array.prototype.slice.call(this.files).slice(0, cfg.max_photos - files.length).forEach(function (f) {
+          files.push({ file: f, url: URL.createObjectURL(f) });
+        });
+        renderPhotos();
+      });
+      l.appendChild(inp);
+      box.appendChild(l);
+    }
+    $('consentRow').hidden = !files.length;
+  }
+  renderPhotos();
+
+  // Shrink before upload so it is quick on mobile data. A photo the browser
+  // cannot read (HEIC on Android) goes up as it is; the server converts it.
+  function shrink(file) {
+    if (!window.createImageBitmap || !/^image\/(jpe?g|png|webp)$/i.test(file.type)) return Promise.resolve(file);
+    return createImageBitmap(file).then(function (bmp) {
+      var s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      if (s === 1 && file.size < 2.5e6) return file;
+      var c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * s);
+      c.height = Math.round(bmp.height * s);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return new Promise(function (done) {
+        c.toBlob(function (b) { done(b ? new File([b], 'gambar.jpg', { type: 'image/jpeg' }) : file); }, 'image/jpeg', 0.88);
+      });
+    }).catch(function () { return file; });
+  }
+
+  var touched = false, timer = null;
+  function slugify(s) {
+    return s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '');
+  }
+  function checkName() {
+    clearTimeout(timer);
+    var slug = $('slug').value;
+    var note = $('slugNote');
+    note.className = 'hint';
+    if (!slug) { note.textContent = 'Huruf kecil, nombor dan tanda sempang sahaja.'; return; }
+    note.textContent = 'Menyemak…';
+    timer = setTimeout(function () {
+      fetch('/api/v1/raya/check-name?slug=' + encodeURIComponent(slug)).then(function (r) { return r.json(); }).then(function (r) {
+        if ($('slug').value !== slug) return;
+        note.textContent = r.available ? '✓ Nama ini boleh digunakan' : r.problem;
+        note.className = 'hint ' + (r.available ? 'good' : 'bad');
+      }).catch(function () { note.textContent = ''; });
+    }, 400);
+  }
+  $('name').addEventListener('input', function () { if (!touched) { $('slug').value = slugify(this.value); checkName(); } });
+  $('slug').addEventListener('input', function () {
+    touched = true;
+    var clean = this.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (clean !== this.value) this.value = clean;
+    checkName();
+  });
+
+  function fail(text, id) {
+    $('error').textContent = text;
+    $('error').hidden = false;
+    if (id) $(id).focus(); else $('error').scrollIntoView({ block: 'center' });
+  }
+  $('form').addEventListener('input', function () { $('error').hidden = true; });
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('error').hidden = true;
+    if (!$('name').value.trim()) return fail('Isi nama anda atau nama keluarga.', 'name');
+    if ($('message').value.trim().length < 5) return fail('Tulis ucapan raya anda.', 'message');
+    if (files.length && !$('consent').checked) return fail('Tandakan kotak kebenaran gambar.', 'consent');
+    if (!$('slug').value) return fail('Isi nama pautan.', 'slug');
+    var btn = $('go');
+    btn.disabled = true;
+    btn.textContent = 'Sedang membuat kad…';
+    Promise.all(files.map(function (f) { return shrink(f.file); })).then(function (blobs) {
+      var fd = new FormData();
+      fd.append('slug', $('slug').value);
+      fd.append('name', $('name').value.trim());
+      fd.append('message', $('message').value.trim());
+      fd.append('consent', $('consent').checked ? 'true' : '');
+      blobs.forEach(function (b, i) { fd.append('photos', b, b.name || 'gambar-' + (i + 1) + '.jpg'); });
+      return fetch('/api/v1/raya', { method: 'POST', body: fd });
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (body) {
+        if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : 'Kad tidak dapat dibuat. Cuba lagi sebentar.');
+        return body;
+      });
+    }).then(function (card) {
+      var path = card.manage_url.replace(/^https:\/\/[^/]+/, '');
+      try {
+        var mine = JSON.parse(localStorage.getItem(MINE) || '[]');
+        mine.unshift({ slug: $('slug').value, path: path });
+        localStorage.setItem(MINE, JSON.stringify(mine.slice(0, 10)));
+      } catch (e) {}
+      location.href = path;
+    }).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = 'Buat kad raya';
+      fail(err instanceof TypeError ? 'Tiada sambungan. Cuba lagi sebentar.' : err.message);
+    });
+  });
+})();
+</script>
+</body>
+</html>

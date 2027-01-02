@@ -116,6 +116,12 @@ GET /api/v1/websites/hero-video/options
 GET /api/v1/websites/{website_id}/delivery-zones
 GET /api/v1/websites/{website_id}/menu-categories
 GET /api/v1/websites/{website_id}/menu-items
+GET /api/v1/raya/check-name
+GET /api/v1/raya/{card_id}
+POST /api/v1/raya
+POST /api/v1/raya/card/{slug}/salam
+POST /api/v1/raya/{card_id}/delete
+POST /api/v1/raya/{card_id}/video
 POST /api/v1/wishes
 GET /api/v1/wishes/check-slug
 GET /api/v1/wishes/public/{slug}

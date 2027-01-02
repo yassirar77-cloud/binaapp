@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>__OG_TITLE__</title>
+<meta property="og:title" content="__OG_TITLE__">
+<meta property="og:description" content="Maaf zahir dan batin. Tekan untuk buka kad raya ini.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="__OG_URL__">
+<meta property="og:image" content="__OG_IMAGE__">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#07201A">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Pinyon+Script&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*__BASE_CSS__*/
+/*__RAYA_CSS__*/
+  .hello { text-align: center; margin-top: -6px; }
+  .hello h1 { font-size: clamp(50px, 15vw, 74px); color: var(--gold-hi); text-shadow: 0 0 34px rgba(227, 182, 92, .3); }
+  .hello .from { margin-top: 12px; font-size: 15px; color: var(--soft); }
+  .hello .name { font: 500 clamp(24px, 7vw, 32px)/1.2 var(--serif); overflow-wrap: anywhere; text-wrap: balance; }
+  .arch { position: relative; margin: 28px auto 0; width: min(100%, 360px); aspect-ratio: 4 / 5; padding: 8px; border-radius: 50% 50% 26px 26px / 40% 40% 26px 26px; background: linear-gradient(180deg, var(--gold-hi), var(--gold-deep)); box-shadow: 0 26px 60px -20px rgba(0, 0, 0, .7); }
+  .arch > * { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50% 50% 19px 19px / 40% 40% 19px 19px; background: #0B2C23; }
+  .arch.film { aspect-ratio: 9 / 16; border-radius: 30px; }
+  .arch.film > * { border-radius: 23px; }
+  .paper { position: relative; margin-top: 26px; text-align: center; }
+  .paper p { font: 400 19px/1.65 var(--serif); white-space: pre-line; overflow-wrap: anywhere; }
+  .more { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .more.one { grid-template-columns: 1fr; }
+  .more img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 20px; box-shadow: 0 0 0 1px var(--gold-line); background: #0B2C23; display: block; }
+  .more.one img { aspect-ratio: 4 / 3; }
+  .salam { margin-top: 26px; text-align: center; }
+  .salam p { margin-top: 10px; font-size: 14px; color: var(--soft); min-height: 1.6em; }
+  .next { margin-top: 44px; padding-top: 30px; border-top: 1px solid var(--gold-line); text-align: center; }
+  .next h2 { font: 500 24px/1.25 var(--serif); }
+  .next p { margin: 6px 0 18px; color: var(--soft); }
+</style>
+</head>
+<body class="night" data-theme="raya">
+<!--__RAYA_ART__-->
+<main>
+  <header class="hello">
+    <h1 class="script">Selamat Hari&nbsp;Raya</h1>
+    <p class="from">Salam Aidilfitri daripada</p>
+    <p class="name" id="name"></p>
+  </header>
+  <div class="arch" id="hero" hidden></div>
+  <section class="paper" aria-label="Ucapan"><p id="message"></p></section>
+  <div class="more" id="more" hidden></div>
+  <section class="salam">
+    <button class="btn btn-gold" id="salam" type="button">🤲 Hantar salam kembali</button>
+    <p id="salamNote" aria-live="polite"></p>
+  </section>
+  <section class="next">
+    <h2>Buat kad raya anda, percuma</h2>
+    <p>Tak perlu daftar. Siap dalam beberapa minit.</p>
+    <a class="btn btn-gold" href="__RAYA_URL__">Buat kad raya saya</a>
+  </section>
+  <p class="foot">Ada kedai? <a href="https://www.binaapp.my/?utm_source=kad-raya">Bina laman web dengan BinaApp</a></p>
+</main>
+<script id="card" type="application/json">__CARD_JSON__</script>
+<script>
+(function () {
+  var c = JSON.parse(document.getElementById('card').textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  $('name').textContent = c.name;
+  $('message').textContent = c.message;
+  function photo(url, width) {
+    var img = document.createElement('img');
+    img.src = url.replace('/image/upload/', '/image/upload/c_limit,w_' + width + ',q_auto,f_auto/');
+    img.alt = 'Gambar daripada ' + c.name;
+    return img;
+  }
+  var photos = c.photo_urls.slice();
+  if (c.video_url) {
+    var v = document.createElement('video');
+    v.src = c.video_url;
+    if (c.poster_url) v.poster = c.poster_url;
+    v.controls = true;
+    v.setAttribute('playsinline', '');
+    $('hero').classList.add('film');
+    $('hero').appendChild(v);
+    $('hero').hidden = false;
+  } else if (photos.length) {
+    $('hero').appendChild(photo(photos.shift(), 900));
+    $('hero').hidden = false;
+  }
+  if (photos.length) {
+    photos.forEach(function (url) { var img = photo(url, 700); img.loading = 'lazy'; $('more').appendChild(img); });
+    $('more').classList.toggle('one', photos.length === 1);
+    $('more').hidden = false;
+  }
+
+  var key = 'salam-' + c.slug;
+  var sent = false;
+  try { sent = localStorage.getItem(key) === '1'; } catch (e) {}
+  function show(n) {
+    $('salam').disabled = sent;
+    $('salam').style.cursor = sent ? 'default' : '';
+    $('salam').textContent = sent ? '🤲 Salam anda sudah dihantar' : '🤲 Hantar salam kembali';
+    $('salamNote').textContent = n > 0 ? n.toLocaleString('ms-MY') + ' salam diterima' : '';
+  }
+  show(c.salam);
+  $('salam').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    fetch('/api/v1/raya/card/' + encodeURIComponent(c.slug) + '/salam', { method: 'POST' })
+      .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+      .then(function (res) {
+        sent = true;
+        try { localStorage.setItem(key, '1'); } catch (e) {}
+        show(res.salam);
+      })
+      .catch(function () { btn.disabled = false; $('salamNote').textContent = 'Salam belum dapat dihantar. Cuba lagi sebentar.'; });
+  });
+})();
+</script>
+</body>
+</html>

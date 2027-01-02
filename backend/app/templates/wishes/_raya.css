@@ -1,0 +1,24 @@
+  html, body { min-height: 100%; }
+  body { overflow-x: hidden; }
+  main { max-width: 480px; margin: 0 auto; padding: 0 20px 56px; }
+  .art { display: block; width: min(100%, 480px); margin: 0 auto; }
+  .art .sway { transform-box: fill-box; transform-origin: 50% 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .art .sway { animation: sway 5s ease-in-out infinite alternate; }
+    .art .b, .art .d { animation-duration: 6.2s; animation-direction: alternate-reverse; }
+    .art .glow { animation: glow 2.6s ease-in-out infinite alternate; }
+  }
+  @keyframes sway { from { transform: rotate(-2.2deg); } to { transform: rotate(2.2deg); } }
+  @keyframes glow { from { opacity: .4; } to { opacity: .75; } }
+  .paper { border-radius: 24px; padding: 26px 22px; background: linear-gradient(180deg, #FFFCF5, #F8F0DD); color: #16382D; }
+  .btn-green { background: #145040; color: #FFF8F3; }
+  .btn-green:hover { background: #1A6350; }
+  .foot { margin-top: 30px; text-align: center; font-size: 14px; color: var(--pearl-dim); }
+  .foot a { color: var(--gold-hi); text-underline-offset: 3px; }
+  a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+  label.field, .label { display: block; margin: 0 0 6px; font-weight: 600; }
+  .input { width: 100%; padding: 13px 14px; border: 1.5px solid #C9BFA2; border-radius: 12px; background: #fff; color: #16382D; font-size: 16px; }
+  .input:focus-visible { outline: 2px solid #1F7559; outline-offset: 1px; border-color: #1F7559; }
+  .hint { margin-top: 6px; font-size: 14px; color: #54695F; }
+  .bad { color: var(--error); }
+  .good { color: #1D6B45; }

@@ -112,6 +112,45 @@ def _upload_photo_sync(data: bytes, public_id: str) -> Optional[str]:
     return (result or {}).get("secure_url")
 
 
+async def store_photos(files: List[UploadFile], slug: str) -> List[str]:
+    """Read, check and upload the sender's photos. Raises HTTPException, in
+    Malay, if any one of them cannot be used."""
+    from app.services.image_moderation_service import moderate_uploaded_image
+
+    batch = uuid.uuid4().hex[:10]
+    blobs: List[bytes] = []
+    for index, upload in enumerate(files):
+        if (upload.content_type or "").lower() not in ALLOWED_TYPES:
+            raise HTTPException(400, f"Gambar {index + 1}: guna JPG, PNG, WEBP atau HEIC.")
+        data = await upload.read()
+        if not data:
+            raise HTTPException(400, f"Gambar {index + 1} kosong.")
+        if len(data) > W.MAX_PHOTO_BYTES:
+            raise HTTPException(400, f"Gambar {index + 1} terlalu besar (maksimum 8 MB).")
+        blobs.append(data)
+
+    verdicts = await asyncio.gather(
+        *(moderate_uploaded_image(data, files[i].filename or "") for i, data in enumerate(blobs))
+    )
+    for index, verdict in enumerate(verdicts):
+        if verdict.get("unavailable"):
+            raise HTTPException(503, verdict.get("message", "Semakan gambar tidak tersedia. Sila cuba lagi."))
+        if not verdict.get("allowed", True):
+            raise HTTPException(400, f"Gambar {index + 1} tidak dibenarkan: {verdict.get('message', '')}")
+
+    async def _upload(index: int, data: bytes) -> Optional[str]:
+        try:
+            return await asyncio.to_thread(_upload_photo_sync, data, f"{slug}-{batch}-{index + 1}")
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"💌 photo {index + 1} upload failed for {slug}: {exc}")
+            return None
+
+    photo_urls = list(await asyncio.gather(*(_upload(i, d) for i, d in enumerate(blobs))))
+    if not all(photo_urls):
+        raise HTTPException(502, "Gagal memuat naik gambar. Sila cuba lagi.")
+    return photo_urls
+
+
 @router.get("/wishes/check-slug")
 async def check_slug(slug: str = ""):
     slug = (slug or "").strip().lower()
@@ -260,39 +299,7 @@ async def create_wish(
         raise HTTPException(409, "Nama pautan ini sudah digunakan. Cuba nama lain.")
 
     # Read, moderate and upload every photo before anything is stored.
-    from app.services.image_moderation_service import moderate_uploaded_image
-
-    batch = uuid.uuid4().hex[:10]
-    blobs: List[bytes] = []
-    for index, upload in enumerate(files):
-        if (upload.content_type or "").lower() not in ALLOWED_TYPES:
-            raise HTTPException(400, f"Gambar {index + 1}: guna JPG, PNG, WEBP atau HEIC.")
-        data = await upload.read()
-        if not data:
-            raise HTTPException(400, f"Gambar {index + 1} kosong.")
-        if len(data) > W.MAX_PHOTO_BYTES:
-            raise HTTPException(400, f"Gambar {index + 1} terlalu besar (maksimum 8 MB).")
-        blobs.append(data)
-
-    verdicts = await asyncio.gather(
-        *(moderate_uploaded_image(data, files[i].filename or "") for i, data in enumerate(blobs))
-    )
-    for index, verdict in enumerate(verdicts):
-        if verdict.get("unavailable"):
-            raise HTTPException(503, verdict.get("message", "Semakan gambar tidak tersedia. Sila cuba lagi."))
-        if not verdict.get("allowed", True):
-            raise HTTPException(400, f"Gambar {index + 1} tidak dibenarkan: {verdict.get('message', '')}")
-
-    async def _upload(index: int, data: bytes) -> Optional[str]:
-        try:
-            return await asyncio.to_thread(_upload_photo_sync, data, f"{slug}-{batch}-{index + 1}")
-        except Exception as exc:  # noqa: BLE001
-            logger.error(f"💌 photo {index + 1} upload failed for {slug}: {exc}")
-            return None
-
-    photo_urls = list(await asyncio.gather(*(_upload(i, d) for i, d in enumerate(blobs))))
-    if not all(photo_urls):
-        raise HTTPException(502, "Gagal memuat naik gambar. Sila cuba lagi.")
+    photo_urls = await store_photos(files, slug)
 
     token = W.new_token()
     free = free or promo
@@ -375,7 +382,8 @@ async def wish_status(wish_id: str, t: str = ""):
 
 async def _live_wish(slug: str) -> dict:
     row = await W.get_by_slug((slug or "").lower())
-    if not row or row.get("status") not in W.LIVE_STATUSES:
+    # Raya cards have their own API: here they would skip their closing date.
+    if not row or row.get("status") not in W.LIVE_STATUSES or row.get("package") == "raya":
         raise HTTPException(404, "Kejutan tidak dijumpai.")
     return row
 

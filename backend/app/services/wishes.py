@@ -219,6 +219,9 @@ def _promo_params() -> Dict[str, str]:
     params = {
         "select": "id",
         "amount_rm": "eq.0",
+        # Free Raya cards (services/raya_cards.py) also cost RM0 but have no
+        # video: they must not use up the free videos.
+        "package": "neq.raya",
         "status": f"in.({','.join(LIVE_STATUSES)})",
     }
     testers = [e for e in free_emails() if '"' not in e and "\\" not in e]
@@ -313,6 +316,7 @@ RESERVED_SLUGS = frozenset({
     "www", "buat", "api", "app", "admin", "mail", "ftp", "staging", "dev",
     "binaapp", "mysyg", "help", "bantuan", "status", "support", "test",
     "billing", "bayar", "payment", "static", "assets", "cdn",
+    "raya",  # where the free Raya cards are made
 })
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$")
@@ -1049,7 +1053,7 @@ async def notify_reply(row: Dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def create_bill(row: Dict[str, Any], token: str) -> Dict[str, Any]:
+async def create_bill(row: Dict[str, Any], token: str, return_url: Optional[str] = None) -> Dict[str, Any]:
     from app.services.toyyibpay_service import toyyibpay_service
 
     occ = occasion_info(row.get("occasion"))
@@ -1065,7 +1069,7 @@ async def create_bill(row: Dict[str, Any], token: str) -> Dict[str, Any]:
         bill_phone=row["payer_phone"],
         bill_name_customer=row["sender_name"],
         bill_external_reference_no=f"WISH_{row['slug']}"[:30],
-        return_url=status_url(row["id"], token),
+        return_url=return_url or status_url(row["id"], token),
     )
 
 
@@ -1086,7 +1090,12 @@ async def handle_paid_bill(bill_code: str, tp_transaction_id: Optional[str] = No
     row = await get_by_bill(bill_code)
     if not row:
         return False
-    updated = await mark_paid(row, tp_transaction_id)
+    from app.services import raya_cards
+
+    if raya_cards.is_card(row):
+        updated = await raya_cards.mark_video_paid(row, tp_transaction_id)
+    else:
+        updated = await mark_paid(row, tp_transaction_id)
     if updated:
         # Start the clip without holding ToyyibPay's callback open; if this
         # task dies with the process, the next status poll starts it.
@@ -1094,21 +1103,26 @@ async def handle_paid_bill(bill_code: str, tp_transaction_id: Optional[str] = No
     return True
 
 
-async def _check_bill_paid(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Callback lost? Ask ToyyibPay directly (rate-limited per wish)."""
+async def bill_is_paid(bill_code: str) -> tuple:
+    """``(paid, invoice number)`` for a bill, asked of ToyyibPay directly."""
     from app.services.toyyibpay_service import toyyibpay_service
 
+    result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, bill_code)
+    for txn in (result.get("transactions") or []) if result.get("success") else []:
+        if isinstance(txn, dict) and str(txn.get("billpaymentStatus")) == "1":
+            return True, txn.get("billpaymentInvoiceNo")
+    return False, None
+
+
+async def _check_bill_paid(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Callback lost? Ask ToyyibPay directly (rate-limited per wish)."""
     if not row.get("bill_code"):
         return None
     if not _older_than(row.get("last_polled_at"), PAYMENT_CHECK_INTERVAL):
         return None
     await transition(row["id"], "awaiting_payment", {"last_polled_at": _utcnow().isoformat()})
-    result = await asyncio.to_thread(toyyibpay_service.get_bill_transactions, row["bill_code"])
-    transactions = (result.get("transactions") or []) if result.get("success") else []
-    for txn in transactions:
-        if isinstance(txn, dict) and str(txn.get("billpaymentStatus")) == "1":
-            return await mark_paid(row, txn.get("billpaymentInvoiceNo"))
-    return None
+    paid, invoice = await bill_is_paid(row["bill_code"])
+    return await mark_paid(row, invoice) if paid else None
 
 
 # ---------------------------------------------------------------------------

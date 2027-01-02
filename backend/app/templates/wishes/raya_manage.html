@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Kad raya anda — mysyg</title>
+<meta name="theme-color" content="#07201A">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400..600&family=Pinyon+Script&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/*__BASE_CSS__*/
+/*__RAYA_CSS__*/
+  h1 { text-align: center; font: 500 clamp(28px, 7.8vw, 36px)/1.15 var(--serif); text-wrap: balance; }
+  .sub { margin: 10px auto 24px; max-width: 36ch; text-align: center; color: var(--soft); }
+  .paper + .paper { margin-top: 16px; }
+  .paper h2 { font: 500 21px/1.25 var(--serif); }
+  .url { display: block; margin-bottom: 14px; font-weight: 700; font-size: 18px; color: #145040; overflow-wrap: anywhere; }
+  .stack { display: grid; gap: 10px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .btn-line { background: none; color: #145040; box-shadow: inset 0 0 0 1.5px #9AA889; padding: 0 12px; }
+  .stats { display: flex; gap: 28px; margin-top: 18px; }
+  .stats b { display: block; font: 500 26px/1.2 var(--serif); }
+  .stats span { font-size: 14px; color: #54695F; }
+  .vform { display: grid; gap: 14px; margin-top: 16px; }
+  .del { display: block; margin: 26px auto 0; padding: 12px; border: 0; background: none; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .del:focus-visible { outline: 2px solid var(--gold); }
+</style>
+</head>
+<body class="night" data-theme="raya">
+<!--__RAYA_ART__-->
+<main>
+  <h1 id="title">Membuka kad anda…</h1>
+  <p class="sub" id="sub"></p>
+  <div id="body" hidden>
+    <section class="paper">
+      <a class="url" id="url" target="_blank" rel="noopener"></a>
+      <div class="stack">
+        <a class="btn btn-wa btn-block" id="wa" target="_blank" rel="noopener">Hantar melalui WhatsApp</a>
+        <div class="two">
+          <button class="btn btn-line" id="copy" type="button">Salin pautan</button>
+          <a class="btn btn-line" id="see" target="_blank" rel="noopener">Lihat kad</a>
+        </div>
+      </div>
+      <div class="stats">
+        <div><b id="views"></b><span>kali dibuka</span></div>
+        <div><b id="salam"></b><span>salam diterima</span></div>
+      </div>
+      <p class="hint" id="closes"></p>
+    </section>
+    <section class="paper" id="video" hidden>
+      <h2 id="vTitle"></h2>
+      <p class="hint" id="vText" aria-live="polite"></p>
+      <a class="btn btn-green btn-block" id="vPay" style="margin-top:16px" hidden>Teruskan pembayaran</a>
+      <form class="vform" id="vForm" novalidate hidden>
+        <div><label class="field" for="email">Emel untuk resit</label><input class="input" id="email" type="email" autocomplete="email" inputmode="email"></div>
+        <div><label class="field" for="phone">Nombor telefon</label><input class="input" id="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="0123456789"></div>
+        <p class="bad" id="vError" role="alert" hidden></p>
+        <button class="btn btn-green btn-block" id="vGo" type="submit"></button>
+      </form>
+    </section>
+    <button class="del" id="del" type="button">Padam kad ini</button>
+  </div>
+  <p class="foot" id="again"><a href="/">Buat kad raya lain</a></p>
+</main>
+<script id="config" type="application/json">__CONFIG_JSON__</script>
+<script>
+(function () {
+  var cfg = JSON.parse(document.getElementById('config').textContent);
+  var $ = function (id) { return document.getElementById(id); };
+  var id = location.pathname.split('/').filter(Boolean).pop();
+  var t = new URLSearchParams(location.search).get('t') || '';
+  var api = '/api/v1/raya/' + encodeURIComponent(id);
+  var q = '?t=' + encodeURIComponent(t);
+  var price = 'RM' + cfg.price.toFixed(2);
+  var timer = null;
+
+  function gone(title, text) {
+    clearTimeout(timer);
+    $('title').textContent = title;
+    $('sub').textContent = text;
+    $('body').hidden = true;
+  }
+  function day(iso) {
+    try { return new Date(iso + 'T12:00:00').toLocaleDateString('ms-MY', { day: 'numeric', month: 'long', year: 'numeric' }); } catch (e) { return iso; }
+  }
+  function render(c) {
+    if (c.closed) return gone('Kad ini sudah ditutup', 'Kad raya percuma dibuka untuk dua bulan sahaja.');
+    $('title').textContent = 'Kad raya anda sudah sedia';
+    $('sub').textContent = 'Hantar pautan ini kepada keluarga dan kawan. Simpan halaman ini jika anda mahu padam kad nanti.';
+    $('body').hidden = false;
+    $('url').textContent = c.url.replace('https://', '');
+    $('url').href = $('see').href = c.url;
+    $('wa').href = 'https://wa.me/?text=' + encodeURIComponent('Selamat Hari Raya daripada ' + c.name + ' 🌙\n' + c.url);
+    $('views').textContent = c.views.toLocaleString('ms-MY');
+    $('salam').textContent = c.salam.toLocaleString('ms-MY');
+    $('closes').textContent = c.closes_on ? 'Kad dibuka sehingga ' + day(c.closes_on) + '.' : 'Kad ini tidak akan ditutup kerana ada video berbayar.';
+
+    $('video').hidden = !c.has_photo;
+    $('vForm').hidden = c.video !== 'none';
+    $('vPay').hidden = c.video !== 'unpaid';
+    $('vGo').textContent = 'Tambah video, ' + price;
+    if (c.payment_url) $('vPay').href = c.payment_url;
+    var words = {
+      none: ['Mahu gambar anda bergerak?', 'Gambar pertama dijadikan video ' + cfg.seconds + ' saat dengan muzik. ' + price + ', sekali bayar. Kad dengan video tidak ditutup selepas dua bulan.'],
+      unpaid: ['Video belum dibayar', 'Jika anda baru membayar, tunggu sebentar. Halaman ini dikemas kini sendiri. Kad anda tetap boleh dibuka.'],
+      making: ['Video sedang dibuat', 'Biasanya 2 hingga 5 minit. Kad anda tetap boleh dibuka sementara menunggu.'],
+      ready: ['Video sudah ada dalam kad anda', 'Buka kad untuk menontonnya.'],
+      failed: ['Video tidak dapat dihasilkan', 'Kad anda dengan gambar dan ucapan tetap sedia.' + (cfg.support ? ' Untuk bayaran balik, hubungi ' + cfg.support + '.' : '')]
+    }[c.video];
+    $('vTitle').textContent = words[0];
+    $('vText').textContent = words[1];
+    clearTimeout(timer);
+    timer = setTimeout(load, c.video === 'making' || c.video === 'unpaid' ? 8000 : 60000);
+  }
+  function load() {
+    if (document.hidden) { timer = setTimeout(load, 8000); return; }
+    fetch(api + q).then(function (r) {
+      if (r.status === 404) { gone('Kad tidak dijumpai', 'Kad ini mungkin sudah dipadam. Semak semula pautan halaman ini.'); return null; }
+      if (!r.ok) throw new Error();
+      return r.json().then(render);
+    }).catch(function () {
+      if ($('body').hidden) $('title').textContent = 'Kad belum dapat dibuka. Mencuba lagi…';
+      timer = setTimeout(load, 8000);
+    });
+  }
+  function post(path, body) {
+    return fetch(api + path + q, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (b) {
+          if (!r.ok) throw new Error(typeof b.detail === 'string' ? b.detail : 'Ada masalah. Cuba lagi sebentar.');
+          return b;
+        });
+      });
+  }
+  $('copy').addEventListener('click', function () {
+    var url = $('url').href, btn = this;
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () {
+      btn.textContent = 'Disalin ✓';
+      setTimeout(function () { btn.textContent = 'Salin pautan'; }, 2000);
+    }).catch(function () { prompt('Salin pautan ini:', url); });
+  });
+  $('vForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    $('vError').hidden = true;
+    $('vGo').disabled = true;
+    post('/video', { email: $('email').value, phone: $('phone').value }).then(function (r) { location.href = r.payment_url; })
+      .catch(function (err) { $('vGo').disabled = false; $('vError').textContent = err.message; $('vError').hidden = false; });
+  });
+  $('del').addEventListener('click', function () {
+    if (!confirm('Padam kad ini dan semua gambarnya? Tindakan ini tidak boleh dibatalkan.')) return;
+    post('/delete').then(function () {
+      try {
+        var mine = JSON.parse(localStorage.getItem('mysyg-raya-cards') || '[]');
+        localStorage.setItem('mysyg-raya-cards', JSON.stringify(mine.filter(function (m) { return m.path.indexOf(id) < 0; })));
+      } catch (e) {}
+      gone('Kad sudah dipadam', 'Ucapan dan gambar anda sudah dibuang.');
+    }).catch(function (err) { alert(err.message); });
+  });
+  load();
+})();
+</script>
+</body>
+</html>
