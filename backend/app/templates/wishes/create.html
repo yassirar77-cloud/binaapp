@@ -344,6 +344,7 @@
         <p class="eyebrow">Kejutan video untuk keluarga tersayang</p>
         <h1>Gambar keluarga, jadi <em>video kejutan</em> bermuzik.</h1>
         <p class="lede">Untuk mak dan ayah, atuk dan nenek, suami atau isteri, anak dan cucu. Muat naik gambar, tulis ucapan, dan AI hidupkannya. Mereka tekan kotak hadiah, video dan ucapan anda terus terbuka.</p>
+        <p id="rayaLink" hidden style="margin-top:18px">🌙 <a href="https://raya.__WISH_DOMAIN__/" style="color:var(--gold-hi);text-underline-offset:3px">Buat kad Hari Raya percuma, tanpa daftar</a></p>
         <div class="promo" id="promoHero" hidden>
           <span class="n" id="promoHeroN"></span>
           <div><b>Percuma untuk 30 orang pertama</b><span id="promoHeroText"></span></div>
@@ -661,6 +662,7 @@
   }
   // ---------- launch offer: the base package is free while it lasts ----------
   var promo = cfg.promo || { left: 0, total: 0 };
+  $('rayaLink').hidden = !cfg.raya;
   function promoOn() { return promo.left > 0; }
   function isFree() { return promoOn() && pkg().key === promo.package; }
   function showPromo() {

@@ -741,6 +741,15 @@ class AnalyticsCleanupScheduler:
                 f"[analytics-cleanup] job #{self._job_run_count} errored: "
                 f"{type(e).__name__}: {e}"
             )
+        # Same daily slot: free Raya cards that closed over a month ago.
+        try:
+            from app.services.raya_cards import purge_closed
+
+            removed = await purge_closed()
+            if removed:
+                logger.info(f"[raya-cards] deleted {removed} closed card(s)")
+        except Exception as e:
+            logger.error(f"[raya-cards] cleanup errored: {type(e).__name__}: {e}")
 
     def start(self) -> bool:
         if not APSCHEDULER_AVAILABLE:
